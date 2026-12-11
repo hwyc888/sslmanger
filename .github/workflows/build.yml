@@ -1,0 +1,86 @@
+name: Build SSLGuard
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Expand source snapshot
+        run: tar -xJf sslguard-source.tar.xz -C .
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.14'
+          cache: true
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+
+      - name: Build management UI
+        working-directory: ui
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+
+      - name: Embed UI assets
+        run: |
+          mkdir -p internal/webui/dist
+          rm -rf internal/webui/dist/*
+          cp -R ui/dist/. internal/webui/dist/
+
+      - name: Download Go modules
+        run: go mod download
+
+      - name: Run tests
+        run: go test ./...
+
+      - name: Run vet
+        run: go vet ./...
+
+      - name: Build Windows AMD64
+        run: |
+          mkdir -p dist/windows-amd64
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=0.1.0 -X main.commit=${GITHUB_SHA}" -o dist/windows-amd64/sslguard-server.exe ./cmd/server
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=0.1.0 -X main.commit=${GITHUB_SHA}" -o dist/windows-amd64/sslguard-agent.exe ./cmd/agent
+          cp README.md dist/windows-amd64/README.md
+          cp scripts/install-agent-windows.ps1 dist/windows-amd64/
+
+      - name: Build Linux AMD64
+        run: |
+          mkdir -p dist/linux-amd64
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=0.1.0 -X main.commit=${GITHUB_SHA}" -o dist/linux-amd64/sslguard-server ./cmd/server
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=0.1.0 -X main.commit=${GITHUB_SHA}" -o dist/linux-amd64/sslguard-agent ./cmd/agent
+          cp README.md dist/linux-amd64/README.md
+          cp deployments/systemd/sslguard-agent.service dist/linux-amd64/
+          cp scripts/install-agent-linux.sh dist/linux-amd64/
+
+      - name: Upload Windows binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: sslguard-windows-amd64
+          path: dist/windows-amd64/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Linux binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: sslguard-linux-amd64
+          path: dist/linux-amd64/*
+          if-no-files-found: error
+          retention-days: 30
