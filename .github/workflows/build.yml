@@ -46,8 +46,10 @@ jobs:
           rm -rf internal/webui/dist/*
           cp -R ui/dist/. internal/webui/dist/
 
-      - name: Download Go modules
-        run: go mod download
+      - name: Resolve and verify Go modules
+        run: |
+          go mod tidy
+          go mod verify
 
       - name: Run tests
         run: go test ./...
