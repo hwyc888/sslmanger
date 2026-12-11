@@ -17,8 +17,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Expand source snapshot
-        run: tar -xJf sslguard-source.tar.xz -C .
+      - name: Reassemble source archive
+        run: |
+          cat sslguard-source.tar.xz sslguard-source.tar.xz.part01 sslguard-source.tar.xz.part02 sslguard-source.tar.xz.part03 > "$RUNNER_TEMP/sslguard-source.full.tar.xz"
+          xz -t "$RUNNER_TEMP/sslguard-source.full.tar.xz"
+          tar -xJf "$RUNNER_TEMP/sslguard-source.full.tar.xz" -C .
 
       - name: Set up Go
         uses: actions/setup-go@v5
