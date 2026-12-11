@@ -1,0 +1,301 @@
+package storage
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/hwyc888/sslmanger/internal/domain"
+	_ "modernc.org/sqlite"
+)
+
+type Store struct{ db *sql.DB }
+
+func Open(path string) (*Store, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	for _, pragma := range []string{"PRAGMA journal_mode=WAL", "PRAGMA foreign_keys=ON", "PRAGMA busy_timeout=5000"} {
+		if _, err = db.Exec(pragma); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
+	if err = migrate(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Store{db: db}, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+func migrate(db *sql.DB) error {
+	_, err := db.Exec(`
+CREATE TABLE IF NOT EXISTS domains (
+ id TEXT PRIMARY KEY, hostname TEXT NOT NULL, port INTEGER NOT NULL, sni TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'pending', last_probe_at TEXT, last_error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+ UNIQUE(hostname, port, sni)
+);
+CREATE TABLE IF NOT EXISTS certificates (
+ id TEXT PRIMARY KEY, domain_id TEXT NOT NULL REFERENCES domains(id), subject TEXT NOT NULL, issuer TEXT NOT NULL,
+ serial_number TEXT NOT NULL, fingerprint_sha256 TEXT NOT NULL, dns_names_json TEXT NOT NULL,
+ not_before TEXT NOT NULL, not_after TEXT NOT NULL, chain_length INTEGER NOT NULL, chain_valid INTEGER NOT NULL,
+ chain_error TEXT NOT NULL DEFAULT '', discovered_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_certificates_domain ON certificates(domain_id, discovered_at DESC);
+CREATE TABLE IF NOT EXISTS jobs (
+ id TEXT PRIMARY KEY, domain_id TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, status TEXT NOT NULL,
+ result_json TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agents (
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, os TEXT NOT NULL, arch TEXT NOT NULL, version TEXT NOT NULL DEFAULT '',
+ status TEXT NOT NULL, last_seen TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS audit_logs (
+ id TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, resource TEXT NOT NULL,
+ result TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS enrollment_tokens (
+ id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, expires_at TEXT NOT NULL,
+ used_at TEXT, created_at TEXT NOT NULL
+);
+`)
+	return err
+}
+
+func (s *Store) CreateDomain(d domain.Domain) error {
+	_, err := s.db.Exec(`INSERT INTO domains(id,hostname,port,sni,status,created_at) VALUES(?,?,?,?,?,?)`,
+		d.ID, d.Hostname, d.Port, d.SNI, "pending", d.CreatedAt.UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		return fmt.Errorf("create domain: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) ListDomains() ([]domain.Domain, error) {
+	rows, err := s.db.Query(`SELECT id,hostname,port,sni,status,last_probe_at,last_error,created_at FROM domains ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]domain.Domain, 0)
+	for rows.Next() {
+		var d domain.Domain
+		var probe sql.NullString
+		var created string
+		if err := rows.Scan(&d.ID, &d.Hostname, &d.Port, &d.SNI, &d.Status, &probe, &d.LastError, &created); err != nil {
+			return nil, err
+		}
+		d.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+		if probe.Valid {
+			v, _ := time.Parse(time.RFC3339Nano, probe.String)
+			d.LastProbeAt = &v
+		}
+		items = append(items, d)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) GetDomain(id string) (domain.Domain, error) {
+	var d domain.Domain
+	var probe sql.NullString
+	var created string
+	err := s.db.QueryRow(`SELECT id,hostname,port,sni,status,last_probe_at,last_error,created_at FROM domains WHERE id=?`, id).
+		Scan(&d.ID, &d.Hostname, &d.Port, &d.SNI, &d.Status, &probe, &d.LastError, &created)
+	if err != nil {
+		return d, err
+	}
+	d.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+	if probe.Valid {
+		v, _ := time.Parse(time.RFC3339Nano, probe.String)
+		d.LastProbeAt = &v
+	}
+	return d, nil
+}
+
+func (s *Store) SaveProbe(domainID string, cert domain.Certificate) error {
+	certJSON, err := json.Marshal(cert.DNSNames)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(`INSERT INTO certificates(id,domain_id,subject,issuer,serial_number,fingerprint_sha256,dns_names_json,not_before,not_after,chain_length,chain_valid,chain_error,discovered_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		cert.ID, domainID, cert.Subject, cert.Issuer, cert.SerialNumber, cert.FingerprintSHA256, string(certJSON), cert.NotBefore.UTC().Format(time.RFC3339Nano), cert.NotAfter.UTC().Format(time.RFC3339Nano), cert.ChainLength, boolInt(cert.ChainValid), cert.ChainError, cert.DiscoveredAt.UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE domains SET status='active',last_probe_at=?,last_error='' WHERE id=?`, time.Now().UTC().Format(time.RFC3339Nano), domainID)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) MarkProbeError(domainID, message string) error {
+	_, err := s.db.Exec(`UPDATE domains SET status='error',last_probe_at=?,last_error=? WHERE id=?`, time.Now().UTC().Format(time.RFC3339Nano), message, domainID)
+	return err
+}
+
+func (s *Store) ListCertificates() ([]domain.Certificate, error) {
+	rows, err := s.db.Query(`SELECT c.id,c.domain_id,d.hostname,c.subject,c.issuer,c.serial_number,c.fingerprint_sha256,c.dns_names_json,c.not_before,c.not_after,c.chain_length,c.chain_valid,c.chain_error,c.discovered_at FROM certificates c JOIN domains d ON d.id=c.domain_id ORDER BY c.discovered_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]domain.Certificate, 0)
+	for rows.Next() {
+		var c domain.Certificate
+		var names, nb, na, at string
+		var valid int
+		if err := rows.Scan(&c.ID, &c.DomainID, &c.Hostname, &c.Subject, &c.Issuer, &c.SerialNumber, &c.FingerprintSHA256, &names, &nb, &na, &c.ChainLength, &valid, &c.ChainError, &at); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(names), &c.DNSNames)
+		c.NotBefore, _ = time.Parse(time.RFC3339Nano, nb)
+		c.NotAfter, _ = time.Parse(time.RFC3339Nano, na)
+		c.DiscoveredAt, _ = time.Parse(time.RFC3339Nano, at)
+		c.ChainValid = valid == 1
+		items = append(items, c)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) CreateJob(j domain.Job) error {
+	_, err := s.db.Exec(`INSERT INTO jobs(id,domain_id,kind,status,created_at,updated_at) VALUES(?,?,?,?,?,?)`, j.ID, j.DomainID, j.Kind, j.Status, j.CreatedAt.UTC().Format(time.RFC3339Nano), j.UpdatedAt.UTC().Format(time.RFC3339Nano))
+	return err
+}
+
+func (s *Store) UpdateJob(j domain.Job) error {
+	var result string
+	if j.Result != nil {
+		b, err := json.Marshal(j.Result)
+		if err != nil {
+			return err
+		}
+		result = string(b)
+	}
+	_, err := s.db.Exec(`UPDATE jobs SET status=?,result_json=?,error=?,updated_at=? WHERE id=?`, j.Status, result, j.Error, j.UpdatedAt.UTC().Format(time.RFC3339Nano), j.ID)
+	return err
+}
+
+func (s *Store) GetJob(id string) (domain.Job, error) {
+	var j domain.Job
+	var result, created, updated string
+	err := s.db.QueryRow(`SELECT id,domain_id,kind,status,result_json,error,created_at,updated_at FROM jobs WHERE id=?`, id).Scan(&j.ID, &j.DomainID, &j.Kind, &j.Status, &result, &j.Error, &created, &updated)
+	if err != nil {
+		return j, err
+	}
+	j.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+	j.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
+	if result != "" {
+		var v any
+		if json.Unmarshal([]byte(result), &v) == nil {
+			j.Result = v
+		}
+	}
+	return j, nil
+}
+
+func (s *Store) CreateAgent(a domain.Agent) error {
+	_, err := s.db.Exec(`INSERT INTO agents(id,name,os,arch,version,status,last_seen,created_at) VALUES(?,?,?,?,?,?,?,?)`, a.ID, a.Name, a.OS, a.Arch, a.Version, "online", a.LastSeen.UTC().Format(time.RFC3339Nano), a.CreatedAt.UTC().Format(time.RFC3339Nano))
+	return err
+}
+
+func (s *Store) TouchAgent(id, version string) error {
+	_, err := s.db.Exec(`UPDATE agents SET status='online',version=?,last_seen=? WHERE id=?`, version, time.Now().UTC().Format(time.RFC3339Nano), id)
+	return err
+}
+
+func (s *Store) GetAgent(id string) (domain.Agent, error) {
+	var a domain.Agent
+	var seen, created string
+	err := s.db.QueryRow(`SELECT id,name,os,arch,version,status,last_seen,created_at FROM agents WHERE id=?`, id).Scan(&a.ID, &a.Name, &a.OS, &a.Arch, &a.Version, &a.Status, &seen, &created)
+	if err != nil {
+		return a, err
+	}
+	a.LastSeen, _ = time.Parse(time.RFC3339Nano, seen)
+	a.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+	return a, nil
+}
+
+func (s *Store) ListAgents() ([]domain.Agent, error) {
+	rows, err := s.db.Query(`SELECT id,name,os,arch,version,status,last_seen,created_at FROM agents ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]domain.Agent, 0)
+	for rows.Next() {
+		var a domain.Agent
+		var seen, created string
+		if err := rows.Scan(&a.ID, &a.Name, &a.OS, &a.Arch, &a.Version, &a.Status, &seen, &created); err != nil {
+			return nil, err
+		}
+		a.LastSeen, _ = time.Parse(time.RFC3339Nano, seen)
+		a.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+		items = append(items, a)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) AddEnrollmentToken(id, tokenHash string, expiresAt time.Time) error {
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO enrollment_tokens(id,token_hash,expires_at,created_at) VALUES(?,?,?,?)`, id, tokenHash, expiresAt.UTC().Format(time.RFC3339Nano), time.Now().UTC().Format(time.RFC3339Nano))
+	return err
+}
+
+func (s *Store) ConsumeEnrollmentToken(tokenHash string) (bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var id, expires string
+	var used sql.NullString
+	err = tx.QueryRow(`SELECT id,expires_at,used_at FROM enrollment_tokens WHERE token_hash=?`, tokenHash).Scan(&id, &expires, &used)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	expiresAt, parseErr := time.Parse(time.RFC3339Nano, expires)
+	if parseErr != nil || used.Valid || time.Now().UTC().After(expiresAt) {
+		return false, nil
+	}
+	result, err := tx.Exec(`UPDATE enrollment_tokens SET used_at=? WHERE id=? AND used_at IS NULL`, time.Now().UTC().Format(time.RFC3339Nano), id)
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if affected != 1 {
+		return false, nil
+	}
+	if err = tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func boolInt(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
+}

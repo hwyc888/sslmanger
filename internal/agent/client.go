@@ -1,0 +1,273 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+const Version = "0.1.0"
+
+type Config struct {
+	ServerURL    string `json:"serverUrl"`
+	AgentID      string `json:"agentId"`
+	Name         string `json:"name"`
+	CertFile     string `json:"certFile"`
+	KeyFile      string `json:"keyFile"`
+	ServerCAFile string `json:"serverCaFile,omitempty"`
+}
+
+type enrollResponse struct {
+	AgentID               string `json:"agentId"`
+	ClientCertificatePEM  string `json:"clientCertificatePem"`
+	AgentCACertificatePEM string `json:"agentCACertificatePem"`
+}
+
+func Enroll(ctx context.Context, serverURL, token, name, serverCAFile, dataDir string) (string, error) {
+	serverURL = strings.TrimRight(strings.TrimSpace(serverURL), "/")
+	if !strings.HasPrefix(serverURL, "https://") {
+		return "", fmt.Errorf("server URL must use https://")
+	}
+	if token == "" || name == "" {
+		return "", fmt.Errorf("enrollment token and agent name are required")
+	}
+	roots, err := loadRoots(serverCAFile)
+	if err != nil {
+		return "", err
+	}
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}
+	client := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{TLSClientConfig: tlsConfig}}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return "", err
+	}
+	csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: name}}, key)
+	if err != nil {
+		return "", err
+	}
+	csrPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})
+	body, _ := json.Marshal(map[string]string{"name": name, "os": runtime.GOOS, "arch": runtime.GOARCH, "csrPem": string(csrPEM)})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, serverURL+"/api/v1/agent/enroll", bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	responseBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if resp.StatusCode != http.StatusCreated {
+		return "", fmt.Errorf("enrollment failed (%s): %s", resp.Status, strings.TrimSpace(string(responseBody)))
+	}
+	var result enrollResponse
+	if err = json.Unmarshal(responseBody, &result); err != nil {
+		return "", err
+	}
+	if result.AgentID == "" || result.ClientCertificatePEM == "" {
+		return "", fmt.Errorf("server returned incomplete enrollment response")
+	}
+	if err = os.MkdirAll(dataDir, 0700); err != nil {
+		return "", err
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return "", err
+	}
+	certPath := filepath.Join(dataDir, "agent.crt")
+	keyPath := filepath.Join(dataDir, "agent.key")
+	configPath := filepath.Join(dataDir, "agent.json")
+	if err = writeSecure(certPath, []byte(result.ClientCertificatePEM), 0600); err != nil {
+		return "", err
+	}
+	if err = writeSecure(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0600); err != nil {
+		return "", err
+	}
+	caPath := ""
+	if serverCAFile != "" {
+		caBytes, readErr := os.ReadFile(serverCAFile)
+		if readErr != nil {
+			return "", readErr
+		}
+		caPath = filepath.Join(dataDir, "server-ca.crt")
+		if err = writeSecure(caPath, caBytes, 0600); err != nil {
+			return "", err
+		}
+	}
+	cfg := Config{ServerURL: serverURL, AgentID: result.AgentID, Name: name, CertFile: certPath, KeyFile: keyPath, ServerCAFile: caPath}
+	configBytes, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	if err = writeSecure(configPath, configBytes, 0600); err != nil {
+		return "", err
+	}
+	return configPath, nil
+}
+
+func Run(ctx context.Context, configPath string) error {
+	b, err := os.ReadFile(configPath)
+	if err != nil {
+		return err
+	}
+	var cfg Config
+	if err = json.Unmarshal(b, &cfg); err != nil {
+		return err
+	}
+	pair, err := tls.LoadX509KeyPair(cfg.CertFile, cfg.KeyFile)
+	if err != nil {
+		return err
+	}
+	roots, err := loadRoots(cfg.ServerCAFile)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, Certificates: []tls.Certificate{pair}}}}
+	heartbeatTicker := time.NewTicker(30 * time.Second)
+	defer heartbeatTicker.Stop()
+	pollTicker := time.NewTicker(15 * time.Second)
+	defer pollTicker.Stop()
+	backoff := 2 * time.Second
+	for {
+		if err := heartbeat(ctx, client, cfg); err != nil {
+			slog.Warn("agent heartbeat failed; will retry", "error", err, "retryIn", backoff)
+			if !wait(ctx, backoff) {
+				return nil
+			}
+			backoff = nextBackoff(backoff)
+			continue
+		}
+		if err := poll(ctx, client, cfg); err != nil {
+			slog.Warn("agent task poll failed; will retry", "error", err, "retryIn", backoff)
+			if !wait(ctx, backoff) {
+				return nil
+			}
+			backoff = nextBackoff(backoff)
+			continue
+		}
+		backoff = 2 * time.Second
+		break
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-heartbeatTicker.C:
+			if err := heartbeat(ctx, client, cfg); err != nil {
+				slog.Warn("agent heartbeat failed", "error", err)
+			}
+		case <-pollTicker.C:
+			if err := poll(ctx, client, cfg); err != nil {
+				slog.Warn("agent task poll failed", "error", err)
+			}
+		}
+	}
+}
+
+func heartbeat(ctx context.Context, client *http.Client, cfg Config) error {
+	return postJSON(ctx, client, cfg.ServerURL+"/api/v1/agent/heartbeat", map[string]string{"version": Version}, nil)
+}
+
+func poll(ctx context.Context, client *http.Client, cfg Config) error {
+	return postJSON(ctx, client, cfg.ServerURL+"/api/v1/agent/tasks/poll", map[string]string{"agentId": cfg.AgentID}, nil)
+}
+
+func postJSON(ctx context.Context, client *http.Client, url string, payload any, out any) error {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	responseBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("agent API returned %s: %s", resp.Status, strings.TrimSpace(string(responseBody)))
+	}
+	if out != nil && len(responseBody) > 0 {
+		return json.Unmarshal(responseBody, out)
+	}
+	return nil
+}
+
+func loadRoots(path string) (*x509.CertPool, error) {
+	if path == "" {
+		roots, err := x509.SystemCertPool()
+		if err != nil || roots == nil {
+			roots = x509.NewCertPool()
+		}
+		return roots, nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(b) {
+		return nil, fmt.Errorf("no certificates found in CA file %s", path)
+	}
+	return roots, nil
+}
+
+func writeSecure(path string, data []byte, mode os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, mode); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp, mode); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func wait(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+func nextBackoff(current time.Duration) time.Duration {
+	current *= 2
+	if current > 60*time.Second {
+		return 60 * time.Second
+	}
+	return current
+}

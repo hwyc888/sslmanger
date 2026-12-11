@@ -1,0 +1,132 @@
+package server
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"github.com/hwyc888/sslmanger/internal/certprobe"
+
+	"github.com/hwyc888/sslmanger/internal/security"
+	"github.com/hwyc888/sslmanger/internal/storage"
+	"github.com/hwyc888/sslmanger/internal/webui"
+)
+
+type Server struct {
+	store               *storage.Store
+	adminToken          string
+	enrollmentToken     string
+	enrollmentTokenPath string
+	ca                  *security.Authority
+	allowPrivateProbe   bool
+	version             string
+}
+
+func New(store *storage.Store, adminToken, enrollmentToken, enrollmentTokenPath string, ca *security.Authority, allowPrivateProbe bool, version string) *Server {
+	return &Server{store: store, adminToken: adminToken, enrollmentToken: enrollmentToken, enrollmentTokenPath: enrollmentTokenPath, ca: ca, allowPrivateProbe: allowPrivateProbe, version: version}
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+	})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ready"})
+	})
+	mux.HandleFunc("GET /version", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"version": s.version})
+	})
+	mux.HandleFunc("GET /api/v1/agent/ca", s.handleCACert)
+	mux.HandleFunc("POST /api/v1/agent/enroll", s.handleEnroll)
+	mux.Handle("POST /api/v1/agent/enrollment-tokens", s.requireAdmin(http.HandlerFunc(s.handleCreateEnrollmentToken)))
+	mux.Handle("POST /api/v1/agent/heartbeat", s.requireAgent(http.HandlerFunc(s.handleHeartbeat)))
+	mux.Handle("POST /api/v1/agent/tasks/poll", s.requireAgent(http.HandlerFunc(s.handlePollTasks)))
+	mux.Handle("GET /api/v1/domains", s.requireAdmin(http.HandlerFunc(s.handleListDomains)))
+	mux.Handle("POST /api/v1/domains", s.requireAdmin(http.HandlerFunc(s.handleCreateDomain)))
+	mux.Handle("POST /api/v1/domains/{id}/probe", s.requireAdmin(http.HandlerFunc(s.handleProbeDomain)))
+	mux.Handle("GET /api/v1/certificates", s.requireAdmin(http.HandlerFunc(s.handleListCertificates)))
+	mux.Handle("GET /api/v1/jobs/{id}", s.requireAdmin(http.HandlerFunc(s.handleGetJob)))
+	mux.Handle("GET /api/v1/agents", s.requireAdmin(http.HandlerFunc(s.handleListAgents)))
+	mux.Handle("GET /", webui.Handler())
+	return securityHeaders(mux)
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) requireAdmin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		const prefix = "Bearer "
+		header := r.Header.Get("Authorization")
+		if len(header) <= len(prefix) || header[:len(prefix)] != prefix || !security.ConstantTimeEqual(header[len(prefix):], s.adminToken) {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "valid bearer token required")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) requireAgent(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 || len(r.TLS.VerifiedChains) == 0 {
+			writeError(w, http.StatusUnauthorized, "agent_mtls_required", "verified agent client certificate required")
+			return
+		}
+		id := r.TLS.PeerCertificates[0].Subject.CommonName
+		if id == "" {
+			writeError(w, http.StatusUnauthorized, "invalid_agent_certificate", "agent identity missing")
+			return
+		}
+		if _, err := s.store.GetAgent(id); err != nil {
+			writeError(w, http.StatusUnauthorized, "unknown_agent", "agent is not registered")
+			return
+		}
+		r.Header.Set("X-SSLGuard-Agent-ID", id)
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) runProbe(jobID string, dID string, host string, port int, sni string) {
+	job, err := s.store.GetJob(jobID)
+	if err != nil {
+		return
+	}
+	job.Status = "running"
+	job.UpdatedAt = time.Now().UTC()
+	_ = s.store.UpdateJob(job)
+	ctx, cancel := timeouts(15 * time.Second)
+	defer cancel()
+	result, err := certprobe.Probe(ctx, host, port, sni, s.allowPrivateProbe)
+	if err != nil {
+		_ = s.store.MarkProbeError(dID, err.Error())
+		job.Status = "failed"
+		job.Error = err.Error()
+		job.UpdatedAt = time.Now().UTC()
+		_ = s.store.UpdateJob(job)
+		return
+	}
+	cert := result.Certificate
+	cert.DomainID = dID
+	if err = s.store.SaveProbe(dID, cert); err != nil {
+		job.Status = "failed"
+		job.Error = err.Error()
+	} else {
+		job.Status = "succeeded"
+		job.Result = cert
+	}
+	job.UpdatedAt = time.Now().UTC()
+	_ = s.store.UpdateJob(job)
+}
+
+// Kept as small wrappers so the asynchronous job runner remains independent of HTTP handlers.
+func timeouts(d time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), d)
+}

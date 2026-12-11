@@ -1,0 +1,8 @@
+/data/
+/dist/
+/ui/node_modules/
+/ui/dist/
+*.exe
+*.test
+*.out
+.env
