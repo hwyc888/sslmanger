@@ -2,6 +2,7 @@ package acmeissuer
 
 import (
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -11,6 +12,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -20,6 +22,7 @@ import (
 	"github.com/go-acme/lego/v5"
 	"github.com/go-acme/lego/v5/acme"
 	"github.com/go-acme/lego/v5/certcrypto"
+	"github.com/go-acme/lego/v5/certificate"
 	"github.com/go-acme/lego/v5/challenge/http01"
 	"github.com/go-acme/lego/v5/registration"
 	"github.com/go-acme/lego/v5/providers/dns/cloudflare"
@@ -36,14 +39,14 @@ type Request struct {
 }
 
 type Result struct {
-	Domains          []string  `json:"domains"`
-	Issuer           string    `json:"issuer"`
-	SerialNumber     string    `json:"serialNumber"`
-	NotBefore        time.Time `json:"notBefore"`
-	NotAfter         time.Time `json:"notAfter"`
-	FingerprintSHA256 string   `json:"fingerprintSha256"`
-	CertificateFile  string    `json:"certificateFile"`
-	PrivateKeyFile   string    `json:"privateKeyFile"`
+	Domains           []string  `json:"domains"`
+	Issuer            string    `json:"issuer"`
+	SerialNumber      string    `json:"serialNumber"`
+	NotBefore         time.Time `json:"notBefore"`
+	NotAfter          time.Time `json:"notAfter"`
+	FingerprintSHA256 string    `json:"fingerprintSha256"`
+	CertificateFile   string    `json:"certificateFile"`
+	PrivateKeyFile    string    `json:"privateKeyFile"`
 }
 
 type accountUser struct {
@@ -52,12 +55,9 @@ type accountUser struct {
 	registration *acme.ExtendedAccount
 }
 
-func (u *accountUser) GetEmail() string { return u.email }
+func (u *accountUser) GetEmail() string                         { return u.email }
 func (u *accountUser) GetRegistration() *acme.ExtendedAccount { return u.registration }
-func (u *accountUser) GetPrivateKey() interfaceSigner { return u.key }
-
-// interfaceSigner is an alias-compatible crypto.Signer return type.
-type interfaceSigner = crypto.Signer
+func (u *accountUser) GetPrivateKey() crypto.Signer           { return u.key }
 
 func Issue(ctx context.Context, dataDir string, req Request) (Result, error) {
 	var out Result
@@ -68,13 +68,26 @@ func Issue(ctx context.Context, dataDir string, req Request) (Result, error) {
 	if strings.TrimSpace(req.Email) == "" {
 		return out, fmt.Errorf("ACME account email is required")
 	}
+
 	directory := strings.TrimSpace(req.CADirectory)
 	if directory == "" {
 		directory = lego.DirectoryURLLetsEncrypt
 	}
+	parsedDirectory, err := url.ParseRequestURI(directory)
+	if err != nil || parsedDirectory.Scheme != "https" || parsedDirectory.Host == "" {
+		return out, fmt.Errorf("ACME directory must be a valid HTTPS URL")
+	}
+
 	challengeType := strings.ToLower(strings.TrimSpace(req.Challenge))
 	if challengeType == "" {
 		challengeType = "http-01"
+	}
+	if challengeType == "http-01" {
+		for _, name := range domains {
+			if strings.HasPrefix(name, "*.") {
+				return out, fmt.Errorf("wildcard certificates require DNS-01 validation")
+			}
+		}
 	}
 
 	accountID := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ToLower(directory)+"\n"+strings.ToLower(req.Email))))
@@ -167,14 +180,10 @@ func Issue(ctx context.Context, dataDir string, req Request) (Result, error) {
 	}
 
 	return Result{
-		Domains: domains,
-		Issuer: leaf.Issuer.String(),
-		SerialNumber: leaf.SerialNumber.Text(16),
-		NotBefore: leaf.NotBefore.UTC(),
-		NotAfter: leaf.NotAfter.UTC(),
+		Domains: domains, Issuer: leaf.Issuer.String(), SerialNumber: leaf.SerialNumber.Text(16),
+		NotBefore: leaf.NotBefore.UTC(), NotAfter: leaf.NotAfter.UTC(),
 		FingerprintSHA256: fmt.Sprintf("%X", fingerprint),
-		CertificateFile: certPath,
-		PrivateKeyFile: keyPath,
+		CertificateFile: certPath, PrivateKeyFile: keyPath,
 	}, nil
 }
 
@@ -232,6 +241,7 @@ func loadAccount(dir, email string) (*accountUser, error) {
 			return nil, err
 		}
 	}
+
 	accountPath := filepath.Join(dir, "account.json")
 	accountJSON, err := os.ReadFile(accountPath)
 	if err == nil {
