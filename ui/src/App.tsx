@@ -49,6 +49,14 @@ export default function App() {
   const [nginxVerifyAddress, setNginxVerifyAddress] = useState('127.0.0.1')
   const [nginxVerifyPort, setNginxVerifyPort] = useState('443')
   const [nginxLoading, setNginxLoading] = useState(false)
+  const [iisAgentId, setIisAgentId] = useState('')
+  const [iisCertificateId, setIisCertificateId] = useState('')
+  const [iisSiteName, setIisSiteName] = useState('Default Web Site')
+  const [iisServerName, setIisServerName] = useState('')
+  const [iisHttpsPort, setIisHttpsPort] = useState('443')
+  const [iisVerifyAddress, setIisVerifyAddress] = useState('127.0.0.1')
+  const [iisVerifyPort, setIisVerifyPort] = useState('443')
+  const [iisLoading, setIisLoading] = useState(false)
   const [hostname, setHostname] = useState('')
   const [port, setPort] = useState('443')
   const [acmeDomains, setAcmeDomains] = useState('')
@@ -369,6 +377,27 @@ export default function App() {
     finally { setNginxLoading(false) }
   }
 
+  async function deployIISToAgent(e: FormEvent) {
+    e.preventDefault()
+    setIisLoading(true); setError(''); setNotice('')
+    try {
+      const result = await api<{ task: AgentTask }>('/api/v1/agents/' + iisAgentId + '/deployments/iis', {
+        method: 'POST',
+        body: JSON.stringify({
+          certificateId: iisCertificateId,
+          siteName: iisSiteName.trim(),
+          serverName: iisServerName.trim(),
+          httpsPort: Number(iisHttpsPort),
+          verifyAddress: iisVerifyAddress.trim(),
+          verifyPort: Number(iisVerifyPort),
+        }),
+      })
+      setNotice('IIS 部署任务已创建：' + result.task.id + '。Windows Agent 将导入证书、更新指定站点绑定并执行 TLS 指纹验证；失败时恢复原绑定。')
+      await refresh()
+    } catch (e) { setError(e instanceof Error ? e.message : '创建 IIS 部署任务失败') }
+    finally { setIisLoading(false) }
+  }
+
   async function renewManaged(id: string) {
     try { const result = await api<{ jobId: string }>(`/api/v1/managed-certificates/${id}/renew`, { method: 'POST', body: '{}' }); setNotice(`续期任务 ${result.jobId} 已创建。`); await refresh() }
     catch (e) { setError(e instanceof Error ? e.message : '续期失败') }
@@ -475,6 +504,18 @@ export default function App() {
         <label>TLS 验证地址<input value={nginxVerifyAddress} onChange={e => setNginxVerifyAddress(e.target.value)} placeholder="127.0.0.1" required/><small>默认从 Nginx 所在服务器本机验证，可填写该节点的内网 IP。</small></label>
         <label>TLS 验证端口<input type="number" min="1" max="65535" value={nginxVerifyPort} onChange={e => setNginxVerifyPort(e.target.value)} required/></label>
         <div className="acme-actions"><button className="primary" disabled={nginxLoading || !agents.some(a => a.os.toLowerCase() === 'linux') || !managedCertificates.some(c => c.status === 'active')}>{nginxLoading ? '创建任务中…' : '创建 Nginx 部署任务'}</button><span className="hint">Agent 仅执行固定的 nginx -t 和 systemctl reload nginx，不支持远程 Shell。Nginx 虚拟主机须预先引用 SSLGuard 证书路径。</span></div>
+      </form></section>
+)}
+            {isAdmin && (
+<section className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">WINDOWS IIS DEPLOYMENT · PHASE 4</p><h2>部署证书到 Windows IIS</h2></div><span className="muted">Windows Agent · 证书存储与绑定回滚</span></div><form onSubmit={deployIISToAgent} className="acme-form">
+        <label>Windows Agent<select value={iisAgentId} onChange={e => setIisAgentId(e.target.value)} required><option value="">选择 Windows 部署目标</option>{agents.filter(a => a.os.toLowerCase() === 'windows').map(a => <option key={a.id} value={a.id}>{a.name} · {a.status}</option>)}</select></label>
+        <label>托管证书<select value={iisCertificateId} onChange={e => { const id = e.target.value; setIisCertificateId(id); const cert = managedCertificates.find(item => item.id === id); setIisServerName(cert?.domains.find(name => !name.startsWith('*.')) || '') }} required><option value="">选择有效证书</option>{managedCertificates.filter(c => c.status === 'active').map(c => <option key={c.id} value={c.id}>{c.domains.join(', ')} · {date(c.notAfter)}</option>)}</select></label>
+        <label>IIS 站点名称<input value={iisSiteName} onChange={e => setIisSiteName(e.target.value)} placeholder="Default Web Site" maxLength={128} required/><small>必须与 IIS 管理器中的站点名称完全一致。</small></label>
+        <label>绑定域名<input value={iisServerName} onChange={e => setIisServerName(e.target.value)} placeholder="www.example.com" required/><small>必须由所选证书覆盖；通配符证书请填写实际主机名。</small></label>
+        <label>HTTPS 绑定端口<input type="number" min="1" max="65535" value={iisHttpsPort} onChange={e => setIisHttpsPort(e.target.value)} required/></label>
+        <label>TLS 验证地址<input value={iisVerifyAddress} onChange={e => setIisVerifyAddress(e.target.value)} placeholder="127.0.0.1" required/><small>默认从 Windows 节点本机验证，可填写该节点内网 IP。</small></label>
+        <label>TLS 验证端口<input type="number" min="1" max="65535" value={iisVerifyPort} onChange={e => setIisVerifyPort(e.target.value)} required/></label>
+        <div className="acme-actions"><button className="primary" disabled={iisLoading || !agents.some(a => a.os.toLowerCase() === 'windows') || !managedCertificates.some(c => c.status === 'active')}>{iisLoading ? '创建任务中…' : '创建 IIS 部署任务'}</button><span className="hint">请先在 IIS 中创建匹配的 HTTPS 绑定（站点、域名和端口）。Agent 使用固定的本地 IIS 管理操作，不执行任意 PowerShell；验证失败会恢复原证书绑定。</span></div>
       </form></section>
 )}
             <section className="content-grid"><div className="panel"><div className="panel-head"><div><p className="eyebrow">DOMAINS</p><h2>域名巡检</h2></div><button className="ghost" onClick={() => void refresh()}>刷新</button></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>状态</th><th>证书有效期</th><th>操作</th></tr></thead><tbody>{domains.map(d => { const c=latestByDomain.get(d.id); const days=c?daysLeft(c.notAfter):null; return <tr key={d.id}><td><strong>{d.hostname}</strong><small>:{d.port}</small></td><td><Status value={d.status}/></td><td>{c ? <span className={days!==null&&days<=30?'warning-text':''}>{days!==null&&days<=0?'已过期':`剩余 ${days} 天`}</span> : '等待探测'}</td><td>{canOperate && <button className="link-button" onClick={() => void probe(d.id)}>重新检测</button>}</td></tr> })}{domains.length===0&&<tr><td colSpan={4} className="empty">尚未添加域名</td></tr>}</tbody></table></div></div>
