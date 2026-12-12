@@ -601,3 +601,69 @@ func (s *Service) importPFX(ctx context.Context, req ImportRequest) (domain.Mana
 	req.PFXPassword = ""
 	return s.Import(ctx, req)
 }
+
+func (s *Service) ValidateStoredSecrets() error {
+	certificates, err := s.store.ListManagedCertificates()
+	if err != nil {
+		return err
+	}
+	for _, cert := range certificates {
+		if len(cert.PrivateKeyEncrypted) > 0 {
+			plain, decryptErr := s.vault.Decrypt(privateKeyPurpose(cert.ID), cert.PrivateKeyEncrypted)
+			if decryptErr != nil {
+				return fmt.Errorf("validate managed certificate %s private key: %w", cert.ID, decryptErr)
+			}
+			zeroBytes(plain)
+		}
+		if len(cert.DNSCredentialEncrypted) > 0 {
+			plain, decryptErr := s.vault.Decrypt(dnsCredentialPurpose(cert.ID), cert.DNSCredentialEncrypted)
+			if decryptErr != nil {
+				return fmt.Errorf("validate managed certificate %s DNS credential: %w", cert.ID, decryptErr)
+			}
+			zeroBytes(plain)
+		}
+	}
+
+	versions, err := s.store.ListManagedCertificateVersionSecrets()
+	if err != nil {
+		return err
+	}
+	for _, version := range versions {
+		if len(version.PrivateKeyEncrypted) > 0 {
+			plain, decryptErr := s.vault.Decrypt(privateKeyPurpose(version.CertificateID), version.PrivateKeyEncrypted)
+			if decryptErr != nil {
+				return fmt.Errorf("validate certificate version for %s private key: %w", version.CertificateID, decryptErr)
+			}
+			zeroBytes(plain)
+		}
+		if len(version.DNSCredentialEncrypted) > 0 {
+			plain, decryptErr := s.vault.Decrypt(dnsCredentialPurpose(version.CertificateID), version.DNSCredentialEncrypted)
+			if decryptErr != nil {
+				return fmt.Errorf("validate certificate version for %s DNS credential: %w", version.CertificateID, decryptErr)
+			}
+			zeroBytes(plain)
+		}
+	}
+
+	accounts, err := s.store.ListACMEAccounts()
+	if err != nil {
+		return err
+	}
+	for _, account := range accounts {
+		if len(account.PrivateKeyEncrypted) == 0 {
+			continue
+		}
+		plain, decryptErr := s.vault.Decrypt(accountKeyPurpose(account.CAURL, account.Email), account.PrivateKeyEncrypted)
+		if decryptErr != nil {
+			return fmt.Errorf("validate ACME account key for %s: %w", account.Email, decryptErr)
+		}
+		zeroBytes(plain)
+	}
+	return nil
+}
+
+func zeroBytes(value []byte) {
+	for i := range value {
+		value[i] = 0
+	}
+}
