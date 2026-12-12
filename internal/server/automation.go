@@ -36,11 +36,35 @@ func (s *Server) handleListRenewalPolicies(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
+	identity, _ := requestAccessIdentity(r)
+	if identity.Scoped {
+		filtered := make([]domain.RenewalPolicy, 0, len(items))
+		for _, item := range items {
+			if !certificateScopeAllows(identity, item.CertificateID) { continue }
+			if len(item.DeploymentTargets) > 0 {
+				targets := make([]domain.DeploymentTarget, 0, len(item.DeploymentTargets))
+				for _, target := range item.DeploymentTargets {
+					if agentScopeAllows(identity, target.AgentID) { targets = append(targets, target) }
+				}
+				item.DeploymentTargets = targets
+				item.AutoDeploy = len(targets) > 0
+			} else if item.AutoDeploy && !agentScopeAllows(identity, item.AgentID) {
+				item.AutoDeploy = false
+				item.AgentID = ""
+				item.ServerName = ""
+				item.VerifyAddress = ""
+				item.VerifyPort = 0
+			}
+			filtered = append(filtered, item)
+		}
+		items = filtered
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (s *Server) handleSaveRenewalPolicy(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !s.requireCertificateScope(w, r, id) { return }
 	cert, err := s.store.GetManagedCertificate(id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -80,6 +104,9 @@ func (s *Server) handleSaveRenewalPolicy(w http.ResponseWriter, r *http.Request)
 	if len(targets) > 0 && !req.Enabled {
 		writeError(w, http.StatusBadRequest, "auto_deploy_requires_renewal", "enable automatic renewal before configuring deployment targets")
 		return
+	}
+	for _, target := range targets {
+		if !s.requireAgentScope(w, r, target.AgentID) { return }
 	}
 	normalized, err := s.validateRenewalDeploymentTargets(id, targets)
 	if err != nil {
@@ -279,6 +306,12 @@ func (s *Server) handleListNotificationEvents(w http.ResponseWriter, r *http.Req
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "notification_events_read_failed", err.Error())
 		return
+	}
+	identity, _ := requestAccessIdentity(r)
+	if identity.Scoped && len(identity.CertificateIDs) > 0 {
+		filtered := make([]domain.NotificationEvent, 0, len(items))
+		for _, item := range items { if certificateScopeAllows(identity, item.CertificateID) { filtered = append(filtered, item) } }
+		items = filtered
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }

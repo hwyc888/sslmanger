@@ -25,10 +25,16 @@ func (s *Server) handleListDomains(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
+	items, err = s.filterDomainByCertificateScope(r, items)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (s *Server) handleCreateDomain(w http.ResponseWriter, r *http.Request) {
+	if !s.requireGlobalResourceScope(w, r) { return }
 	var req createDomainRequest
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -80,6 +86,7 @@ func (s *Server) handleCreateDomain(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleProbeDomain(w http.ResponseWriter, r *http.Request) {
+	if !s.requireGlobalResourceScope(w, r) { return }
 	d, err := s.store.GetDomain(r.PathValue("id"))
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -118,7 +125,21 @@ func (s *Server) handleListCertificates(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	domains, err := s.store.ListDomains()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	domains, err = s.filterDomainByCertificateScope(r, domains)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	allowed := make(map[string]bool, len(domains))
+	for _, item := range domains { allowed[item.ID] = true }
+	filtered := make([]domain.Certificate, 0, len(items))
+	for _, item := range items { if allowed[item.DomainID] { filtered = append(filtered, item) } }
+	writeJSON(w, http.StatusOK, map[string]any{"items": filtered})
 }
 
 func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
@@ -131,6 +152,23 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
+	domains, err := s.store.ListDomains()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	allowedDomains, err := s.filterDomainByCertificateScope(r, domains)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	allowed := false
+	for _, domain := range allowedDomains { if domain.ID == item.DomainID { allowed = true; break } }
+	if !allowed {
+		s.recordAudit(r, "access.denied", r.URL.Path, "domain_scope_denied")
+		writeError(w, http.StatusForbidden, "domain_scope_denied", "access token is not scoped for this domain")
+		return
+	}
 	writeJSON(w, http.StatusOK, item)
 }
 
@@ -139,6 +177,12 @@ func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
+	}
+	identity, _ := requestAccessIdentity(r)
+	if identity.Scoped && len(identity.AgentIDs) > 0 {
+		filtered := make([]domain.Agent, 0, len(items))
+		for _, item := range items { if agentScopeAllows(identity, item.ID) { filtered = append(filtered, item) } }
+		items = filtered
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
