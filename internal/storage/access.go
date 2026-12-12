@@ -101,29 +101,39 @@ func (s *Store) ListAccessTokens() ([]domain.AccessToken, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	items := make([]domain.AccessToken, 0)
 	for rows.Next() {
 		var item domain.AccessToken
 		var created, expires, lastUsed, revoked string
 		if err = rows.Scan(&item.ID, &item.Name, &item.Role, &created, &expires, &lastUsed, &revoked); err != nil {
+			rows.Close()
 			return nil, err
 		}
 		item.CreatedAt, err = time.Parse(time.RFC3339Nano, created)
 		if err != nil {
+			rows.Close()
 			return nil, err
 		}
 		item.ExpiresAt = parseOptionalTime(expires)
 		item.LastUsedAt = parseOptionalTime(lastUsed)
 		item.RevokedAt = parseOptionalTime(revoked)
-		item.AgentIDs, item.CertificateIDs, err = s.ListAccessTokenScopes(item.ID)
+		items = append(items, item)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	if err = rows.Close(); err != nil {
+		return nil, err
+	}
+	for i := range items {
+		items[i].AgentIDs, items[i].CertificateIDs, err = s.ListAccessTokenScopes(items[i].ID)
 		if err != nil {
 			return nil, err
 		}
-		item.Scoped = len(item.AgentIDs)+len(item.CertificateIDs) > 0
-		items = append(items, item)
+		items[i].Scoped = len(items[i].AgentIDs)+len(items[i].CertificateIDs) > 0
 	}
-	return items, rows.Err()
+	return items, nil
 }
 
 func (s *Store) RevokeAccessToken(id string,now time.Time)(bool,error){
