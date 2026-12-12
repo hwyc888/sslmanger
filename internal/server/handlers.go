@@ -70,7 +70,7 @@ func (s *Server) handleCreateDomain(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
-	job, err := s.newProbeJob(d)
+	job, err := s.newProbeJob(d, s.auditActor(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "job_error", err.Error())
 		return
@@ -89,7 +89,7 @@ func (s *Server) handleProbeDomain(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
-	job, err := s.newProbeJob(d)
+	job, err := s.newProbeJob(d, s.auditActor(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "job_error", err.Error())
 		return
@@ -98,7 +98,7 @@ func (s *Server) handleProbeDomain(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"jobId": job.ID, "status": job.Status})
 }
 
-func (s *Server) newProbeJob(d domain.Domain) (domain.Job, error) {
+func (s *Server) newProbeJob(d domain.Domain, actor string) (domain.Job, error) {
 	id, err := security.NewID()
 	if err != nil {
 		return domain.Job{}, err
@@ -108,7 +108,7 @@ func (s *Server) newProbeJob(d domain.Domain) (domain.Job, error) {
 	if err = s.store.CreateJob(j); err != nil {
 		return j, err
 	}
-	go s.runProbe(j.ID, d.ID, d.Hostname, d.Port, d.SNI)
+	go s.runProbe(j.ID, d.ID, d.Hostname, d.Port, d.SNI, actor)
 	return j, nil
 }
 

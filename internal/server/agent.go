@@ -244,7 +244,10 @@ func (s *Server) handleCreateNginxDeployment(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleGetAgentTaskCertificate(w http.ResponseWriter, r *http.Request) {
+	agentID := r.Header.Get("X-SSLGuard-Agent-ID")
+	taskID := r.PathValue("id")
 	if s.acmeService == nil {
+		s.recordAuditAs("agent:"+agentID, "certificate.private_key.deliver", taskID, "service_unavailable")
 		writeError(w, http.StatusServiceUnavailable, "certificate_service_unavailable", "certificate service is not initialized")
 		return
 	}
@@ -257,32 +260,36 @@ func (s *Server) handleGetAgentTaskCertificate(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "lease_token_required", "task lease token is required")
 		return
 	}
-	agentID := r.Header.Get("X-SSLGuard-Agent-ID")
-	kind, payloadJSON, err := s.store.GetAgentTaskPayloadForLease(agentID, r.PathValue("id"), req.LeaseToken, time.Now().UTC())
+	kind, payloadJSON, err := s.store.GetAgentTaskPayloadForLease(agentID, taskID, req.LeaseToken, time.Now().UTC())
 	if err != nil {
+		s.recordAuditAs("agent:"+agentID, "certificate.private_key.deliver", taskID, "lease_denied")
 		writeError(w, http.StatusConflict, "task_lease_invalid", "task lease is expired, invalid, or belongs to another agent")
 		return
 	}
 	if kind != "nginx.deploy" {
+		s.recordAuditAs("agent:"+agentID, "certificate.private_key.deliver", taskID, "unsupported_task")
 		writeError(w, http.StatusBadRequest, "unsupported_task_kind", "certificate material is available only for Nginx deployment tasks")
 		return
 	}
 	var payload nginxDeploymentPayload
 	if err = json.Unmarshal(payloadJSON, &payload); err != nil {
+		s.recordAuditAs("agent:"+agentID, "certificate.private_key.deliver", taskID, "invalid_payload")
 		writeError(w, http.StatusInternalServerError, "task_payload_invalid", "stored deployment task payload is invalid")
 		return
 	}
 	cert, err := s.store.GetManagedCertificate(payload.CertificateID)
 	if err != nil {
+		s.recordAuditAs("agent:"+agentID, "certificate.private_key.deliver", taskID, "certificate_not_found")
 		writeError(w, http.StatusNotFound, "certificate_not_found", "managed certificate is no longer available")
 		return
 	}
 	bundle, err := s.acmeService.GetBundle(cert.ID)
 	if err != nil {
+		s.recordAuditAs("agent:"+agentID, "certificate.private_key.deliver", taskID, "material_unavailable")
 		writeError(w, http.StatusInternalServerError, "certificate_material_unavailable", "unable to retrieve managed certificate material")
 		return
 	}
-	s.recordAuditAs("agent:"+agentID, "certificate.private_key.deliver", r.PathValue("id"), "success")
+	s.recordAuditAs("agent:"+agentID, "certificate.private_key.deliver", taskID, "success")
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"certificatePem": string(bundle.CertificatePEM),

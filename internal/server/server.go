@@ -71,7 +71,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/notifications/settings", s.requireOperator(http.HandlerFunc(s.handleGetNotificationSettings)))
 	mux.Handle("PUT /api/v1/notifications/settings", s.requireAdmin(http.HandlerFunc(s.handleSaveNotificationSettings)))
 	mux.Handle("POST /api/v1/notifications/test", s.requireAdmin(http.HandlerFunc(s.handleTestNotification)))
-	mux.Handle("GET /api/v1/notifications/events", s.requireAdmin(http.HandlerFunc(s.handleListNotificationEvents)))
+	mux.Handle("GET /api/v1/notifications/events", s.requireOperator(http.HandlerFunc(s.handleListNotificationEvents)))
 
 	mux.Handle("GET /api/v1/session", s.requireAdmin(http.HandlerFunc(s.handleGetSession)))
 	mux.Handle("GET /api/v1/access-tokens", s.requireOwner(http.HandlerFunc(s.handleListAccessTokens)))
@@ -117,12 +117,14 @@ func (s *Server) requireAdmin(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "unauthorized", "valid active access token required")
 			return
 		}
+		ctx := context.WithValue(r.Context(), accessIdentityKey{}, accessIdentity{ID:item.ID,Name:item.Name,Role:item.Role})
+		authenticatedRequest := r.WithContext(ctx)
 		if item.Role == "viewer" && r.Method != http.MethodGet && r.Method != http.MethodHead {
+			s.recordAudit(authenticatedRequest, "access.denied", r.URL.Path, "viewer_read_only")
 			writeError(w, http.StatusForbidden, "read_only_role", "viewer role is read-only")
 			return
 		}
-		ctx := context.WithValue(r.Context(), accessIdentityKey{}, accessIdentity{ID:item.ID,Name:item.Name,Role:item.Role})
-		next.ServeHTTP(w, r.WithContext(ctx))
+		next.ServeHTTP(w, authenticatedRequest)
 	})
 }
 
@@ -130,6 +132,7 @@ func (s *Server) requireOwner(next http.Handler) http.Handler {
 	return s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		identity, ok := r.Context().Value(accessIdentityKey{}).(accessIdentity)
 		if !ok || identity.Role != "admin" {
+			s.recordAudit(r, "access.denied", r.URL.Path, "bootstrap_admin_required")
 			writeError(w, http.StatusForbidden, "owner_required", "bootstrap administrator permission required")
 			return
 		}
@@ -141,6 +144,7 @@ func (s *Server) requireOperator(next http.Handler) http.Handler {
 	return s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		identity, ok := r.Context().Value(accessIdentityKey{}).(accessIdentity)
 		if !ok || (identity.Role != "admin" && identity.Role != "operator") {
+			s.recordAudit(r, "access.denied", r.URL.Path, "operator_required")
 			writeError(w, http.StatusForbidden, "operator_required", "operator or bootstrap administrator permission required")
 			return
 		}
@@ -168,7 +172,7 @@ func (s *Server) requireAgent(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) runProbe(jobID string, dID string, host string, port int, sni string) {
+func (s *Server) runProbe(jobID string, dID string, host string, port int, sni, actor string) {
 	job, err := s.store.GetJob(jobID)
 	if err != nil {
 		return
@@ -185,6 +189,7 @@ func (s *Server) runProbe(jobID string, dID string, host string, port int, sni s
 		job.Error = err.Error()
 		job.UpdatedAt = time.Now().UTC()
 		_ = s.store.UpdateJob(job)
+		s.recordAuditAs(actor, "domain.probe.complete", dID, "failed")
 		return
 	}
 	cert := result.Certificate
@@ -198,6 +203,7 @@ func (s *Server) runProbe(jobID string, dID string, host string, port int, sni s
 	}
 	job.UpdatedAt = time.Now().UTC()
 	_ = s.store.UpdateJob(job)
+	s.recordAuditAs(actor, "domain.probe.complete", dID, job.Status)
 }
 
 
