@@ -19,7 +19,7 @@ jobs:
 
       - name: Apply Phase 2 source snapshot
         run: |
-          cat .github/patches/phase2.part* | base64 --decode > "$RUNNER_TEMP/sslguard-phase2.tar.xz"
+          cat .github/patches/phase2.part00 .github/patches/phase2.part01 .github/patches/phase2.part02 .github/patches/phase2.part03 .github/patches/phase2.part04a .github/patches/phase2.part04b .github/patches/phase2.part05 | base64 --decode > "$RUNNER_TEMP/sslguard-phase2.tar.xz"
           xz -t "$RUNNER_TEMP/sslguard-phase2.tar.xz"
           tar -xJf "$RUNNER_TEMP/sslguard-phase2.tar.xz" -C .
           rm -rf .github/patches
