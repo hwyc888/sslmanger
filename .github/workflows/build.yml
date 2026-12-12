@@ -61,6 +61,7 @@ jobs:
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dist/windows-amd64/sslguard-backup.exe ./cmd/sslguard-backup
           cp README.md dist/windows-amd64/README.md
           cp scripts/install-agent-windows.ps1 dist/windows-amd64/
+          cp docs/IIS_DEPLOYMENT.md dist/windows-amd64/
 
       - name: Build Linux AMD64
         run: |
@@ -71,6 +72,7 @@ jobs:
           cp README.md dist/linux-amd64/README.md
           cp deployments/systemd/sslguard-agent.service dist/linux-amd64/
           cp scripts/install-agent-linux.sh dist/linux-amd64/
+          cp docs/NGINX_DEPLOYMENT.md dist/linux-amd64/
 
       - name: Upload source snapshot
         uses: actions/upload-artifact@v4
