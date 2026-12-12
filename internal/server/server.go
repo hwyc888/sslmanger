@@ -172,7 +172,7 @@ func (s *Server) requireAgent(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) runProbe(jobID string, dID string, host string, port int, sni string) {
+func (s *Server) runProbe(jobID string, dID string, host string, port int, sni, actor string) {
 	job, err := s.store.GetJob(jobID)
 	if err != nil {
 		return
@@ -189,6 +189,7 @@ func (s *Server) runProbe(jobID string, dID string, host string, port int, sni s
 		job.Error = err.Error()
 		job.UpdatedAt = time.Now().UTC()
 		_ = s.store.UpdateJob(job)
+		s.recordAuditAs(actor, "domain.probe.complete", dID, "failed")
 		return
 	}
 	cert := result.Certificate
@@ -202,6 +203,7 @@ func (s *Server) runProbe(jobID string, dID string, host string, port int, sni s
 	}
 	job.UpdatedAt = time.Now().UTC()
 	_ = s.store.UpdateJob(job)
+	s.recordAuditAs(actor, "domain.probe.complete", dID, job.Status)
 }
 
 
