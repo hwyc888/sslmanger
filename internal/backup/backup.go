@@ -70,6 +70,9 @@ func Create(dataDir, outputPath string, passphrase []byte) error {
 	if err != nil {
 		return err
 	}
+	if err := ensureOutsideDataDir(dataDir, outputPath); err != nil {
+		return err
+	}
 	dbPath := filepath.Join(dataDir, "sslguard.db")
 	if err := requireRegularFile(dbPath); err != nil {
 		return fmt.Errorf("database: %w", err)
@@ -161,6 +164,9 @@ func Restore(backupPath, targetDir string, passphrase []byte) error {
 	if err := ensureNewPath(targetDir); err != nil {
 		return err
 	}
+	if err := requireRegularFile(backupPath); err != nil {
+		return fmt.Errorf("backup file: %w", err)
+	}
 	targetDir, err := filepath.Abs(targetDir)
 	if err != nil {
 		return err
@@ -214,6 +220,21 @@ func ensureNewPath(path string) error {
 	return os.MkdirAll(filepath.Dir(path), 0700)
 }
 
+func ensureOutsideDataDir(dataDir, outputPath string) error {
+	absOutput, err := filepath.Abs(outputPath)
+	if err != nil {
+		return err
+	}
+	relative, err := filepath.Rel(dataDir, absOutput)
+	if err != nil {
+		return err
+	}
+	if relative == "." || (relative != ".." && !strings.HasPrefix(relative, ".."+string(os.PathSeparator))) {
+		return fmt.Errorf("backup output must be outside the SSLGuard data directory")
+	}
+	return nil
+}
+
 func requireRegularFile(path string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -237,6 +258,9 @@ func appendFileEntry(entries *[]archiveEntry, dataDir, name string, required boo
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("%s must be a regular file", name)
 	}
+	if info.Size() < 0 || info.Size() > maxFileSize {
+		return fmt.Errorf("%s exceeds the maximum backup file size", name)
+	}
 	*entries = append(*entries, archiveEntry{name: name, path: path, mode: modeFor(name)})
 	return nil
 }
@@ -259,6 +283,21 @@ func modeFor(name string) os.FileMode {
 }
 
 func writeArchive(path string, entries []archiveEntry) error {
+	var total int64
+	for _, entry := range entries {
+		size := int64(len(entry.data))
+		if entry.data == nil {
+			info, err := os.Stat(entry.path)
+			if err != nil {
+				return err
+			}
+			size = info.Size()
+		}
+		if size < 0 || size > maxFileSize || total > maxTotalSize-size {
+			return fmt.Errorf("backup contents exceed the supported size")
+		}
+		total += size
+	}
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
@@ -336,6 +375,13 @@ func encryptFile(sourcePath, destinationPath string, passphrase []byte) error {
 		return err
 	}
 	defer input.Close()
+	info, err := input.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Size() > maxTotalSize+(16<<20) {
+		return fmt.Errorf("backup archive exceeds the supported size")
+	}
 
 	salt := make([]byte, saltSize)
 	iv := make([]byte, ivSize)
@@ -412,6 +458,9 @@ func decryptFile(sourcePath, destinationPath string, passphrase []byte) error {
 		return err
 	}
 	headerLen := len(backupMagic) + 1 + saltSize + ivSize
+	if info.Size() > int64(maxTotalSize+(16<<20))+int64(headerLen+tagSize) {
+		return fmt.Errorf("backup file exceeds the supported size")
+	}
 	if info.Size() < int64(headerLen+tagSize) {
 		return fmt.Errorf("backup file is truncated")
 	}
