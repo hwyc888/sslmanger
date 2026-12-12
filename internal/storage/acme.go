@@ -197,3 +197,45 @@ func (s *Store) ListManagedCertificates() ([]domain.ManagedCertificate, error) {
 	}
 	return items, nil
 }
+
+func (s *Store) ListACMEAccounts() ([]domain.ACMEAccount, error) {
+	rows, err := s.db.Query(`SELECT id,ca_url,email,private_key_encrypted,registration_json,updated_at FROM acme_accounts ORDER BY ca_url,email`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]domain.ACMEAccount, 0)
+	for rows.Next() {
+		var account domain.ACMEAccount
+		var updated string
+		if err := rows.Scan(&account.ID, &account.CAURL, &account.Email, &account.PrivateKeyEncrypted, &account.RegistrationJSON, &updated); err != nil {
+			return nil, err
+		}
+		account.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
+		items = append(items, account)
+	}
+	return items, rows.Err()
+}
+
+type ManagedCertificateVersionSecrets struct {
+	CertificateID          string
+	PrivateKeyEncrypted    []byte
+	DNSCredentialEncrypted []byte
+}
+
+func (s *Store) ListManagedCertificateVersionSecrets() ([]ManagedCertificateVersionSecrets, error) {
+	rows, err := s.db.Query(`SELECT certificate_id,private_key_encrypted,dns_credential_encrypted FROM managed_certificate_versions ORDER BY certificate_id,version_number`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]ManagedCertificateVersionSecrets, 0)
+	for rows.Next() {
+		var item ManagedCertificateVersionSecrets
+		if err := rows.Scan(&item.CertificateID, &item.PrivateKeyEncrypted, &item.DNSCredentialEncrypted); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
