@@ -148,7 +148,41 @@ The Linux Agent runs as the unprivileged sslguard user. The installer creates a 
 
 - `vault.key` encrypts ACME account keys, managed certificate private keys and DNS credentials. **Back up `vault.key` together with `sslguard.db` and the data directory.** Losing the vault key makes encrypted secrets unrecoverable.
 - Protect backups with encryption and restrict access. Do not copy `vault.key` to the same unprotected location as a database backup.
+- SSLGuard provides an offline encrypted backup/restore utility. It snapshots SQLite consistently, includes the Vault and Agent CA identity files, uses scrypt with AES-256-CTR + HMAC-SHA256 authentication, and validates encrypted ACME, certificate-version and notification secrets before completing a restore.
+- Stop the SSLGuard server before creating a backup so the database and local identity files are captured from one quiescent data directory. Backup output must be outside the data directory. Restore always targets a new, non-existing directory and never overwrites existing data.
+- The backup passphrase must be at least 12 bytes. Keep its passphrase file separate from the backup and restrict it to the service/operator account. Losing the passphrase makes the backup unrecoverable.
+- Custom TLS certificate/key files supplied outside the data directory are not included; back them up separately.
 - Downloaded ZIP files contain private keys; store and transmit them as secrets and remove temporary copies securely.
+
+## Encrypted backup and restore
+
+Build the backup utility:
+
+```sh
+go build -o sslguard-backup ./cmd/sslguard-backup
+```
+
+Create a strong passphrase file and protect it:
+
+```sh
+umask 077
+openssl rand -base64 32 > backup.pass
+chmod 600 backup.pass
+```
+
+Stop the SSLGuard server, then create a backup outside the data directory:
+
+```sh
+./sslguard-backup backup --data-dir ./data --output ./backups/sslguard-backup.enc --passphrase-file ./backup.pass
+```
+
+Restore to a new directory (the destination must not already exist):
+
+```sh
+./sslguard-backup restore --backup ./backups/sslguard-backup.enc --target-dir ./data-restored --passphrase-file ./backup.pass
+```
+
+On Windows, build with `go build -o sslguard-backup.exe ./cmd/sslguard-backup` and use the same `backup` / `restore` arguments with the executable name changed.
 
 ## Build
 
