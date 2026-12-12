@@ -177,3 +177,62 @@ func makeNginxTestCertificate(t *testing.T, hostname string) ([]byte, []byte) {
 	privateKeyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
 	return certificatePEM, privateKeyPEM
 }
+
+func TestIISDeploymentTaskRequiresWindowsAgentAndUsesLeasedCertificateDelivery(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "iis-tasks.db"))
+	if err != nil { t.Fatal(err) }
+	defer store.Close()
+	now := time.Now().UTC()
+	for _, item := range []domain.Agent{
+		{ID: "agent-windows", Name: "iis-01", OS: "windows", Arch: "amd64", LastSeen: now, CreatedAt: now},
+		{ID: "agent-linux", Name: "nginx-01", OS: "linux", Arch: "amd64", LastSeen: now, CreatedAt: now},
+	} {
+		if err := store.CreateAgent(item); err != nil { t.Fatal(err) }
+	}
+	certPEM, keyPEM := makeNginxTestCertificate(t, "example.com")
+	vault, err := security.NewVault(dir)
+	if err != nil { t.Fatal(err) }
+	certificateService := acmesvc.New(store, vault, 80)
+	managed, err := certificateService.Import(context.Background(), acmesvc.ImportRequest{Domains: []string{"example.com"}, CertificatePEM: string(certPEM), PrivateKeyPEM: string(keyPEM)})
+	if err != nil { t.Fatal(err) }
+	app := New(store, "admin-secret", "enroll-secret", filepath.Join(dir, "enrollment.token"), nil, false, "test")
+	app.SetACMEService(certificateService)
+
+	linuxReq := httptest.NewRequest(http.MethodPost, "/api/v1/agents/agent-linux/deployments/iis", strings.NewReader(`{"certificateId":"`+managed.ID+`","siteName":"Default Web Site","serverName":"example.com"}`))
+	linuxReq.Header.Set("Authorization", "Bearer admin-secret")
+	linuxRes := httptest.NewRecorder()
+	app.Handler().ServeHTTP(linuxRes, linuxReq)
+	if linuxRes.Code != http.StatusBadRequest { t.Fatalf("Linux Agent must be rejected, status=%d body=%s", linuxRes.Code, linuxRes.Body.String()) }
+
+	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/agents/agent-windows/deployments/iis", strings.NewReader(`{"certificateId":"`+managed.ID+`","siteName":"Default Web Site","serverName":"example.com","httpsPort":443}`))
+	createReq.Header.Set("Authorization", "Bearer admin-secret")
+	createRes := httptest.NewRecorder()
+	app.Handler().ServeHTTP(createRes, createReq)
+	if createRes.Code != http.StatusAccepted { t.Fatalf("create IIS deployment status=%d body=%s", createRes.Code, createRes.Body.String()) }
+	var created struct { Task domain.AgentTask `json:"task"` }
+	if err := json.Unmarshal(createRes.Body.Bytes(), &created); err != nil { t.Fatal(err) }
+	if created.Task.Kind != "iis.deploy" || strings.Contains(string(created.Task.Payload), "privateKeyPem") { t.Fatalf("IIS task queue must contain metadata only: %#v", created.Task) }
+	var payload iisDeploymentPayload
+	if err := json.Unmarshal(created.Task.Payload, &payload); err != nil { t.Fatal(err) }
+	if payload.SiteName != "Default Web Site" || payload.ServerName != "example.com" || payload.HTTPSPort != 443 || payload.VerifyAddress != "127.0.0.1" || payload.VerifyPort != 443 { t.Fatalf("unexpected IIS deployment metadata: %#v", payload) }
+
+	agentCert := &x509.Certificate{Subject: pkix.Name{CommonName: "agent-windows"}}
+	agentTLS := &tls.ConnectionState{PeerCertificates: []*x509.Certificate{agentCert}, VerifiedChains: [][]*x509.Certificate{{agentCert}}}
+	pollReq := httptest.NewRequest(http.MethodPost, "/api/v1/agent/tasks/poll", strings.NewReader("{}"))
+	pollReq.TLS = agentTLS
+	pollRes := httptest.NewRecorder()
+	app.Handler().ServeHTTP(pollRes, pollReq)
+	if pollRes.Code != http.StatusOK { t.Fatalf("poll IIS task status=%d body=%s", pollRes.Code, pollRes.Body.String()) }
+	var polled struct { Tasks []struct { ID string `json:"id"`; Kind string `json:"kind"`; LeaseToken string `json:"leaseToken"` } `json:"tasks"` }
+	if err := json.Unmarshal(pollRes.Body.Bytes(), &polled); err != nil { t.Fatal(err) }
+	if len(polled.Tasks) != 1 || polled.Tasks[0].ID != created.Task.ID || polled.Tasks[0].Kind != "iis.deploy" || polled.Tasks[0].LeaseToken == "" { t.Fatalf("unexpected IIS task delivery: %#v", polled.Tasks) }
+	certificateReq := httptest.NewRequest(http.MethodPost, "/api/v1/agent/tasks/"+created.Task.ID+"/certificate", strings.NewReader(`{"leaseToken":"`+polled.Tasks[0].LeaseToken+`"}`))
+	certificateReq.TLS = agentTLS
+	certificateRes := httptest.NewRecorder()
+	app.Handler().ServeHTTP(certificateRes, certificateReq)
+	if certificateRes.Code != http.StatusOK { t.Fatalf("IIS certificate delivery status=%d body=%s", certificateRes.Code, certificateRes.Body.String()) }
+	var delivered struct { CertificatePEM string `json:"certificatePem"`; PrivateKeyPEM string `json:"privateKeyPem"`; FingerprintSHA256 string `json:"fingerprintSha256"` }
+	if err := json.Unmarshal(certificateRes.Body.Bytes(), &delivered); err != nil { t.Fatal(err) }
+	if delivered.CertificatePEM != string(certPEM) || delivered.PrivateKeyPEM != string(keyPEM) || delivered.FingerprintSHA256 != managed.FingerprintSHA256 { t.Fatal("leased Windows Agent did not receive the expected certificate material") }
+}

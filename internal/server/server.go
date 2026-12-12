@@ -54,6 +54,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/agent/tasks/{id}/complete", s.requireAgent(http.HandlerFunc(s.handleCompleteAgentTask)))
 	mux.Handle("POST /api/v1/agents/{id}/tasks", s.requireAdmin(http.HandlerFunc(s.handleCreateAgentTask)))
 	mux.Handle("POST /api/v1/agents/{id}/deployments/nginx", s.requireAdmin(http.HandlerFunc(s.handleCreateNginxDeployment)))
+	mux.Handle("POST /api/v1/agents/{id}/deployments/iis", s.requireAdmin(http.HandlerFunc(s.handleCreateIISDeployment)))
 	mux.Handle("GET /api/v1/agent-tasks", s.requireAdmin(http.HandlerFunc(s.handleListAgentTasks)))
 	mux.Handle("GET /api/v1/domains", s.requireAdmin(http.HandlerFunc(s.handleListDomains)))
 	mux.Handle("POST /api/v1/domains", s.requireAdmin(http.HandlerFunc(s.handleCreateDomain)))

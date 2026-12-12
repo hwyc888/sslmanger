@@ -17,6 +17,7 @@ Implemented:
 - Agent enrollment with one-time tokens, local ECDSA identity keys, server-issued client certificates, mTLS heartbeat and task-poll foundation.
 - Durable Agent task queue with mTLS-bound task leasing, per-lease tokens, expiry retry limits and completion acknowledgements; allowlisted `agent.ping` and `nginx.deploy` tasks. No arbitrary remote shell execution.
 - First Linux Nginx deployment flow: private-key material is fetched separately over mTLS only by the Agent holding the active task lease; fixed certificate paths, protected backups, `nginx -t`, service reload, live TLS fingerprint verification and rollback.
+- The first Windows IIS deployment flow updates an existing HTTPS binding on a named IIS site; pre-create the matching host-header/port binding and run the Windows Agent service as LocalSystem. See `docs/IIS_DEPLOYMENT.md`.
 - AES-256-GCM vault for ACME account keys, certificate private keys and DNS credentials. The vault key is stored separately as `vault.key` with restricted file permissions.
 - ACME certificate issuance through lego/v5, including Let's Encrypt, Let's Encrypt staging, ZeroSSL (email-based EAB), and other CA directory codes exposed by lego. CAs that require EAB need their account credentials.
 - HTTP-01 standalone challenge and DNS-01 Cloudflare provider.
@@ -33,8 +34,8 @@ Not yet implemented or not yet production-verified:
 
 - Commercial CA vendor-specific API purchase/renewal adapters; manual commercial certificates remain manually renewed and re-imported.
 - DNS providers beyond Cloudflare and provider-specific commercial CA APIs (vendor adapter design is documented but not connected to a CA yet).
-- PFX import/export and automated Windows certificate-store/IIS deployment.
-- Apache/Caddy deployment and broader Nginx configuration automation (Nginx virtual-host configuration is still prepared manually).
+- First Windows IIS deployment flow: metadata-only `iis.deploy` task, mTLS/lease-protected certificate retrieval, ephemeral PFX conversion, LocalMachine\My certificate import, exact existing site/hostname/HTTPS-port binding update with SNI, TLS fingerprint verification and binding rollback. Real Windows Server/IIS acceptance remains pending.
+- Apache/Caddy deployment and broader Nginx configuration automation (Nginx virtual-host configuration is still prepared manually). Windows IIS is implemented as a first integration but requires real Windows Server/IIS acceptance.
 - Signed deployment task payloads and Agent upgrade.
 - Fine-grained per-resource authorization beyond the current role matrix, remaining audit coverage for additional administrative/background operations and the full security acceptance suite.
 
