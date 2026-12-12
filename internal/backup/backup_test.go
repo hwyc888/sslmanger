@@ -47,10 +47,7 @@ func TestRestoreRejectsWrongPassphraseAndDamagedBackup(t *testing.T) {
 	if err := Create(sourceDir, backupPath, []byte("correct horse battery staple")); err != nil {
 		t.Fatal(err)
 	}
-	for name, content := range map[string][]byte{
-		"wrong-passphrase": nil,
-		"damaged":          nil,
-	} {
+	for _, name := range []string{"wrong-passphrase", "damaged"} {
 		path := backupPath
 		passphrase := []byte("correct horse battery staple")
 		if name == "wrong-passphrase" {
