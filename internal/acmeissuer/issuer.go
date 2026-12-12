@@ -36,6 +36,8 @@ type Request struct {
 	Challenge   string
 	DNSProvider string
 	DNSToken    string
+	EABKid      string
+	EABHMAC     string
 }
 
 type Result struct {
@@ -130,9 +132,21 @@ func Issue(ctx context.Context, dataDir string, req Request) (Result, error) {
 	}
 
 	if user.registration == nil {
-		account, registerErr := client.Registration.Register(ctx, registration.RegisterOptions{TermsOfServiceAgreed: true})
-		if registerErr != nil {
-			return out, fmt.Errorf("register ACME account: %w", registerErr)
+		var account *acme.ExtendedAccount
+		if strings.TrimSpace(req.EABKid) != "" || strings.TrimSpace(req.EABHMAC) != "" {
+			if strings.TrimSpace(req.EABKid) == "" || strings.TrimSpace(req.EABHMAC) == "" {
+				return out, fmt.Errorf("both EAB KID and HMAC key are required")
+			}
+			account, err = client.Registration.RegisterWithExternalAccountBinding(ctx, registration.RegisterEABOptions{
+				TermsOfServiceAgreed: true, Kid: strings.TrimSpace(req.EABKid), HmacEncoded: strings.TrimSpace(req.EABHMAC),
+			})
+		} else if strings.Contains(strings.ToLower(directory), "zerossl.com") {
+			account, err = registration.RegisterWithZeroSSL(ctx, client.Registration, req.Email)
+		} else {
+			account, err = client.Registration.Register(ctx, registration.RegisterOptions{TermsOfServiceAgreed: true})
+		}
+		if err != nil {
+			return out, fmt.Errorf("register ACME account: %w", err)
 		}
 		user.registration = account
 		if err = saveAccount(accountDir, user); err != nil {
