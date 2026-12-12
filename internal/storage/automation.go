@@ -21,7 +21,6 @@ ORDER BY c.not_after ASC`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	items := make([]domain.RenewalPolicy, 0)
 	for rows.Next() {
 		var item domain.RenewalPolicy
@@ -30,6 +29,7 @@ ORDER BY c.not_after ASC`)
 		if err = rows.Scan(&item.CertificateID, &enabled, &item.RenewBeforeDays, &autoDeploy,
 			&item.AgentID, &item.ServerName, &item.VerifyAddress, &item.VerifyPort,
 			&item.ConsecutiveFailures, &nextAttempt, &lastAttempt, &lastSuccess, &item.LastError, &updated); err != nil {
+			rows.Close()
 			return nil, err
 		}
 		item.Enabled = enabled == 1
@@ -39,6 +39,43 @@ ORDER BY c.not_after ASC`)
 		item.LastSuccessAt = parseOptionalTime(lastSuccess)
 		item.UpdatedAt, err = time.Parse(time.RFC3339Nano, updated)
 		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	if err = rows.Close(); err != nil {
+		return nil, err
+	}
+	for i := range items {
+		targets, targetErr := s.GetRenewalDeploymentTargets(items[i].CertificateID)
+		if targetErr != nil {
+			return nil, targetErr
+		}
+		items[i].DeploymentTargets = targets
+		if len(targets) > 0 {
+			items[i].AutoDeploy = true
+		}
+	}
+	return items, nil
+}
+
+func (s *Store) GetRenewalDeploymentTargets(certificateID string) ([]domain.DeploymentTarget, error) {
+	rows, err := s.db.Query(`SELECT kind,agent_id,site_name,server_name,https_port,verify_address,verify_port
+FROM certificate_renewal_deployment_targets WHERE certificate_id=? ORDER BY position ASC`, certificateID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]domain.DeploymentTarget, 0)
+	for rows.Next() {
+		var item domain.DeploymentTarget
+		if err := rows.Scan(&item.Kind, &item.AgentID, &item.SiteName, &item.ServerName,
+			&item.HTTPSPort, &item.VerifyAddress, &item.VerifyPort); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -53,14 +90,17 @@ func (s *Store) SaveRenewalPolicy(item domain.RenewalPolicy) error {
 	if item.RenewBeforeDays == 0 {
 		item.RenewBeforeDays = 30
 	}
+	if len(item.DeploymentTargets) > 10 {
+		return errors.New("at most 10 deployment targets are allowed")
+	}
 	enabled, autoDeploy := 0, 0
-	if item.Enabled {
-		enabled = 1
-	}
-	if item.AutoDeploy {
-		autoDeploy = 1
-	}
-	_, err := s.db.Exec(`INSERT INTO certificate_renewal_policies(
+	if item.Enabled { enabled = 1 }
+	if item.AutoDeploy || len(item.DeploymentTargets) > 0 { autoDeploy = 1 }
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	tx, err := s.db.Begin()
+	if err != nil { return err }
+	defer tx.Rollback()
+	_, err = tx.Exec(`INSERT INTO certificate_renewal_policies(
  certificate_id,enabled,renew_before_days,auto_deploy,agent_id,server_name,verify_address,verify_port,
  consecutive_failures,next_attempt_at,last_attempt_at,last_success_at,last_error,lease_until,updated_at)
 VALUES(?,?,?,?,?,?,?, ?,0,'','','','','',?)
@@ -69,8 +109,28 @@ ON CONFLICT(certificate_id) DO UPDATE SET enabled=excluded.enabled,
  agent_id=excluded.agent_id,server_name=excluded.server_name,
  verify_address=excluded.verify_address,verify_port=excluded.verify_port,updated_at=excluded.updated_at`,
 		item.CertificateID, enabled, item.RenewBeforeDays, autoDeploy, item.AgentID, item.ServerName,
-		item.VerifyAddress, item.VerifyPort, time.Now().UTC().Format(time.RFC3339Nano))
-	return err
+		item.VerifyAddress, item.VerifyPort, now)
+	if err != nil { return err }
+	if _, err = tx.Exec("DELETE FROM certificate_renewal_deployment_targets WHERE certificate_id=?", item.CertificateID); err != nil {
+		return err
+	}
+	for i, target := range item.DeploymentTargets {
+		if (target.Kind != "nginx" && target.Kind != "iis") || target.AgentID == "" || target.ServerName == "" {
+			return errors.New("deployment target kind, Agent and server name are required")
+		}
+		if target.VerifyPort < 1 || target.VerifyPort > 65535 || target.HTTPSPort < 1 || target.HTTPSPort > 65535 {
+			return errors.New("deployment target ports must be between 1 and 65535")
+		}
+		if target.Kind == "iis" && target.SiteName == "" {
+			return errors.New("IIS deployment target site name is required")
+		}
+		_, err = tx.Exec(`INSERT INTO certificate_renewal_deployment_targets(
+ certificate_id,position,kind,agent_id,site_name,server_name,https_port,verify_address,verify_port)
+VALUES(?,?,?,?,?,?,?,?,?)`, item.CertificateID, i, target.Kind, target.AgentID, target.SiteName,
+			target.ServerName, target.HTTPSPort, target.VerifyAddress, target.VerifyPort)
+		if err != nil { return err }
+	}
+	return tx.Commit()
 }
 
 func (s *Store) ClaimDueRenewals(now time.Time, lease time.Duration, limit int) ([]domain.RenewalCandidate, error) {
