@@ -126,15 +126,14 @@ func (s *Server) requireAdmin(next http.Handler) http.Handler {
 }
 
 func (s *Server) requireOwner(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		const prefix = "Bearer "
-		header := r.Header.Get("Authorization")
-		if len(header) <= len(prefix) || !security.ConstantTimeEqual(header[len(prefix):], s.adminToken) {
+	return s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		identity, ok := r.Context().Value(accessIdentityKey{}).(accessIdentity)
+		if !ok || identity.Role != "admin" {
 			writeError(w, http.StatusForbidden, "owner_required", "bootstrap administrator permission required")
 			return
 		}
-		next.ServeHTTP(w,r)
-	})
+		next.ServeHTTP(w, r)
+	}))
 }
 
 func (s *Server) requireAgent(next http.Handler) http.Handler {
