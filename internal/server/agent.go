@@ -5,7 +5,6 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"encoding/pem"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"strconv"
