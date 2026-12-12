@@ -200,6 +200,12 @@ func TestSensitiveReadRoutesRespectRoles(t *testing.T) {
 			t.Errorf("notification settings read for %q status=%d, want %d", test.token, got, test.want)
 		}
 	}
+	if got := request("/api/v1/notifications/events", "viewer-read-secret"); got != http.StatusForbidden {
+		t.Errorf("viewer notification event read status=%d, want %d", got, http.StatusForbidden)
+	}
+	if got := request("/api/v1/notifications/events", "operator-read-secret"); got != http.StatusOK {
+		t.Errorf("operator notification event read status=%d, want %d", got, http.StatusOK)
+	}
 	for _, token := range []string{"viewer-read-secret", "operator-read-secret"} {
 		if got := request("/api/v1/audit-logs", token); got != http.StatusForbidden {
 			t.Errorf("audit log read for %q status=%d, want %d", token, got, http.StatusForbidden)
