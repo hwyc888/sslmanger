@@ -531,9 +531,15 @@ func fingerprint(cert *x509.Certificate) string {
 	return strings.ToUpper(hex.EncodeToString(sum[:]))
 }
 
-func accountKeyPurpose(caURL, email string) string { return "acme-account-key:" + caURL + ":" + email }
-func privateKeyPurpose(id string) string           { return "managed-certificate-key:" + id }
-func dnsCredentialPurpose(id string) string        { return "managed-certificate-dns:" + id }
+func accountKeyPurpose(caURL, email string) string {
+	return security.ACMEAccountKeyPurpose(caURL, email)
+}
+func privateKeyPurpose(id string) string {
+	return security.ManagedCertificatePrivateKeyPurpose(id)
+}
+func dnsCredentialPurpose(id string) string {
+	return security.ManagedCertificateDNSCredentialPurpose(id)
+}
 
 func verifyChain(certificatePEM, issuerPEM []byte) error {
 	certificates, err := certcrypto.ParsePEMBundle(certificatePEM)
