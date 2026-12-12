@@ -154,7 +154,7 @@ func TestDeploymentTaskRetryIsAtomicAndPreservesHistory(t *testing.T) {
 	var originalFound, retryFound bool
 	for _, item := range items {
 		if item.ID == "deploy-original" {
-			originalFound = item.Status == "failed" && item.RetryOf == ""
+			originalFound = item.Status == "failed" && item.RetryOf == "" && item.RetriedBy == "deploy-retry"
 		}
 		if item.ID == "deploy-retry" {
 			retryFound = item.Status == "queued" && item.RetryOf == "deploy-original"
