@@ -5,13 +5,12 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=root
-Group=root
+User=sslguard
+Group=sslguard
 ExecStart=/usr/local/bin/sslguard-agent run --config /var/lib/sslguard-agent/agent.json
 Restart=on-failure
 RestartSec=5
 UMask=0077
-NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
@@ -21,7 +20,6 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 PrivateDevices=true
 LockPersonality=true
-RestrictSUIDSGID=true
 
 [Install]
 WantedBy=multi-user.target

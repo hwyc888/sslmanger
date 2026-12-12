@@ -28,7 +28,7 @@ Not yet implemented or not yet production-verified:
 - DNS providers beyond Cloudflare and provider-specific commercial CA APIs.
 - PFX import/export and automated Windows certificate-store/IIS deployment.
 - Apache/Caddy deployment and broader Nginx configuration automation (Nginx virtual-host configuration is still prepared manually).
-- Certificate deployment task execution, signed deployment task payloads, local backup/rollback and Agent upgrade.
+- Signed deployment task payloads and Agent upgrade.
 - Full RBAC, key rotation workflow, encrypted backup/restore and security acceptance suite.
 
 Do not treat 0.4.0 as a complete unattended production renewal/deployment system. The first Nginx flow has CI coverage but still requires acceptance on a real Linux host with Nginx installed, a configured virtual host and a production-trusted certificate. Scheduled renewal, notifications and other web-server integrations remain incomplete. ACME integration has compile/unit-test coverage, but live issuance depends on a domain you control, DNS/API authorization, public reachability and the selected CA's account policies. No live certificate was issued during the CI build.
@@ -115,15 +115,16 @@ The Agent reports heartbeat and polls the durable task queue over mTLS. Linux Ag
 
 ## Linux
 
-```bash
+~~~bash
 ./sslguard-server --listen 127.0.0.1:8443 --data-dir ./data --http-01-port 80
-./sslguard-agent enroll --server https://sslguard.example.com:8443 --token ONE_TIME_TOKEN --name linux-web-01 --server-ca ./agent-ca.crt --data-dir /var/lib/sslguard-agent
-./sslguard-agent run --config /var/lib/sslguard-agent/agent.json
-```
+sudo ./install-agent-linux.sh
+sudo -u sslguard /usr/local/bin/sslguard-agent enroll --server https://sslguard.example.com:8443 --token ONE_TIME_TOKEN --name linux-web-01 --server-ca ./agent-ca.crt --data-dir /var/lib/sslguard-agent
+sudo install -m 0644 deployments/systemd/sslguard-agent.service /etc/systemd/system/sslguard-agent.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now sslguard-agent
+~~~
 
-The Linux Nginx deployment Agent runs as root because it must write certificate files and reload Nginx. Its systemd unit uses `ProtectSystem=strict` and grants write access only to the Agent data directory and SSLGuard certificate/backup directories. Install with `sudo ./install-agent-linux.sh`, enroll with `sudo`, then install and enable `deployments/systemd/sslguard-agent.service`.
-
-See [Nginx deployment setup](docs/NGINX_DEPLOYMENT.md) for the required virtual-host paths, Agent installation and rollback behavior.
+The Linux Agent runs as the unprivileged sslguard user. The installer creates a sudoers allowlist for only the fixed Nginx configuration-test and reload commands. See the Nginx deployment setup in docs/NGINX_DEPLOYMENT.md for the required virtual-host paths and rollback behavior.
 
 ## Data protection and backups
 

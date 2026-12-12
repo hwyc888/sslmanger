@@ -30,8 +30,7 @@ const (
 type nginxDeploymentOps struct {
 	certificateDir string
 	backupDir      string
-	isRoot         func() bool
-	run            func(context.Context, string, ...string) ([]byte, error)
+		run            func(context.Context, string, ...string) ([]byte, error)
 	verify         func(context.Context, string, string, int, string) error
 }
 
@@ -58,7 +57,6 @@ func deployNginx(ctx context.Context, payload nginxDeployPayload, bundle certifi
 	ops := nginxDeploymentOps{
 		certificateDir: defaultNginxCertificateDir,
 		backupDir:      defaultNginxBackupDir,
-		isRoot:         func() bool { return os.Geteuid() == 0 },
 		run:            runNginxCommand,
 		verify:         verifyNginxTLS,
 	}
@@ -66,9 +64,6 @@ func deployNginx(ctx context.Context, payload nginxDeployPayload, bundle certifi
 }
 
 func deployNginxWithOps(ctx context.Context, payload nginxDeployPayload, bundle certificateBundle, ops nginxDeploymentOps) (json.RawMessage, error) {
-	if ops.isRoot == nil || !ops.isRoot() {
-		return nil, errors.New("Nginx deployment requires the Linux Agent service to run as root")
-	}
 	if ops.run == nil || ops.verify == nil {
 		return nil, errors.New("Nginx deployment runtime is incomplete")
 	}
@@ -80,15 +75,15 @@ func deployNginxWithOps(ctx context.Context, payload nginxDeployPayload, bundle 
 	if err != nil {
 		return nil, err
 	}
-	if err = ensureDirectory(ops.certificateDir, 0750); err != nil {
+	if err = ensureDirectory(ops.certificateDir, 02770); err != nil {
 		return nil, fmt.Errorf("prepare Nginx certificate directory: %w", err)
 	}
-	if err = ensureDirectory(ops.backupDir, 0700); err != nil {
+	if err = ensureDirectory(ops.backupDir, 02770); err != nil {
 		return nil, fmt.Errorf("prepare Nginx backup directory: %w", err)
 	}
 
 	targetDir := filepath.Join(ops.certificateDir, serverName)
-	if err = ensureDirectory(targetDir, 0750); err != nil {
+	if err = ensureDirectory(targetDir, 02770); err != nil {
 		return nil, fmt.Errorf("prepare certificate target directory: %w", err)
 	}
 	fullchainPath := filepath.Join(targetDir, "fullchain.pem")
@@ -101,7 +96,7 @@ func deployNginxWithOps(ctx context.Context, payload nginxDeployPayload, bundle 
 	}
 
 	backupHostDir := filepath.Join(ops.backupDir, serverName)
-	if err = ensureDirectory(backupHostDir, 0700); err != nil {
+	if err = ensureDirectory(backupHostDir, 02770); err != nil {
 		return nil, fmt.Errorf("prepare certificate backup directory: %w", err)
 	}
 	backupDir, err := os.MkdirTemp(backupHostDir, "deploy-")
@@ -324,7 +319,14 @@ func restoreNginxFile(snapshot nginxFileSnapshot) error {
 }
 
 func runNginxCommand(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return exec.CommandContext(ctx, name, args...).CombinedOutput()
+	switch {
+	case name == "nginx" && len(args) == 1 && args[0] == "-t":
+		return exec.CommandContext(ctx, "sudo", "-n", "/usr/sbin/nginx", "-t").CombinedOutput()
+	case name == "systemctl" && len(args) == 2 && args[0] == "reload" && args[1] == "nginx":
+		return exec.CommandContext(ctx, "sudo", "-n", "/usr/bin/systemctl", "reload", "nginx").CombinedOutput()
+	default:
+		return nil, errors.New("unsupported local Nginx deployment command")
+	}
 }
 
 func commandFailure(command string, output []byte, err error) error {

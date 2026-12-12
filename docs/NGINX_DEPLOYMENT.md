@@ -20,7 +20,7 @@ server {
 
 The certificate directory name is the selected concrete hostname. For a wildcard certificate, select a real hostname covered by that wildcard (for example, `app.example.com`).
 
-Nginx must already have a usable certificate at these paths if it needs to be running before the first SSLGuard deployment. Existing certificates at these paths are backed up before replacement.
+Nginx must already have a usable certificate at these paths if it needs to be running before the first SSLGuard deployment. Existing certificates at these paths are backed up before replacement. For an existing private key, make it readable by the restricted Agent group so it can create a protected backup: `sudo chgrp sslguard /etc/sslguard/certs/example.com/privkey.pem && sudo chmod 0640 /etc/sslguard/certs/example.com/privkey.pem`.
 
 ## 2. Install the Linux Agent
 
@@ -36,15 +36,10 @@ It installs the Agent to `/usr/local/bin/sslguard-agent` and prepares:
 - `/etc/sslguard/certs` — deployed Nginx certificate files.
 - `/etc/sslguard/backups` — previous certificate files.
 
-Enroll the Agent as root so its private identity files are protected:
+Enroll the Agent as the restricted sslguard user so its private identity files are protected:
 
 ~~~bash
-sudo /usr/local/bin/sslguard-agent enroll \\
-  --server https://sslguard.example.com:8443 \\
-  --token ONE_TIME_TOKEN \\
-  --name nginx-01 \\
-  --server-ca ./agent-ca.crt \\
-  --data-dir /var/lib/sslguard-agent
+sudo -u sslguard /usr/local/bin/sslguard-agent enroll --server https://sslguard.example.com:8443 --token ONE_TIME_TOKEN --name nginx-01 --server-ca ./agent-ca.crt --data-dir /var/lib/sslguard-agent
 ~~~
 
 Install and start the systemd unit:
@@ -56,7 +51,7 @@ sudo systemctl enable --now sslguard-agent
 sudo systemctl status sslguard-agent
 ~~~
 
-The Agent service runs as root because it must write protected certificate files and reload Nginx. The unit enables `ProtectSystem=strict` and allows writes only to the Agent data directory and SSLGuard certificate/backup directories. The Agent does not accept arbitrary shell commands; the Nginx task invokes only fixed `nginx -t` and `systemctl reload nginx` arguments.
+The Agent service runs as the unprivileged `sslguard` user. The installer grants group-write access only to SSLGuard certificate/backup directories and installs a sudoers allowlist for exactly `/usr/sbin/nginx -t` and `/usr/bin/systemctl reload nginx`. The unit enables `ProtectSystem=strict` and allows writes only to the Agent data directory and SSLGuard certificate/backup directories. `NoNewPrivileges` is intentionally not enabled because the two allowlisted commands use sudo; no other command is permitted by the sudoers rule.
 
 ## 3. Create a deployment from SSLGuard
 
@@ -75,7 +70,7 @@ The verification connection uses the selected server name for SNI and hostname v
 The Agent performs this fixed sequence:
 
 1. Validate the certificate/private-key pair, hostname coverage, validity dates and expected SHA-256 fingerprint.
-2. Back up any existing `fullchain.pem` and `privkey.pem` in a root-only backup directory.
+2. Back up any existing `fullchain.pem` and `privkey.pem` in a Agent-private backup directory (mode 0700).
 3. Atomically replace the two certificate files (`0644` for the certificate and `0600` for the private key).
 4. Run `nginx -t`.
 5. Run `systemctl reload nginx`.
@@ -86,7 +81,7 @@ If the configuration test, reload or TLS verification fails, the Agent restores 
 ## 5. Security boundaries and current limitations
 
 - Certificate private keys are not stored in the SQLite Agent task queue. The Agent fetches them separately over mTLS, and the server releases them only when the caller's Agent identity, task ID, active lease and lease token all match.
-- The Agent writes only under `/etc/sslguard/certs` and `/etc/sslguard/backups`; the task payload cannot choose file paths or command arguments.
+- The Agent writes only under `/etc/sslguard/certs` and `/etc/sslguard/backups`; the task payload cannot choose file paths or command arguments. The private key is stored with owner-only permissions, and the Agent's sudo access is limited to the two fixed Nginx operations.
 - Nginx virtual-host configuration is prepared by an administrator; SSLGuard does not edit `nginx.conf` or site files.
 - This integration targets Linux with systemd and an Nginx service named `nginx`.
 - The Windows Agent, Apache and Caddy deployment paths are not included in this release.

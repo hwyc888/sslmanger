@@ -32,7 +32,6 @@ func TestDeployNginxWritesCertificateTestsReloadsAndVerifies(t *testing.T) {
 	ops := nginxDeploymentOps{
 		certificateDir: certificateDir,
 		backupDir: backupDir,
-		isRoot: func() bool { return true },
 		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
 			commands = append(commands, name+" "+strings.Join(args, " "))
 			return nil, nil
@@ -116,7 +115,6 @@ func TestDeployNginxRestoresPreviousFilesWhenConfigTestFails(t *testing.T) {
 	ops := nginxDeploymentOps{
 		certificateDir: certificateDir,
 		backupDir: backupDir,
-		isRoot: func() bool { return true },
 		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
 			command := name+" "+strings.Join(args, " ")
 			commands = append(commands, command)
@@ -177,7 +175,6 @@ func TestDeployNginxRestoresPreviousFilesWhenTLSVerificationFails(t *testing.T) 
 	ops := nginxDeploymentOps{
 		certificateDir: certificateDir,
 		backupDir: backupDir,
-		isRoot: func() bool { return true },
 		run: func(_ context.Context, name string, args ...string) ([]byte, error) {
 			commands = append(commands, name+" "+strings.Join(args, " "))
 			return nil, nil
@@ -224,7 +221,6 @@ func TestDeployNginxRejectsSymlinkTargetAndFingerprintMismatch(t *testing.T) {
 	ops := nginxDeploymentOps{
 		certificateDir: certificateDir,
 		backupDir: backupDir,
-		isRoot: func() bool { return true },
 		run: func(context.Context, string, ...string) ([]byte, error) { return nil, nil },
 		verify: func(context.Context, string, string, int, string) error { return nil },
 	}
@@ -239,17 +235,15 @@ func TestDeployNginxRejectsSymlinkTargetAndFingerprintMismatch(t *testing.T) {
 	}
 }
 
-func TestDeployNginxRequiresRoot(t *testing.T) {
+func TestDeployNginxRequiresCommandRunner(t *testing.T) {
 	bundle := newNginxBundle(t, "example.com")
 	ops := nginxDeploymentOps{
 		certificateDir: t.TempDir(),
 		backupDir: t.TempDir(),
-		isRoot: func() bool { return false },
-		run: func(context.Context, string, ...string) ([]byte, error) { return nil, nil },
 		verify: func(context.Context, string, string, int, string) error { return nil },
 	}
 	if _, err := deployNginxWithOps(context.Background(), nginxDeployPayload{CertificateID: "cert-1", ServerName: "example.com"}, bundle, ops); err == nil {
-		t.Fatal("deployment must require elevated local permissions")
+		t.Fatal("deployment must fail closed without a command runner")
 	}
 }
 
