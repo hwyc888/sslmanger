@@ -11,7 +11,7 @@ import (
 type createAccessTokenRequest struct {
 	Name string `json:"name"`
 	Role string `json:"role"`
-	ExpiresInDays int `json:"expiresInDays"
+	ExpiresInDays int `json:"expiresInDays"`
 }
 
 func (s *Server) handleListAccessTokens(w http.ResponseWriter,r *http.Request){
