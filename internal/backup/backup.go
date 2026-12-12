@@ -147,11 +147,20 @@ func Create(dataDir, outputPath string, passphrase []byte) error {
 		}
 	}
 
-	archivePath := filepath.Join(tempDir, "payload.zip")
-	if err := writeArchive(archivePath, entries); err != nil {
-		return err
+	archiveReader, archiveWriter := io.Pipe()
+	archiveDone := make(chan error, 1)
+	go func() {
+		archiveErr := writeArchive(archiveWriter, entries)
+		_ = archiveWriter.CloseWithError(archiveErr)
+		archiveDone <- archiveErr
+	}()
+	encryptErr := encryptReader(archiveReader, outputPath, passphrase)
+	_ = archiveReader.Close()
+	archiveErr := <-archiveDone
+	if encryptErr != nil {
+		return encryptErr
 	}
-	return encryptFile(archivePath, outputPath, passphrase)
+	return archiveErr
 }
 
 func Restore(backupPath, targetDir string, passphrase []byte) error {
@@ -258,12 +267,8 @@ func modeFor(name string) os.FileMode {
 	}
 }
 
-func writeArchive(path string, entries []archiveEntry) error {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	zipWriter := zip.NewWriter(file)
+func writeArchive(output io.Writer, entries []archiveEntry) error {
+	zipWriter := zip.NewWriter(output)
 	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		names = append(names, entry.name)
@@ -302,18 +307,7 @@ func writeArchive(path string, entries []archiveEntry) error {
 	if err == nil {
 		err = closeZipErr
 	}
-	if err == nil {
-		err = file.Sync()
-	}
-	closeFileErr := file.Close()
-	if err == nil {
-		err = closeFileErr
-	}
-	if err != nil {
-		_ = os.Remove(path)
-		return err
-	}
-	return nil
+	return err
 }
 
 func writeZipEntry(writer *zip.Writer, name string, data []byte, mode os.FileMode) error {
@@ -327,16 +321,10 @@ func writeZipEntry(writer *zip.Writer, name string, data []byte, mode os.FileMod
 	return err
 }
 
-func encryptFile(sourcePath, destinationPath string, passphrase []byte) error {
+func encryptReader(input io.Reader, destinationPath string, passphrase []byte) error {
 	if err := ensureNewPath(destinationPath); err != nil {
 		return err
 	}
-	input, err := os.Open(sourcePath)
-	if err != nil {
-		return err
-	}
-	defer input.Close()
-
 	salt := make([]byte, saltSize)
 	iv := make([]byte, ivSize)
 	if _, err := rand.Read(salt); err != nil {
