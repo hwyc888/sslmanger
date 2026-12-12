@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -241,5 +242,148 @@ func TestRecordAuditAttributesAuthenticatedActor(t *testing.T) {
 	}
 	if logs[0].Action != "agent.task.create" || logs[0].Resource != "agent-1/agent.ping" || logs[0].Result != "queued" {
 		t.Fatalf("unexpected audit entry: %+v", logs[0])
+	}
+}
+
+func TestAuditLogsCaptureAdminAndOperatorActionsWithoutSecrets(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "audit-http.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	ca, err := security.EnsureAuthority(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := store.CreateAgent(domain.Agent{
+		ID: "agent-audit", Name: "Audit Agent", OS: "linux", Arch: "amd64",
+		LastSeen: now, CreatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct {
+		id, name, role, token string
+	}{
+		{"operator-audit", "Operations", "operator", "operator-audit-secret"},
+		{"viewer-audit", "Read only", "viewer", "viewer-audit-secret"},
+	} {
+		if err := store.CreateAccessToken(domain.AccessToken{
+			ID: item.id, Name: item.name, Role: item.role, CreatedAt: now,
+		}, security.TokenHash(item.token)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	app := New(store, "bootstrap-audit-secret", "enrollment-secret", filepath.Join(dir, "enrollment.token"), ca, false, "test")
+	request := func(method, path, token, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		res := httptest.NewRecorder()
+		app.Handler().ServeHTTP(res, req)
+		return res
+	}
+
+	task := request(http.MethodPost, "/api/v1/agents/agent-audit/tasks", "operator-audit-secret", `{"kind":"agent.ping"}`)
+	if task.Code != http.StatusCreated {
+		t.Fatalf("operator create task status=%d body=%s", task.Code, task.Body.String())
+	}
+	if denied := request(http.MethodPost, "/api/v1/agents/agent-audit/tasks", "viewer-audit-secret", `{"kind":"agent.ping"}`); denied.Code != http.StatusForbidden {
+		t.Fatalf("viewer create task status=%d, want %d", denied.Code, http.StatusForbidden)
+	}
+	if denied := request(http.MethodGet, "/api/v1/managed-certificates/cert-audit/download", "operator-audit-secret", ""); denied.Code != http.StatusForbidden {
+		t.Fatalf("operator private-key export status=%d, want %d", denied.Code, http.StatusForbidden)
+	}
+	if denied := request(http.MethodGet, "/api/v1/audit-logs", "operator-audit-secret", ""); denied.Code != http.StatusForbidden {
+		t.Fatalf("operator audit read status=%d, want %d", denied.Code, http.StatusForbidden)
+	}
+
+	createdToken := request(http.MethodPost, "/api/v1/access-tokens", "bootstrap-audit-secret", `{"name":"Temporary Viewer","role":"viewer","expiresInDays":90}`)
+	if createdToken.Code != http.StatusCreated {
+		t.Fatalf("bootstrap create access token status=%d body=%s", createdToken.Code, createdToken.Body.String())
+	}
+	var accessTokenResponse struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(createdToken.Body.Bytes(), &accessTokenResponse); err != nil {
+		t.Fatal(err)
+	}
+	if accessTokenResponse.Token == "" {
+		t.Fatal("created access token was not returned")
+	}
+
+	enrollment := request(http.MethodPost, "/api/v1/agent/enrollment-tokens", "bootstrap-audit-secret", "{}")
+	if enrollment.Code != http.StatusCreated {
+		t.Fatalf("bootstrap create enrollment token status=%d body=%s", enrollment.Code, enrollment.Body.String())
+	}
+	var enrollmentResponse struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(enrollment.Body.Bytes(), &enrollmentResponse); err != nil {
+		t.Fatal(err)
+	}
+	if enrollmentResponse.Token == "" {
+		t.Fatal("created enrollment token was not returned")
+	}
+
+	auditResponse := request(http.MethodGet, "/api/v1/audit-logs", "bootstrap-audit-secret", "")
+	if auditResponse.Code != http.StatusOK {
+		t.Fatalf("bootstrap audit read status=%d body=%s", auditResponse.Code, auditResponse.Body.String())
+	}
+	var auditBody struct {
+		Items []storage.AuditEntry `json:"items"`
+	}
+	if err := json.Unmarshal(auditResponse.Body.Bytes(), &auditBody); err != nil {
+		t.Fatal(err)
+	}
+
+	contains := func(actor, action, resource, result string) bool {
+		t.Helper()
+		for _, item := range auditBody.Items {
+			if item.Actor == actor && item.Action == action && item.Resource == resource && item.Result == result {
+				return true
+			}
+		}
+		return false
+	}
+	for _, expected := range []struct{ actor, action, resource, result string }{
+		{"operator:Operations", "agent.task.create", "agent-audit/agent.ping", "queued"},
+		{"viewer:Read only", "access.denied", "/api/v1/agents/agent-audit/tasks", "viewer_read_only"},
+		{"operator:Operations", "access.denied", "/api/v1/managed-certificates/cert-audit/download", "bootstrap_admin_required"},
+		{"operator:Operations", "access.denied", "/api/v1/audit-logs", "bootstrap_admin_required"},
+		{"bootstrap-admin", "access_token.create", "", "viewer"},
+		{"bootstrap-admin", "agent.enrollment_token.create", "", "success"},
+	} {
+		if expected.resource == "" {
+			found := false
+			for _, item := range auditBody.Items {
+				if item.Actor == expected.actor && item.Action == expected.action && item.Result == expected.result {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Errorf("missing audit event actor=%q action=%q result=%q", expected.actor, expected.action, expected.result)
+			}
+		} else if !contains(expected.actor, expected.action, expected.resource, expected.result) {
+			t.Errorf("missing audit event actor=%q action=%q resource=%q result=%q", expected.actor, expected.action, expected.resource, expected.result)
+		}
+	}
+
+	auditJSON, err := json.Marshal(auditBody.Items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{
+		"operator-audit-secret", "viewer-audit-secret", accessTokenResponse.Token, enrollmentResponse.Token,
+	} {
+		if strings.Contains(string(auditJSON), secret) {
+			t.Errorf("audit log contains a credential")
+		}
 	}
 }
