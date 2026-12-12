@@ -59,18 +59,25 @@ func NewVault(dataDir string) (*Vault, error) {
 			if _, err = file.Write(key); err != nil {
 				file.Close()
 				_ = os.Remove(path)
+				zeroVaultKey(key)
 				return nil, fmt.Errorf("write vault key: %w", err)
 			}
 			if err = file.Sync(); err != nil {
 				file.Close()
+				zeroVaultKey(key)
 				return nil, fmt.Errorf("sync vault key: %w", err)
 			}
 			if err = file.Close(); err != nil {
+				zeroVaultKey(key)
 				return nil, fmt.Errorf("close vault key: %w", err)
 			}
 		}
 	} else if err != nil {
 		return nil, fmt.Errorf("read vault key: %w", err)
+	}
+	if len(key) != vaultKeySize {
+		zeroVaultKey(key)
+		return nil, fmt.Errorf("invalid vault key length: got %d bytes, want %d", len(key), vaultKeySize)
 	}
 	if err = os.Chmod(path, 0600); err != nil {
 		zeroVaultKey(key)
