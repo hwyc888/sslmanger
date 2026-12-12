@@ -35,6 +35,16 @@ func agentScopeAllows(identity accessIdentity, agentID string) bool {
 	return false
 }
 
+func (s *Server) requireAgentScope(w http.ResponseWriter, r *http.Request, agentID string) bool {
+	identity, ok := requestAccessIdentity(r)
+	if !ok || !agentScopeAllows(identity, agentID) {
+		s.recordAudit(r, "access.denied", r.URL.Path, "agent_scope_denied")
+		writeError(w, http.StatusForbidden, "agent_scope_denied", "access token is not scoped for this Agent")
+		return false
+	}
+	return true
+}
+
 func (s *Server) requireCertificateScope(w http.ResponseWriter, r *http.Request, certificateID string) bool {
 	identity, ok := requestAccessIdentity(r)
 	if !ok || !certificateScopeAllows(identity, certificateID) {
