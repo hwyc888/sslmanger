@@ -57,6 +57,15 @@ type nginxDeployPayload struct {
 	VerifyPort    int    `json:"verifyPort"`
 }
 
+type iisDeployPayload struct {
+	CertificateID string `json:"certificateId"`
+	SiteName string `json:"siteName"`
+	ServerName string `json:"serverName"`
+	HTTPSPort int `json:"httpsPort"`
+	VerifyAddress string `json:"verifyAddress"`
+	VerifyPort int `json:"verifyPort"`
+}
+
 type taskPollResponse struct {
 	Tasks []agentTask `json:"tasks"`
 }
@@ -262,6 +271,20 @@ func executeTask(ctx context.Context, client *http.Client, cfg Config, task agen
 			return "failed", nil, err
 		}
 		result, err := deployNginx(ctx, payload, bundle)
+		if err != nil {
+			return "failed", nil, err
+		}
+		return "succeeded", result, nil
+	case "iis.deploy":
+		var payload iisDeployPayload
+		if err := json.Unmarshal(task.Payload, &payload); err != nil {
+			return "failed", nil, fmt.Errorf("decode IIS deployment task: %w", err)
+		}
+		bundle, err := fetchTaskCertificate(ctx, client, cfg, task)
+		if err != nil {
+			return "failed", nil, err
+		}
+		result, err := deployIIS(ctx, payload, bundle)
 		if err != nil {
 			return "failed", nil, err
 		}
