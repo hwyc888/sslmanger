@@ -3,7 +3,6 @@ module github.com/hwyc888/sslmanger
 go 1.25.0
 
 require (
-	github.com/go-acme/lego/v5 v5.3.1
 	golang.org/x/sys v0.47.0
 	modernc.org/sqlite v1.38.2
 )

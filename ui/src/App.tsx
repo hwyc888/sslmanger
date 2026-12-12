@@ -43,16 +43,6 @@ export default function App() {
   const [acmeLoading, setAcmeLoading] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [acmeDomains, setAcmeDomains] = useState('')
-  const [acmeEmail, setAcmeEmail] = useState('')
-  const [acmeChallenge, setAcmeChallenge] = useState('http-01')
-  const [acmeDirectory, setAcmeDirectory] = useState('https://acme-staging-v02.api.letsencrypt.org/directory')
-  const [dnsToken, setDnsToken] = useState('')
-  const [eabKid, setEabKid] = useState('')
-  const [eabHmac, setEabHmac] = useState('')
-  const [issuing, setIssuing] = useState(false)
-  const [issuedFiles, setIssuedFiles] = useState('')
-
   const refresh = useCallback(async () => {
     if (!authenticated) return
     try {
@@ -128,28 +118,6 @@ export default function App() {
     catch (e) { setError(e instanceof Error ? e.message : '巡检失败') }
   }
 
-  async function issueCertificate(e: FormEvent) {
-    e.preventDefault(); setIssuing(true); setError(''); setNotice(''); setIssuedFiles('')
-    try {
-      const result = await api<{ certificate: { notAfter: string; certificateFile: string; privateKeyFile: string } }>('/api/v1/acme/obtain', {
-        method: 'POST',
-        body: JSON.stringify({
-          domains: acmeDomains.split(/[;,\s]+/).map(v => v.trim()).filter(Boolean),
-          email: acmeEmail,
-          caDirectory: acmeDirectory,
-          challenge: acmeChallenge,
-          dnsProvider: acmeChallenge === 'dns-01' ? 'cloudflare' : '',
-          dnsToken: acmeChallenge === 'dns-01' ? dnsToken : '',
-          eabKid,
-          eabHmac,
-        }),
-      })
-      setNotice(`证书签发成功，到期时间：${date(result.certificate.notAfter)}`)
-      setIssuedFiles(`证书：${result.certificate.certificateFile}；私钥：${result.certificate.privateKeyFile}`)
-      setDnsToken('')
-    } catch (e) { setError(e instanceof Error ? e.message : '证书签发失败') }
-    finally { setIssuing(false) }
-  }
   async function renewManaged(id: string) {
     try { const result = await api<{ jobId: string }>(`/api/v1/managed-certificates/${id}/renew`, { method: 'POST', body: '{}' }); setNotice(`续期任务 ${result.jobId} 已创建。`); await refresh() }
     catch (e) { setError(e instanceof Error ? e.message : '续期失败') }
@@ -187,8 +155,7 @@ export default function App() {
         <div className="acme-actions"><button className="primary" disabled={acmeLoading}>{acmeLoading ? '提交中…' : '申请并托管证书'}</button><span className="hint">通配符证书必须使用 DNS-01。签发完成后可下载 PEM 证书包。</span></div>
       </form></section>
       <section className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">IMPORT CERTIFICATE</p><h2>导入现有 PFX / P12 证书</h2></div><span className="muted">Windows IIS / 其他系统导出的证书包</span></div><form onSubmit={importPFX} className="acme-form"><label>证书域名<input value={pfxDomains} onChange={e => setPfxDomains(e.target.value)} placeholder="example.com, www.example.com" required/></label><label>PFX / P12 文件<input key={pfxInputKey} type="file" accept=".pfx,.p12,application/x-pkcs12" onChange={e => setPfxFile(e.target.files?.[0] || null)} required/></label><label>导出密码<input type="password" value={pfxPassword} onChange={e => setPfxPassword(e.target.value)} placeholder="输入 PFX 密码；无密码可留空"/></label><div className="acme-actions"><button className="primary" disabled={loading || !pfxFile}>{loading ? "导入中…" : "导入并托管 PFX"}</button><span className="hint">PFX 密码仅用于当前导入请求，不会保存；导入后私钥使用本地 Vault 加密。</span></div></form></section>
-      <section className="panel add-panel acme-panel"><div><p className="eyebrow">ACME ISSUANCE · PHASE 2</p><h2>申请 / 签发证书</h2><p className="muted">通过 ACME CA 签发新证书。当前支持 HTTP-01 和 Cloudflare DNS-01。</p></div><form onSubmit={issueCertificate} className="add-form acme-form"><input value={acmeDomains} onChange={e => setAcmeDomains(e.target.value)} placeholder="域名，多个用空格或逗号分隔；DNS-01 可用 *.example.com" required/><input value={acmeEmail} onChange={e => setAcmeEmail(e.target.value)} type="email" placeholder="ACME 联系邮箱" required/><select value={acmeChallenge} onChange={e => setAcmeChallenge(e.target.value)}><option value="http-01">HTTP-01（需要公网 TCP/80）</option><option value="dns-01">DNS-01（Cloudflare）</option></select><input value={acmeDirectory} onChange={e => setAcmeDirectory(e.target.value)} placeholder="ACME Directory URL（默认 Let's Encrypt Staging）" required/><input value={eabKid} onChange={e => setEabKid(e.target.value)} placeholder="EAB KID（可选，部分商业 CA 需要）"/><input type="password" value={eabHmac} onChange={e => setEabHmac(e.target.value)} placeholder="EAB HMAC Key（可选）"/>{acmeChallenge === 'dns-01' && <input type="password" value={dnsToken} onChange={e => setDnsToken(e.target.value)} placeholder="Cloudflare DNS API Token" required/>}<button className="primary" disabled={issuing}>{issuing ? '正在向 CA 申请…' : '申请证书'}</button></form><p className="hint wide">当前默认使用 Let's Encrypt Staging 测试环境。HTTP-01 需公网可访问 80 端口；DNS-01 Token 仅用于本次申请，不会返回给浏览器以外的日志或响应。证书与私钥保存在控制中心 data 目录，私钥文件权限为 600。自动续期和 Agent 部署将在后续阶段实现。</p>{issuedFiles && <p className="hint wide">{issuedFiles}</p>}</section>
-      <section className="content-grid"><div className="panel"><div className="panel-head"><div><p className="eyebrow">DOMAINS</p><h2>域名巡检</h2></div><button className="ghost" onClick={() => void refresh()}>刷新</button></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>状态</th><th>证书有效期</th><th>操作</th></tr></thead><tbody>{domains.map(d => { const c=latestByDomain.get(d.id); const days=c?daysLeft(c.notAfter):null; return <tr key={d.id}><td><strong>{d.hostname}</strong><small>:{d.port}</small></td><td><Status value={d.status}/></td><td>{c ? <span className={days!==null&&days<=30?'warning-text':''}>{days!==null&&days<=0?'已过期':`剩余 ${days} 天`}</span> : '等待探测'}</td><td><button className="link-button" onClick={() => void probe(d.id)}>重新检测</button></td></tr> })}{domains.length===0&&<tr><td colSpan={4} className="empty">尚未添加域名</td></tr>}</tbody></table></div></div>
+            <section className="content-grid"><div className="panel"><div className="panel-head"><div><p className="eyebrow">DOMAINS</p><h2>域名巡检</h2></div><button className="ghost" onClick={() => void refresh()}>刷新</button></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>状态</th><th>证书有效期</th><th>操作</th></tr></thead><tbody>{domains.map(d => { const c=latestByDomain.get(d.id); const days=c?daysLeft(c.notAfter):null; return <tr key={d.id}><td><strong>{d.hostname}</strong><small>:{d.port}</small></td><td><Status value={d.status}/></td><td>{c ? <span className={days!==null&&days<=30?'warning-text':''}>{days!==null&&days<=0?'已过期':`剩余 ${days} 天`}</span> : '等待探测'}</td><td><button className="link-button" onClick={() => void probe(d.id)}>重新检测</button></td></tr> })}{domains.length===0&&<tr><td colSpan={4} className="empty">尚未添加域名</td></tr>}</tbody></table></div></div>
         <div className="panel"><div className="panel-head"><div><p className="eyebrow">AGENTS</p><h2>Agent 节点</h2></div><button className="ghost" onClick={() => void createEnrollmentToken()}>生成注册令牌</button></div><div className="agent-list">{agents.map(a=><div className="agent-row" key={a.id}><div className="agent-icon">{a.os.toLowerCase().includes('win')?'W':'L'}</div><div className="agent-info"><strong>{a.name}</strong><small>{a.os} · {a.arch}</small></div><Status value={a.status}/></div>)}{agents.length===0&&<div className="empty">暂无 Agent 注册。可在服务器安装 Agent 后进行注册。</div>}</div></div></section>
       <section className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">MANAGED CERTIFICATES</p><h2>托管证书</h2></div><span className="muted">共 {managedCertificates.length} 张</span></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>CA / 验证</th><th>到期时间</th><th>状态</th><th>操作</th></tr></thead><tbody>{managedCertificates.map(c=>{const days=daysLeft(c.notAfter);return <tr key={c.id}><td><strong>{c.domains.join(', ')}</strong><small>{c.fingerprintSha256.slice(0,24)}…</small></td><td>{c.ca}<small>{c.challenge}{c.dnsProvider?` · ${c.dnsProvider}`:''}</small></td><td><span className={days<=30?'warning-text':''}>{date(c.notAfter)}（{days<=0?'已过期':`剩余 ${days} 天`}）</span></td><td><Status value={c.status}/></td><td><button className="link-button" onClick={()=>void renewManaged(c.id)}>续期</button><button className="link-button" onClick={()=>void downloadManaged(c.id)}>下载</button></td></tr>})}{managedCertificates.length===0&&<tr><td colSpan={5} className="empty">尚无托管证书。使用上方 ACME 表单申请，或通过 API 导入 PEM 证书。</td></tr>}</tbody></table></div></section>
       <section className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">DISCOVERED CERTIFICATES</p><h2>最近发现的公开证书</h2></div><span className="muted">共 {certificates.length} 条记录</span></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>颁发者</th><th>到期时间</th><th>证书链</th><th>SHA-256 指纹</th></tr></thead><tbody>{certificates.slice(0,12).map(c=><tr key={c.id}><td><strong>{c.hostname}</strong><small>{c.subject}</small></td><td>{c.issuer}</td><td>{date(c.notAfter)}</td><td><Status value={c.chainValid?'valid':'invalid'}/></td><td><code>{c.fingerprintSha256.slice(0,20)}…</code></td></tr>)}{certificates.length===0&&<tr><td colSpan={5} className="empty">暂无证书数据。添加域名后自动开始探测。</td></tr>}</tbody></table></div></section>
