@@ -66,18 +66,21 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 }
 
 
-func (s *Server) recordAudit(r *http.Request, action, resource, result string) {
-	actor := "system"
+func (s *Server) auditActor(r *http.Request) string {
 	if identity, ok := r.Context().Value(accessIdentityKey{}).(accessIdentity); ok {
 		if identity.Role == "admin" {
-			actor = "bootstrap-admin"
-		} else if identity.Name != "" {
-			actor = identity.Role + ":" + identity.Name
-		} else {
-			actor = identity.Role + ":" + identity.ID
+			return "bootstrap-admin"
 		}
+		if identity.Name != "" {
+			return identity.Role + ":" + identity.Name
+		}
+		return identity.Role + ":" + identity.ID
 	}
-	s.recordAuditAs(actor, action, resource, result)
+	return "system"
+}
+
+func (s *Server) recordAudit(r *http.Request, action, resource, result string) {
+	s.recordAuditAs(s.auditActor(r), action, resource, result)
 }
 
 func (s *Server) recordAuditAs(actor, action, resource, result string) {
