@@ -59,7 +59,7 @@ func TestVaultCanBeInitializedFromGeneratedKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer zeroVaultKey(key)
+	defer func() { for i := range key { key[i] = 0 } }()
 	first, err := NewVaultFromKey(key)
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +76,7 @@ func TestVaultCanBeInitializedFromGeneratedKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer zeroVaultKey(otherKey)
+	defer func() { for i := range otherKey { otherKey[i] = 0 } }()
 	other, err := NewVaultFromKey(otherKey)
 	if err != nil {
 		t.Fatal(err)
