@@ -13,6 +13,7 @@ Implemented:
 - Asynchronous public TLS certificate discovery with SAN, issuer, serial number, SHA-256 fingerprint, validity and chain metadata.
 - SSRF protection: private, loopback, link-local and reserved IP ranges are blocked by default. Private probing requires `--allow-private-probes`.
 - Agent enrollment with one-time tokens, local ECDSA identity keys, server-issued client certificates, mTLS heartbeat and task-poll foundation.
+- Durable Agent task queue with mTLS-bound task leasing, per-lease tokens, expiry retry limits, completion acknowledgements and an allowlisted `agent.ping` connectivity task. No arbitrary remote shell execution.
 - AES-256-GCM vault for ACME account keys, certificate private keys and DNS credentials. The vault key is stored separately as `vault.key` with restricted file permissions.
 - ACME certificate issuance through lego/v5, including Let's Encrypt, Let's Encrypt staging, ZeroSSL (email-based EAB), and other CA directory codes exposed by lego. CAs that require EAB need their account credentials.
 - HTTP-01 standalone challenge and DNS-01 Cloudflare provider.
@@ -80,6 +81,10 @@ All management endpoints require `Authorization: Bearer <admin-token>`.
 - `POST /api/v1/managed-certificates/import` — import PEM certificate and private key.
 - `GET /api/v1/managed-certificates/{id}/download` — download a ZIP containing `fullchain.pem` and `privkey.pem`.
 - `GET /api/v1/jobs/{id}` — poll asynchronous task status.
+- `POST /api/v1/agents/{id}/tasks` — queue an allowlisted Agent task (`agent.ping` only in this release).
+- `GET /api/v1/agent-tasks` — list recent Agent task metadata and results.
+- `POST /api/v1/agent/tasks/poll` — claim leased tasks using the Agent's verified mTLS identity.
+- `POST /api/v1/agent/tasks/{id}/complete` — acknowledge task success or failure using the lease token.
 
 Example issuance request:
 
@@ -103,7 +108,7 @@ For the built-in self-signed control-center certificate, copy `agent-ca.crt` to 
 .\sslguard-agent.exe run --config C:\ProgramData\SSLGuard\Agent\agent.json
 ```
 
-The current Agent reports heartbeat and polls the task endpoint. Production certificate installation tasks are not yet enabled.
+The current Agent reports heartbeat, polls the durable task queue over mTLS and executes the allowlisted `agent.ping` connectivity task. Arbitrary shell/PowerShell execution is intentionally unsupported. Certificate installation and deployment tasks are not yet enabled.
 
 ## Linux
 

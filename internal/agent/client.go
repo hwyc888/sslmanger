@@ -15,6 +15,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -31,6 +32,19 @@ type Config struct {
 	CertFile     string `json:"certFile"`
 	KeyFile      string `json:"keyFile"`
 	ServerCAFile string `json:"serverCaFile,omitempty"`
+}
+
+
+type agentTask struct {
+	ID         string          `json:"id"`
+	Kind       string          `json:"kind"`
+	Payload    json.RawMessage `json:"payload"`
+	Attempts   int             `json:"attempts"`
+	LeaseToken string          `json:"leaseToken"`
+}
+
+type taskPollResponse struct {
+	Tasks []agentTask `json:"tasks"`
 }
 
 type enrollResponse struct {
@@ -187,7 +201,42 @@ func heartbeat(ctx context.Context, client *http.Client, cfg Config) error {
 }
 
 func poll(ctx context.Context, client *http.Client, cfg Config) error {
-	return postJSON(ctx, client, cfg.ServerURL+"/api/v1/agent/tasks/poll", map[string]string{"agentId": cfg.AgentID}, nil)
+	var response taskPollResponse
+	if err := postJSON(ctx, client, cfg.ServerURL+"/api/v1/agent/tasks/poll", map[string]string{}, &response); err != nil {
+		return err
+	}
+	for _, task := range response.Tasks {
+		status, result, taskErr := executeTask(cfg, task)
+		completion := map[string]any{"leaseToken": task.LeaseToken, "status": status}
+		if len(result) > 0 {
+			completion["result"] = result
+		}
+		if taskErr != nil {
+			completion["error"] = taskErr.Error()
+		}
+		target := cfg.ServerURL + "/api/v1/agent/tasks/" + url.PathEscape(task.ID) + "/complete"
+		if err := postJSON(ctx, client, target, completion, nil); err != nil {
+			return fmt.Errorf("acknowledge task %s: %w", task.ID, err)
+		}
+	}
+	return nil
+}
+
+func executeTask(cfg Config, task agentTask) (string, json.RawMessage, error) {
+	switch task.Kind {
+	case "agent.ping":
+		result, err := json.Marshal(map[string]any{
+			"agentId": cfg.AgentID,
+			"version": Version,
+			"completedAt": time.Now().UTC(),
+		})
+		if err != nil {
+			return "failed", nil, err
+		}
+		return "succeeded", json.RawMessage(result), nil
+	default:
+		return "failed", nil, fmt.Errorf("unsupported task kind %q", task.Kind)
+	}
 }
 
 func postJSON(ctx context.Context, client *http.Client, url string, payload any, out any) error {

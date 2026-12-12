@@ -7,7 +7,7 @@ Baseline: SSLGuard Software Development Technical Specification, V1.0.
 | 0 | Repository, build and project baseline | Foundation implemented; CI builds Windows/Linux and runs tests/vet/UI build. |
 | 1 | Domain registration and public certificate monitoring | Implemented foundation: asynchronous TLS probing, metadata and SSRF restrictions. |
 | 2 | ACME, DNS providers and certificate import | Implemented foundation: lego/v5 CA directory integration, Let's Encrypt/ZeroSSL flows, HTTP-01, Cloudflare DNS-01, PEM/PFX import, encrypted secret storage, managed certificate listing/download and manual renew API. Live CA issuance has not yet been verified against a user-owned domain. |
-| 3 | Windows/Linux Agent registration and mTLS heartbeat | Registration and mTLS heartbeat foundation implemented; durable task queue and certificate deployment execution remain incomplete. |
+| 3 | Windows/Linux Agent registration, mTLS and task queue | Durable SQLite task queue, mTLS-bound leasing, per-lease tokens, expiry retries, bounded attempts, completion acknowledgements and `agent.ping` end-to-end path implemented; certificate deployment execution remains incomplete. |
 | 4 | Nginx/IIS deployment, verification and rollback | Not implemented. |
 | 5 | Automated renewal and notifications | Not implemented; manual renewal endpoint only. |
 | 6 | Full RBAC, security hardening and recovery tests | Partial: AES-GCM vault and secret redaction basics; RBAC, key rotation, encrypted backup/restore and full security tests remain. |

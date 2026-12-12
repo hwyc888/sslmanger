@@ -1,0 +1,105 @@
+package server
+
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hwyc888/sslmanger/internal/domain"
+	"github.com/hwyc888/sslmanger/internal/security"
+	"github.com/hwyc888/sslmanger/internal/storage"
+)
+
+func TestAgentTaskQueueRequiresAdminAndMtlSForDelivery(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "tasks.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ca, err := security.EnsureAuthority(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err = store.CreateAgent(domain.Agent{
+		ID: "agent-1", Name: "test-agent", OS: "linux", Arch: "amd64",
+		LastSeen: now, CreatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	app := New(store, "admin-secret", "enroll-secret", filepath.Join(dir, "enrollment.token"), ca, false, "test")
+
+	unauthorized := httptest.NewRecorder()
+	app.Handler().ServeHTTP(unauthorized, httptest.NewRequest(http.MethodPost, "/api/v1/agents/agent-1/tasks", strings.NewReader(`{"kind":"agent.ping"}`))
+	if unauthorized.Code != http.StatusUnauthorized {
+		t.Fatalf("create without admin token status=%d", unauthorized.Code)
+	}
+
+	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/agents/agent-1/tasks", strings.NewReader(`{"kind":"agent.ping"}`))
+	createReq.Header.Set("Authorization", "Bearer admin-secret")
+	createRes := httptest.NewRecorder()
+	app.Handler().ServeHTTP(createRes, createReq)
+	if createRes.Code != http.StatusCreated {
+		t.Fatalf("create task status=%d body=%s", createRes.Code, createRes.Body.String())
+	}
+
+	agentCert := &x509.Certificate{Subject: pkix.Name{CommonName: "agent-1"}}
+	agentTLS := &tls.ConnectionState{
+		PeerCertificates: []*x509.Certificate{agentCert},
+		VerifiedChains:   [][]*x509.Certificate{{agentCert}},
+	}
+	pollReq := httptest.NewRequest(http.MethodPost, "/api/v1/agent/tasks/poll", strings.NewReader(`{}`))
+	pollReq.TLS = agentTLS
+	pollRes := httptest.NewRecorder()
+	app.Handler().ServeHTTP(pollRes, pollReq)
+	if pollRes.Code != http.StatusOK {
+		t.Fatalf("poll task status=%d body=%s", pollRes.Code, pollRes.Body.String())
+	}
+	var pollBody struct {
+		Tasks []struct {
+			ID         string `json:"id"`
+			Kind       string `json:"kind"`
+			LeaseToken string `json:"leaseToken"`
+		} `json:"tasks"`
+	}
+	if err = json.Unmarshal(pollRes.Body.Bytes(), &pollBody); err != nil {
+		t.Fatal(err)
+	}
+	if len(pollBody.Tasks) != 1 || pollBody.Tasks[0].Kind != "agent.ping" || pollBody.Tasks[0].LeaseToken == "" {
+		t.Fatalf("unexpected task delivery: %#v", pollBody.Tasks)
+	}
+
+	completionBody := `{"leaseToken":"` + pollBody.Tasks[0].LeaseToken + `","status":"succeeded","result":{"ok":true}}`
+	completeReq := httptest.NewRequest(http.MethodPost, "/api/v1/agent/tasks/"+pollBody.Tasks[0].ID+"/complete", strings.NewReader(completionBody))
+	completeReq.TLS = agentTLS
+	completeRes := httptest.NewRecorder()
+	app.Handler().ServeHTTP(completeRes, completeReq)
+	if completeRes.Code != http.StatusOK {
+		t.Fatalf("complete task status=%d body=%s", completeRes.Code, completeRes.Body.String())
+	}
+
+	listReq := httptest.NewRequest(http.MethodGet, "/api/v1/agent-tasks", nil)
+	listReq.Header.Set("Authorization", "Bearer admin-secret")
+	listRes := httptest.NewRecorder()
+	app.Handler().ServeHTTP(listRes, listReq)
+	if listRes.Code != http.StatusOK {
+		t.Fatalf("list tasks status=%d body=%s", listRes.Code, listRes.Body.String())
+	}
+	var listBody struct {
+		Items []domain.AgentTask `json:"items"`
+	}
+	if err = json.Unmarshal(listRes.Body.Bytes(), &listBody); err != nil {
+		t.Fatal(err)
+	}
+	if len(listBody.Items) != 1 || listBody.Items[0].Status != "succeeded" {
+		t.Fatalf("unexpected listed tasks: %#v", listBody.Items)
+	}
+}

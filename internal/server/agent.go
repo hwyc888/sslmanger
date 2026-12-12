@@ -2,6 +2,10 @@ package server
 
 import (
 	"net/http"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"strconv"
 	"os"
 	"runtime"
 	"strings"
@@ -100,8 +104,122 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "serverTime": time.Now().UTC()})
 }
 
+type createAgentTaskRequest struct {
+	Kind string `json:"kind"`
+}
+
+type agentTaskDelivery struct {
+	ID             string          `json:"id"`
+	Kind           string          `json:"kind"`
+	Payload        json.RawMessage `json:"payload"`
+	Attempts       int             `json:"attempts"`
+	LeaseToken     string          `json:"leaseToken"`
+	LeaseExpiresAt *time.Time      `json:"leaseExpiresAt,omitempty"`
+}
+
+type completeAgentTaskRequest struct {
+	LeaseToken string          `json:"leaseToken"`
+	Status     string          `json:"status"`
+	Result     json.RawMessage `json:"result,omitempty"`
+	Error      string          `json:"error,omitempty"`
+}
+
+func (s *Server) handleCreateAgentTask(w http.ResponseWriter, r *http.Request) {
+	var req createAgentTaskRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if req.Kind != "agent.ping" {
+		writeError(w, http.StatusBadRequest, "unsupported_task_kind", "only the safe agent.ping task is currently supported")
+		return
+	}
+	agentID := r.PathValue("id")
+	if _, err := s.store.GetAgent(agentID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "agent_not_found", "agent not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	id, err := security.NewID()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "id_error", err.Error())
+		return
+	}
+	now := time.Now().UTC()
+	task := domain.AgentTask{
+		ID: id, AgentID: agentID, Kind: req.Kind, Payload: json.RawMessage("{}"),
+		Status: "queued", MaxAttempts: 3, CreatedAt: now, UpdatedAt: now,
+	}
+	if err = s.store.CreateAgentTask(task); err != nil {
+		writeError(w, http.StatusInternalServerError, "task_create_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"task": task})
+}
+
+func (s *Server) handleListAgentTasks(w http.ResponseWriter, r *http.Request) {
+	limit := 50
+	if value := r.URL.Query().Get("limit"); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed < 1 || parsed > 200 {
+			writeError(w, http.StatusBadRequest, "invalid_limit", "limit must be between 1 and 200")
+			return
+		}
+		limit = parsed
+	}
+	items, err := s.store.ListAgentTasks(limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
 func (s *Server) handlePollTasks(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"tasks": []any{}, "serverTime": time.Now().UTC()})
+	agentID := r.Header.Get("X-SSLGuard-Agent-ID")
+	items, err := s.store.ClaimAgentTasks(agentID, time.Now().UTC(), 90*time.Second, 5)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "task_poll_failed", err.Error())
+		return
+	}
+	tasks := make([]agentTaskDelivery, 0, len(items))
+	for _, item := range items {
+		tasks = append(tasks, agentTaskDelivery{
+			ID: item.ID, Kind: item.Kind, Payload: item.Payload, Attempts: item.Attempts,
+			LeaseToken: item.LeaseToken, LeaseExpiresAt: item.LeaseExpiresAt,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tasks": tasks, "serverTime": time.Now().UTC()})
+}
+
+func (s *Server) handleCompleteAgentTask(w http.ResponseWriter, r *http.Request) {
+	var req completeAgentTaskRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if len(req.Result) > 64*1024 || len(req.Error) > 2048 {
+		writeError(w, http.StatusRequestEntityTooLarge, "task_result_too_large", "task result or error exceeds the allowed size")
+		return
+	}
+	if req.LeaseToken == "" || (req.Status != "succeeded" && req.Status != "failed") {
+		writeError(w, http.StatusBadRequest, "invalid_task_completion", "leaseToken and a succeeded/failed status are required")
+		return
+	}
+	agentID := r.Header.Get("X-SSLGuard-Agent-ID")
+	updated, err := s.store.CompleteAgentTask(agentID, r.PathValue("id"), req.LeaseToken, req.Status, req.Result, req.Error, time.Now().UTC())
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "task_completion_invalid", err.Error())
+		return
+	}
+	if !updated {
+		writeError(w, http.StatusConflict, "task_lease_invalid", "task lease is expired, invalid, or belongs to another agent")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "accepted"})
 }
 
 type createEnrollmentTokenResponse struct {

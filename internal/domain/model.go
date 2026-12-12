@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 type Domain struct {
 	ID          string     `json:"id"`
@@ -50,4 +53,22 @@ type Agent struct {
 	Status    string    `json:"status"`
 	LastSeen  time.Time `json:"lastSeen"`
 	CreatedAt time.Time `json:"createdAt"`
+}
+
+
+type AgentTask struct {
+	ID             string          `json:"id"`
+	AgentID        string          `json:"agentId"`
+	Kind           string          `json:"kind"`
+	Payload        json.RawMessage `json:"payload"`
+	Status         string          `json:"status"`
+	Attempts       int             `json:"attempts"`
+	MaxAttempts    int             `json:"maxAttempts"`
+	LeaseToken     string          `json:"-"`
+	LeaseExpiresAt *time.Time      `json:"leaseExpiresAt,omitempty"`
+	Result         json.RawMessage `json:"result,omitempty"`
+	Error          string          `json:"error,omitempty"`
+	CreatedAt      time.Time       `json:"createdAt"`
+	UpdatedAt      time.Time       `json:"updatedAt"`
+	CompletedAt    *time.Time      `json:"completedAt,omitempty"`
 }
