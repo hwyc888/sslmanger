@@ -70,7 +70,7 @@ func (s *Server) handleCreateDomain(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
-	job, err := s.newProbeJob(d)
+	job, err := s.newProbeJob(d, s.auditActor(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "job_error", err.Error())
 		return
@@ -89,7 +89,7 @@ func (s *Server) handleProbeDomain(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
-	job, err := s.newProbeJob(d)
+	job, err := s.newProbeJob(d, s.auditActor(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "job_error", err.Error())
 		return
