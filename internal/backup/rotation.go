@@ -76,7 +76,11 @@ func rotateRestoredDirectory(dataDir string) error {
 	if err != nil {
 		return err
 	}
-	defer store.Close()
+	defer func() {
+		if store != nil {
+			_ = store.Close()
+		}
+	}()
 
 	oldVault, err := security.NewVault(dataDir)
 	if err != nil {
@@ -106,6 +110,7 @@ func rotateRestoredDirectory(dataDir string) error {
 	if err := store.Close(); err != nil {
 		return err
 	}
+	store = nil
 	if err := replaceVaultKey(dataDir, newKey); err != nil {
 		return fmt.Errorf("write rotated Vault key: %w", err)
 	}
@@ -114,7 +119,12 @@ func rotateRestoredDirectory(dataDir string) error {
 	if err != nil {
 		return err
 	}
-	if err := validateVaultData(store, persistedVault); err != nil {
+	verifyStore, err := storage.Open(filepath.Join(dataDir, "sslguard.db"))
+	if err != nil {
+		return err
+	}
+	defer verifyStore.Close()
+	if err := validateVaultData(verifyStore, persistedVault); err != nil {
 		return fmt.Errorf("validate persisted Vault key: %w", err)
 	}
 	return nil
