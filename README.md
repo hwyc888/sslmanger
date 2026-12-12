@@ -11,7 +11,7 @@ Implemented:
 - Go control center with SQLite persistence and a React/TypeScript management console.
 - Administrator bearer-token bootstrap and domain registration.
 - RBAC management console: current session identity, bootstrap-admin-only creation/revocation of expiring Operator/Viewer tokens, and audit-log viewing. Viewer controls are read-only; notification settings are Operator/Admin-only; audit logs, access-token administration and private-key ZIP export are Bootstrap-Admin-only.
-- Audit trail for domain registration/probes, ACME issuance and renewal, certificate import/export and Agent delivery, Agent enrollment/tasks, renewal policy changes, notification configuration/tests, and access-token lifecycle. Audit records contain identifiers and outcomes, never credentials or key material.
+- Audit trail for domain registration/probe completion, ACME issuance and renewal (preserving the initiating actor), certificate import/export and Agent delivery attempts, Agent enrollment/tasks, scheduled renewals, terminal notification delivery, renewal policy changes, notification configuration/tests, access-token lifecycle and authenticated authorization denials. Audit records contain identifiers and outcomes, never credentials or key material.
 - Asynchronous public TLS certificate discovery with SAN, issuer, serial number, SHA-256 fingerprint, validity and chain metadata.
 - SSRF protection: private, loopback, link-local and reserved IP ranges are blocked by default. Private probing requires `--allow-private-probes`.
 - Agent enrollment with one-time tokens, local ECDSA identity keys, server-issued client certificates, mTLS heartbeat and task-poll foundation.
@@ -36,7 +36,7 @@ Not yet implemented or not yet production-verified:
 - PFX import/export and automated Windows certificate-store/IIS deployment.
 - Apache/Caddy deployment and broader Nginx configuration automation (Nginx virtual-host configuration is still prepared manually).
 - Signed deployment task payloads and Agent upgrade.
-- Fine-grained per-resource authorization, full audit coverage for every administrative/background operation, key rotation workflow, encrypted backup/restore and the full security acceptance suite.
+- Fine-grained per-resource authorization beyond the current role matrix, remaining audit coverage for additional administrative/background operations, key rotation workflow, encrypted backup/restore and the full security acceptance suite.
 
 Do not treat 0.6.0 as a complete unattended production renewal/deployment system. The first Nginx flow has CI coverage but still requires acceptance on a real Linux host with Nginx installed, a configured virtual host and a production-trusted certificate. Live production ACME renewal and SMTP/Webhook delivery still require acceptance using the operator's real CA account, mail server or webhook endpoint. Commercial CA vendor-specific API purchase/renewal remains unimplemented. ACME integration has compile/unit-test coverage, but live issuance depends on a domain you control, DNS/API authorization, public reachability and the selected CA's account policies. No live certificate was issued during the CI build.
 
@@ -80,7 +80,7 @@ The UI currently exposes Let's Encrypt, Let's Encrypt staging, ZeroSSL, Google T
 
 ### API endpoints
 
-All management endpoints require `Authorization: Bearer <admin-token>`.
+All management endpoints require `Authorization: Bearer <token>`. Bootstrap Admin has full access; Operator can perform routine operations and read notification settings/delivery events; Viewer has read-only access to non-sensitive metadata. Access-token administration, audit-log reads and private-key ZIP export are Bootstrap-Admin-only. `GET /api/v1/session` returns the authenticated identity and role.
 
 - `POST /api/v1/acme/issue` — create an asynchronous ACME issuance job.
 - `GET /api/v1/managed-certificates` — list managed certificate metadata.
@@ -93,6 +93,9 @@ All management endpoints require `Authorization: Bearer <admin-token>`.
 - `GET /api/v1/renewal-policies` and `PUT /api/v1/managed-certificates/{id}/renewal-policy` — view and configure opt-in ACME renewal and optional Nginx auto-deployment.
 - `GET/PUT /api/v1/notifications/settings`, `POST /api/v1/notifications/test` and `GET /api/v1/notifications/events` — configure and inspect SMTP/Webhook delivery.
 - `GET /api/v1/managed-certificates/{id}/download` — download a ZIP containing `fullchain.pem` and `privkey.pem`.
+- `GET /api/v1/session` — return the current authenticated identity and role.
+- `GET/POST /api/v1/access-tokens` and `DELETE /api/v1/access-tokens/{id}` — Bootstrap-Admin-only access-token management.
+- `GET /api/v1/audit-logs` — Bootstrap-Admin-only audit history.
 - `GET /api/v1/jobs/{id}` — poll asynchronous task status.
 - `POST /api/v1/agents/{id}/tasks` — queue the allowlisted `agent.ping` task.
 - `POST /api/v1/agents/{id}/deployments/nginx` — queue a Linux Nginx certificate deployment.
@@ -166,7 +169,7 @@ cd ui && npm ci && npm run build
 - Private IP probing is disabled by default to reduce SSRF risk.
 - Agent operations are not a general remote shell; arbitrary Shell/PowerShell execution is not provided.
 - The control center's administrator token, Agent CA private key and vault key must be protected.
-- Operator and Viewer tokens cannot administer access tokens or export private-key ZIPs; those actions require the bootstrap administrator token. Viewer cannot read notification channel settings or audit logs; Operator can read notification settings but audit logs remain Bootstrap-Admin-only. The console hides unauthorized controls and server-side authorization remains authoritative.
+- Operator and Viewer tokens cannot administer access tokens or export private-key ZIPs; those actions require the bootstrap administrator token. Viewer cannot read notification channel settings/delivery events or audit logs; Operator can read notification settings/delivery events but audit logs remain Bootstrap-Admin-only. Authenticated authorization denials are audited without recording credentials. The console hides unauthorized controls and server-side authorization remains authoritative.
 
 ## License
 
