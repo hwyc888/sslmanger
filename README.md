@@ -182,6 +182,14 @@ Restore to a new directory (the destination must not already exist):
 ./sslguard-backup restore --backup ./backups/sslguard-backup.enc --target-dir ./data-restored --passphrase-file ./backup.pass
 ```
 
+Rotate the Vault key without modifying the current data directory. This creates a pre-rotation backup, re-encrypts all Vault-protected database values in a new directory, and validates the new key before publishing that directory:
+
+```sh
+./sslguard-backup rotate-key --data-dir ./data --target-dir ./data-rotated --backup-output ./backups/pre-rotation.enc --passphrase-file ./backup.pass
+```
+
+After verifying the rotated directory, stop the service and point its `--data-dir` setting at `./data-rotated`. Keep the original data directory and pre-rotation backup until the service has been accepted. The rotation command never overwrites the source directory.
+
 On Windows, build with `go build -o sslguard-backup.exe ./cmd/sslguard-backup` and use the same `backup` / `restore` arguments with the executable name changed.
 
 ## Build
