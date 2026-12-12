@@ -134,7 +134,7 @@ export default function App() {
       const result = await api<{ certificate: { notAfter: string; certificateFile: string; privateKeyFile: string } }>('/api/v1/acme/obtain', {
         method: 'POST',
         body: JSON.stringify({
-          domains: acmeDomains.split(/[;,\\s]+/).map(v => v.trim()).filter(Boolean),
+          domains: acmeDomains.split(/[;,\s]+/).map(v => v.trim()).filter(Boolean),
           email: acmeEmail,
           caDirectory: acmeDirectory,
           challenge: acmeChallenge,
