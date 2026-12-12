@@ -68,7 +68,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.Handle("GET /api/v1/renewal-policies", s.requireAdmin(http.HandlerFunc(s.handleListRenewalPolicies)))
 	mux.Handle("PUT /api/v1/managed-certificates/{id}/renewal-policy", s.requireAdmin(http.HandlerFunc(s.handleSaveRenewalPolicy)))
-	mux.Handle("GET /api/v1/notifications/settings", s.requireAdmin(http.HandlerFunc(s.handleGetNotificationSettings)))
+	mux.Handle("GET /api/v1/notifications/settings", s.requireOperator(http.HandlerFunc(s.handleGetNotificationSettings)))
 	mux.Handle("PUT /api/v1/notifications/settings", s.requireAdmin(http.HandlerFunc(s.handleSaveNotificationSettings)))
 	mux.Handle("POST /api/v1/notifications/test", s.requireAdmin(http.HandlerFunc(s.handleTestNotification)))
 	mux.Handle("GET /api/v1/notifications/events", s.requireAdmin(http.HandlerFunc(s.handleListNotificationEvents)))
@@ -77,7 +77,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/access-tokens", s.requireOwner(http.HandlerFunc(s.handleListAccessTokens)))
 	mux.Handle("POST /api/v1/access-tokens", s.requireOwner(http.HandlerFunc(s.handleCreateAccessToken)))
 	mux.Handle("DELETE /api/v1/access-tokens/{id}", s.requireOwner(http.HandlerFunc(s.handleRevokeAccessToken)))
-	mux.Handle("GET /api/v1/audit-logs", s.requireAdmin(http.HandlerFunc(s.handleListAuditLogs)))
+	mux.Handle("GET /api/v1/audit-logs", s.requireOwner(http.HandlerFunc(s.handleListAuditLogs)))
 	mux.Handle("POST /api/v1/managed-certificates/{id}/renew", s.requireAdmin(http.HandlerFunc(s.handleRenewManagedCertificate)))
 	mux.Handle("POST /api/v1/managed-certificates/import", s.requireAdmin(http.HandlerFunc(s.handleImportManagedCertificate)))
 	mux.Handle("GET /api/v1/managed-certificates/{id}/download", s.requireOwner(http.HandlerFunc(s.handleDownloadManagedCertificate)))
@@ -131,6 +131,17 @@ func (s *Server) requireOwner(next http.Handler) http.Handler {
 		identity, ok := r.Context().Value(accessIdentityKey{}).(accessIdentity)
 		if !ok || identity.Role != "admin" {
 			writeError(w, http.StatusForbidden, "owner_required", "bootstrap administrator permission required")
+			return
+		}
+		next.ServeHTTP(w, r)
+	}))
+}
+
+func (s *Server) requireOperator(next http.Handler) http.Handler {
+	return s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		identity, ok := r.Context().Value(accessIdentityKey{}).(accessIdentity)
+		if !ok || (identity.Role != "admin" && identity.Role != "operator") {
+			writeError(w, http.StatusForbidden, "operator_required", "operator or bootstrap administrator permission required")
 			return
 		}
 		next.ServeHTTP(w, r)
