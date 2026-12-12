@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -86,5 +87,64 @@ func TestRBACRestrictsPrivateKeyExportToBootstrapAdmin(t *testing.T) {
 	}
 	if got := request(http.MethodGet, "/api/v1/access-tokens", "bootstrap-secret"); got != http.StatusOK {
 		t.Fatalf("bootstrap admin access-token management status=%d, want %d", got, http.StatusOK)
+	}
+}
+
+
+func TestSessionEndpointReportsAuthenticatedRole(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "session.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	ca, err := security.EnsureAuthority(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC()
+	for _, item := range []struct {
+		id    string
+		name  string
+		role  string
+		token string
+	}{
+		{id: "operator-session", name: "Operations", role: "operator", token: "operator-session-secret"},
+		{id: "viewer-session", name: "Read only", role: "viewer", token: "viewer-session-secret"},
+	} {
+		if err := store.CreateAccessToken(domain.AccessToken{
+			ID: item.id, Name: item.name, Role: item.role, CreatedAt: now,
+		}, security.TokenHash(item.token)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	app := New(store, "bootstrap-session-secret", "enrollment-secret", filepath.Join(dir, "enrollment.token"), ca, false, "test")
+	for _, test := range []struct {
+		token string
+		want  string
+	}{
+		{token: "bootstrap-session-secret", want: "admin"},
+		{token: "operator-session-secret", want: "operator"},
+		{token: "viewer-session-secret", want: "viewer"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/session", nil)
+		req.Header.Set("Authorization", "Bearer "+test.token)
+		res := httptest.NewRecorder()
+		app.Handler().ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("session request for %s status=%d body=%s", test.want, res.Code, res.Body.String())
+		}
+		var body struct {
+			Role string `json:"role"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Role != test.want {
+			t.Fatalf("session role=%q, want %q", body.Role, test.want)
+		}
 	}
 }
