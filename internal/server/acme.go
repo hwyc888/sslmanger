@@ -42,11 +42,14 @@ func (s *Server) handleListManagedCertificates(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
+	items = s.filterManagedCertificates(r, items)
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (s *Server) handleGetManagedCertificate(w http.ResponseWriter, r *http.Request) {
-	item, err := s.store.GetManagedCertificate(r.PathValue("id"))
+	id := r.PathValue("id")
+	if !s.requireCertificateScope(w, r, id) { return }
+	item, err := s.store.GetManagedCertificate(id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "not_found", "managed certificate not found")
@@ -60,6 +63,7 @@ func (s *Server) handleGetManagedCertificate(w http.ResponseWriter, r *http.Requ
 
 func (s *Server) handleListManagedCertificateVersions(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !s.requireCertificateScope(w, r, id) { return }
 	if _, err := s.store.GetManagedCertificate(id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "not_found", "managed certificate not found")
@@ -77,6 +81,7 @@ func (s *Server) handleListManagedCertificateVersions(w http.ResponseWriter, r *
 }
 
 func (s *Server) handleRenewManagedCertificate(w http.ResponseWriter, r *http.Request) {
+	if !s.requireCertificateScope(w, r, r.PathValue("id")) { return }
 	if s.acmeService == nil {
 		writeError(w, http.StatusServiceUnavailable, "acme_unavailable", "ACME service is not initialized")
 		return

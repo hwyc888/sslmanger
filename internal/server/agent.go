@@ -458,8 +458,13 @@ func (s *Server) handleListDeployments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	summary := map[string]int{"total": len(items), "queued": 0, "leased": 0, "succeeded": 0, "failed": 0}
-	for _, item := range items {
-		summary[item.Status]++
+	identity, _ := requestAccessIdentity(r)
+	if identity.Scoped {
+		filtered := make([]domain.AgentTask, 0, len(items))
+		for _, item := range items { if s.taskInAccessScope(r, item) { filtered = append(filtered, item) } }
+		items = filtered
+		summary = map[string]int{"total": len(items), "queued": 0, "leased": 0, "succeeded": 0, "failed": 0}
+		for _, item := range items { summary[item.Status]++ }
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "summary": summary})
 }
@@ -549,6 +554,12 @@ func (s *Server) handleListAgentTasks(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
+	}
+	identity, _ := requestAccessIdentity(r)
+	if identity.Scoped {
+		filtered := make([]domain.AgentTask, 0, len(items))
+		for _, item := range items { if s.taskInAccessScope(r, item) { filtered = append(filtered, item) } }
+		items = filtered
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }

@@ -36,11 +36,18 @@ func (s *Server) handleListRenewalPolicies(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
+	identity, _ := requestAccessIdentity(r)
+	if identity.Scoped && len(identity.CertificateIDs) > 0 {
+		filtered := make([]domain.RenewalPolicy, 0, len(items))
+		for _, item := range items { if certificateScopeAllows(identity, item.CertificateID) { filtered = append(filtered, item) } }
+		items = filtered
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (s *Server) handleSaveRenewalPolicy(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if !s.requireCertificateScope(w, r, id) { return }
 	cert, err := s.store.GetManagedCertificate(id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

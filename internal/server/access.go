@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/hwyc888/sslmanger/internal/domain"
@@ -14,6 +15,85 @@ type createAccessTokenRequest struct {
 	ExpiresInDays int `json:"expiresInDays"`
 	AgentIDs []string `json:"agentIds,omitempty"`
 	CertificateIDs []string `json:"certificateIds,omitempty"`
+}
+
+
+func requestAccessIdentity(r *http.Request) (accessIdentity, bool) {
+	identity, ok := r.Context().Value(accessIdentityKey{}).(accessIdentity)
+	return identity, ok
+}
+
+func certificateScopeAllows(identity accessIdentity, certificateID string) bool {
+	if identity.Role == "admin" || !identity.Scoped || len(identity.CertificateIDs) == 0 { return true }
+	for _, id := range identity.CertificateIDs { if id == certificateID { return true } }
+	return false
+}
+
+func agentScopeAllows(identity accessIdentity, agentID string) bool {
+	if identity.Role == "admin" || !identity.Scoped || len(identity.AgentIDs) == 0 { return true }
+	for _, id := range identity.AgentIDs { if id == agentID { return true } }
+	return false
+}
+
+func (s *Server) requireCertificateScope(w http.ResponseWriter, r *http.Request, certificateID string) bool {
+	identity, ok := requestAccessIdentity(r)
+	if !ok || !certificateScopeAllows(identity, certificateID) {
+		s.recordAudit(r, "access.denied", r.URL.Path, "certificate_scope_denied")
+		writeError(w, http.StatusForbidden, "certificate_scope_denied", "access token is not scoped for this certificate")
+		return false
+	}
+	return true
+}
+
+func (s *Server) requireGlobalResourceScope(w http.ResponseWriter, r *http.Request) bool {
+	identity, ok := requestAccessIdentity(r)
+	if !ok || (identity.Role != "admin" && identity.Scoped) {
+		s.recordAudit(r, "access.denied", r.URL.Path, "global_resource_scope_denied")
+		writeError(w, http.StatusForbidden, "global_resource_scope_denied", "scoped access tokens cannot modify unassigned global resources")
+		return false
+	}
+	return true
+}
+
+func (s *Server) filterManagedCertificates(r *http.Request, items []domain.ManagedCertificate) []domain.ManagedCertificate {
+	identity, ok := requestAccessIdentity(r)
+	if !ok || identity.Role == "admin" || !identity.Scoped || len(identity.CertificateIDs) == 0 { return items }
+	filtered := make([]domain.ManagedCertificate, 0, len(items))
+	for _, item := range items { if certificateScopeAllows(identity, item.ID) { filtered = append(filtered, item) } }
+	return filtered
+}
+
+func hostMatchesCertificateScope(host string, certificates []domain.ManagedCertificate) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	for _, certificate := range certificates {
+		for _, name := range certificate.Domains {
+			name = strings.ToLower(strings.TrimSuffix(name, "."))
+			if host == name || (strings.HasPrefix(name, "*.") && strings.HasSuffix(host, name[1:]) && len(host) > len(name)-1) { return true }
+		}
+	}
+	return false
+}
+
+func (s *Server) filterDomainByCertificateScope(r *http.Request, domains []domain.Domain) ([]domain.Domain, error) {
+	identity, ok := requestAccessIdentity(r)
+	if !ok || identity.Role == "admin" || !identity.Scoped || len(identity.CertificateIDs) == 0 { return domains, nil }
+	certificates, err := s.store.ListManagedCertificates()
+	if err != nil { return nil, err }
+	certificates = s.filterManagedCertificates(r, certificates)
+	filtered := make([]domain.Domain, 0, len(domains))
+	for _, item := range domains {
+		if hostMatchesCertificateScope(item.Hostname, certificates) || hostMatchesCertificateScope(item.SNI, certificates) { filtered = append(filtered, item) }
+	}
+	return filtered, nil
+}
+
+func (s *Server) taskInAccessScope(r *http.Request, task domain.AgentTask) bool {
+	identity, ok := requestAccessIdentity(r)
+	if !ok { return false }
+	if task.Kind != "nginx.deploy" && task.Kind != "iis.deploy" { return identity.Role == "admin" || !identity.Scoped }
+	var payload struct { CertificateID string `json:"certificateId"` }
+	if err := json.Unmarshal(task.Payload, &payload); err != nil { return false }
+	return agentScopeAllows(identity, task.AgentID) && certificateScopeAllows(identity, payload.CertificateID)
 }
 
 func (s *Server) handleListAccessTokens(w http.ResponseWriter,r *http.Request){
