@@ -71,7 +71,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/notifications/settings", s.requireOperator(http.HandlerFunc(s.handleGetNotificationSettings)))
 	mux.Handle("PUT /api/v1/notifications/settings", s.requireAdmin(http.HandlerFunc(s.handleSaveNotificationSettings)))
 	mux.Handle("POST /api/v1/notifications/test", s.requireAdmin(http.HandlerFunc(s.handleTestNotification)))
-	mux.Handle("GET /api/v1/notifications/events", s.requireAdmin(http.HandlerFunc(s.handleListNotificationEvents)))
+	mux.Handle("GET /api/v1/notifications/events", s.requireOperator(http.HandlerFunc(s.handleListNotificationEvents)))
 
 	mux.Handle("GET /api/v1/session", s.requireAdmin(http.HandlerFunc(s.handleGetSession)))
 	mux.Handle("GET /api/v1/access-tokens", s.requireOwner(http.HandlerFunc(s.handleListAccessTokens)))
