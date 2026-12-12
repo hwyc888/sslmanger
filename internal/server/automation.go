@@ -409,7 +409,7 @@ func (s *Server) runAutomaticRenewal(parent context.Context, candidate domain.Re
 		CertificateID: cert.ID, Domains: cert.Domains,
 		FingerprintSHA256: cert.FingerprintSHA256, NotAfter: cert.NotAfter, OccurredAt: now,
 	}, now)
-	queuedTargets, failedTargets, taskIDs, failures := deploymentQueueSummary(deploymentResults)
+	queuedTargets, failedTargets, taskIDs, _ := deploymentQueueSummary(deploymentResults)
 	if deploymentError != "" && failedTargets > 0 || deploymentError != "" && queuedTargets == 0 && candidate.AutoDeploy {
 		s.enqueueCertificateNotification(cert, "auto-deploy-failed:"+job.ID, notifications.Event{
 			Type: "auto_deploy_failed", Title: "SSLGuard 部分自动部署目标创建失败",
