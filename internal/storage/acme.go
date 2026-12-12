@@ -52,12 +52,28 @@ private_key_encrypted,dns_credential_encrypted FROM managed_certificates WHERE i
 		if err = tx.QueryRow("SELECT COALESCE(MAX(version_number),0)+1 FROM managed_certificate_versions WHERE certificate_id=?", cert.ID).Scan(&nextVersion); err != nil {
 			return err
 		}
+		certificatePEM := current.CertificatePEM
+		issuerPEM := current.IssuerPEM
+		privateKeyEncrypted := current.PrivateKeyEncrypted
+		dnsCredentialEncrypted := current.DNSCredentialEncrypted
+		if certificatePEM == nil {
+			certificatePEM = []byte{}
+		}
+		if issuerPEM == nil {
+			issuerPEM = []byte{}
+		}
+		if privateKeyEncrypted == nil {
+			privateKeyEncrypted = []byte{}
+		}
+		if dnsCredentialEncrypted == nil {
+			dnsCredentialEncrypted = []byte{}
+		}
 		_, err = tx.Exec(`INSERT INTO managed_certificate_versions(
  id,certificate_id,version_number,snapshot_json,certificate_pem,issuer_pem,
  private_key_encrypted,dns_credential_encrypted,replaced_at)
 VALUES(lower(hex(randomblob(16))),?,?,?,?,?,?,?,?)`,
-			cert.ID, nextVersion, string(snapshot), current.CertificatePEM, current.IssuerPEM,
-			current.PrivateKeyEncrypted, current.DNSCredentialEncrypted, time.Now().UTC().Format(time.RFC3339Nano))
+			cert.ID, nextVersion, string(snapshot), certificatePEM, issuerPEM,
+			privateKeyEncrypted, dnsCredentialEncrypted, time.Now().UTC().Format(time.RFC3339Nano))
 		if err != nil {
 			return err
 		}
