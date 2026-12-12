@@ -6,7 +6,8 @@ type ManagedCertificate = { id: string; domains: string[]; ca: string; email: st
 type ManagedCertificateVersion = { id: string; certificateId: string; version: number; domains: string[]; ca: string; issuer: string; subject: string; serialNumber: string; fingerprintSha256: string; notBefore: string; notAfter: string; status: string; replacedAt: string }
 type Agent = { id: string; name: string; os: string; arch: string; status: string; lastSeen: string; version: string }
 type AgentTask = { id: string; agentId: string; kind: string; status: string; attempts: number; maxAttempts: number; error?: string; createdAt: string; updatedAt: string; completedAt?: string }
-type RenewalPolicy = { certificateId: string; enabled: boolean; renewBeforeDays: number; autoDeploy: boolean; agentId?: string; serverName?: string; verifyAddress?: string; verifyPort?: number; consecutiveFailures: number; nextAttemptAt?: string; lastAttemptAt?: string; lastSuccessAt?: string; lastError?: string }
+type DeploymentTarget = { kind: 'nginx' | 'iis'; agentId: string; siteName: string; serverName: string; httpsPort: number; verifyAddress: string; verifyPort: number }
+type RenewalPolicy = { certificateId: string; enabled: boolean; renewBeforeDays: number; autoDeploy: boolean; deploymentTargets?: DeploymentTarget[]; agentId?: string; serverName?: string; verifyAddress?: string; verifyPort?: number; consecutiveFailures: number; nextAttemptAt?: string; lastAttemptAt?: string; lastSuccessAt?: string; lastError?: string }
 type NotificationSettings = { enabled: boolean; smtpHost: string; smtpPort: number; smtpUsername: string; smtpFrom: string; smtpRecipients: string[]; smtpPasswordConfigured: boolean; webhookUrl: string; webhookTokenConfigured: boolean; updatedAt: string }
 type NotificationEvent = { id: string; certificateId: string; eventType: string; status: string; attempts: number; createdAt: string; sentAt?: string; lastError?: string }
 type AccessSession = { id: string; name: string; role: 'admin' | 'operator' | 'viewer' }
@@ -84,11 +85,7 @@ export default function App() {
   const [policyCertificateId, setPolicyCertificateId] = useState('')
   const [policyEnabled, setPolicyEnabled] = useState(false)
   const [policyRenewBeforeDays, setPolicyRenewBeforeDays] = useState('30')
-  const [policyAutoDeploy, setPolicyAutoDeploy] = useState(false)
-  const [policyAgentId, setPolicyAgentId] = useState('')
-  const [policyServerName, setPolicyServerName] = useState('')
-  const [policyVerifyAddress, setPolicyVerifyAddress] = useState('127.0.0.1')
-  const [policyVerifyPort, setPolicyVerifyPort] = useState('443')
+  const [policyDeploymentTargets, setPolicyDeploymentTargets] = useState<DeploymentTarget[]>([])
   const [policySaving, setPolicySaving] = useState(false)
   const [notificationSettings, setNotificationSettings] = useState<NotificationSettings | null>(null)
   const [notificationEvents, setNotificationEvents] = useState<NotificationEvent[]>([])
@@ -277,11 +274,29 @@ export default function App() {
     const cert = managedCertificates.find(item => item.id === id)
     setPolicyEnabled(policy?.enabled || false)
     setPolicyRenewBeforeDays(String(policy?.renewBeforeDays || 30))
-    setPolicyAutoDeploy(policy?.autoDeploy || false)
-    setPolicyAgentId(policy?.agentId || '')
-    setPolicyServerName(policy?.serverName || cert?.domains.find(name => !name.startsWith('*.')) || '')
-    setPolicyVerifyAddress(policy?.verifyAddress || '127.0.0.1')
-    setPolicyVerifyPort(String(policy?.verifyPort || 443))
+    const legacyTargets: DeploymentTarget[] = policy?.autoDeploy && policy.agentId ? [{
+      kind: 'nginx', agentId: policy.agentId, siteName: '', serverName: policy.serverName || '',
+      httpsPort: 443, verifyAddress: policy.verifyAddress || '127.0.0.1', verifyPort: policy.verifyPort || 443,
+    }] : []
+    setPolicyDeploymentTargets((policy?.deploymentTargets?.length ? policy.deploymentTargets : legacyTargets).map(target => ({
+      kind: target.kind || 'nginx', agentId: target.agentId || '', siteName: target.siteName || '',
+      serverName: target.serverName || cert?.domains.find(name => !name.startsWith('*.')) || '',
+      httpsPort: target.httpsPort || 443, verifyAddress: target.verifyAddress || '127.0.0.1',
+      verifyPort: target.verifyPort || target.httpsPort || 443,
+    })))
+  }
+
+  function addPolicyDeploymentTarget(kind: 'nginx' | 'iis') {
+    const cert = managedCertificates.find(item => item.id === policyCertificateId)
+    setPolicyDeploymentTargets(items => [...items, {
+      kind, agentId: '', siteName: kind === 'iis' ? 'Default Web Site' : '',
+      serverName: cert?.domains.find(name => !name.startsWith('*.')) || '',
+      httpsPort: 443, verifyAddress: '127.0.0.1', verifyPort: 443,
+    }])
+  }
+
+  function updatePolicyDeploymentTarget(index: number, patch: Partial<DeploymentTarget>) {
+    setPolicyDeploymentTargets(items => items.map((item, i) => i === index ? { ...item, ...patch } : item))
   }
 
   async function saveRenewalPolicy(e: FormEvent) {
@@ -292,15 +307,13 @@ export default function App() {
         body: JSON.stringify({
           enabled: policyEnabled,
           renewBeforeDays: Number(policyRenewBeforeDays),
-          autoDeploy: policyAutoDeploy,
-          agentId: policyAutoDeploy ? policyAgentId : '',
-          serverName: policyAutoDeploy ? policyServerName.trim() : '',
-          verifyAddress: policyAutoDeploy ? policyVerifyAddress.trim() : '',
-          verifyPort: policyAutoDeploy ? Number(policyVerifyPort) : 443,
+          autoDeploy: policyDeploymentTargets.length > 0,
+          deploymentTargets: policyDeploymentTargets,
         }),
       })
       setRenewalPolicies(items => [...items.filter(item => item.certificateId !== result.certificateId), result])
-      setNotice(policyEnabled ? (policyAutoDeploy ? '自动续期和续期后 Nginx 自动部署策略已保存。' : '自动续期策略已启用。') : '自动续期策略已关闭。')
+      setPolicyDeploymentTargets(result.deploymentTargets || [])
+      setNotice(policyEnabled ? (policyDeploymentTargets.length > 0 ? '自动续期和多目标自动部署策略已保存。' : '自动续期策略已启用。') : '自动续期策略已关闭。')
     } catch (e) { setError(e instanceof Error ? e.message : '保存续期策略失败') }
     finally { setPolicySaving(false) }
   }
@@ -458,8 +471,20 @@ export default function App() {
         <label>选择证书<select value={policyCertificateId} onChange={e => selectRenewalCertificate(e.target.value)} required><option value="">选择需要设置的 ACME 证书</option>{managedCertificates.filter(cert => cert.ca !== 'manual' && cert.status === 'active').map(cert => <option key={cert.id} value={cert.id}>{cert.domains.join(', ')} · {cert.ca}</option>)}</select></label>
         <label>续期提前天数<input type="number" min="1" max="90" value={policyRenewBeforeDays} onChange={e => setPolicyRenewBeforeDays(e.target.value)} required/><small>默认提前 30 天触发；失败后按 1 小时、6 小时、12 小时、24 小时退避重试。</small></label>
         <label className="wide-field"><span><input type="checkbox" checked={policyEnabled} onChange={e => { setPolicyEnabled(e.target.checked); if (!e.target.checked) setPolicyAutoDeploy(false) }}/> 启用自动续期</span><small>默认关闭，必须由管理员明确启用。手动导入的商业证书不会自动续期。</small></label>
-        <label className="wide-field"><span><input type="checkbox" checked={policyAutoDeploy} onChange={e => setPolicyAutoDeploy(e.target.checked)} disabled={!policyEnabled}/> 续期成功后自动部署到 Nginx</span><small>需要一台已注册的 Linux Agent，部署失败不会回滚已签发的新证书；Agent 仍会独立执行配置检查和 TLS 指纹验证。</small></label>
-        {policyAutoDeploy && <><label>Linux Agent<select value={policyAgentId} onChange={e => setPolicyAgentId(e.target.value)} required><option value="">选择部署节点</option>{agents.filter(agent => agent.os.toLowerCase() === 'linux').map(agent => <option key={agent.id} value={agent.id}>{agent.name} · {agent.status}</option>)}</select></label><label>部署域名 / SNI<input value={policyServerName} onChange={e => setPolicyServerName(e.target.value)} placeholder="www.example.com" required/></label><label>TLS 验证地址<input value={policyVerifyAddress} onChange={e => setPolicyVerifyAddress(e.target.value)} placeholder="127.0.0.1" required/></label><label>TLS 验证端口<input type="number" min="1" max="65535" value={policyVerifyPort} onChange={e => setPolicyVerifyPort(e.target.value)} required/></label></>}
+        <label className="wide-field"><span><input type="checkbox" checked={policyDeploymentTargets.length > 0} onChange={e => { if (!e.target.checked) setPolicyDeploymentTargets([]); else if (policyDeploymentTargets.length === 0) addPolicyDeploymentTarget('nginx') }} disabled={!policyEnabled}/> 续期成功后自动部署到多个目标</span><small>支持 Nginx 和 IIS；每个目标独立排队、执行 TLS 指纹验证和失败告警，不影响其他目标。</small></label>
+        {policyDeploymentTargets.map((target, index) => <div className="wide-field renewal-deployment-target" key={index}>
+          <div className="target-heading"><strong>部署目标 #{index + 1}</strong><button type="button" className="link-button" onClick={() => setPolicyDeploymentTargets(items => items.filter((_, i) => i !== index))}>移除</button></div>
+          <div className="target-fields">
+            <label>部署类型<select value={target.kind} onChange={e => { const kind = e.target.value as 'nginx' | 'iis'; updatePolicyDeploymentTarget(index, { kind, agentId: '', siteName: kind === 'iis' ? 'Default Web Site' : '', httpsPort: 443, verifyPort: 443 }) }}><option value="nginx">Linux Nginx</option><option value="iis">Windows IIS</option></select></label>
+            <label>{target.kind === 'iis' ? 'Windows Agent' : 'Linux Agent'}<select value={target.agentId} onChange={e => updatePolicyDeploymentTarget(index, { agentId: e.target.value })} required><option value="">选择部署节点</option>{agents.filter(agent => agent.os.toLowerCase() === (target.kind === 'iis' ? 'windows' : 'linux')).map(agent => <option key={agent.id} value={agent.id}>{agent.name} · {agent.status}</option>)}</select></label>
+            {target.kind === 'iis' && <label>IIS 站点名称<input value={target.siteName} onChange={e => updatePolicyDeploymentTarget(index, { siteName: e.target.value })} maxLength={128} placeholder="Default Web Site" required/></label>}
+            <label>部署域名 / SNI<input value={target.serverName} onChange={e => updatePolicyDeploymentTarget(index, { serverName: e.target.value })} placeholder="www.example.com" required/></label>
+            {target.kind === 'iis' && <label>HTTPS 绑定端口<input type="number" min="1" max="65535" value={target.httpsPort} onChange={e => updatePolicyDeploymentTarget(index, { httpsPort: Number(e.target.value) })} required/></label>}
+            <label>TLS 验证地址<input value={target.verifyAddress} onChange={e => updatePolicyDeploymentTarget(index, { verifyAddress: e.target.value })} placeholder="127.0.0.1" required/></label>
+            <label>TLS 验证端口<input type="number" min="1" max="65535" value={target.verifyPort} onChange={e => updatePolicyDeploymentTarget(index, { verifyPort: Number(e.target.value) })} required/></label>
+          </div>
+        </div>)}
+        <div className="wide-field target-add-actions"><button type="button" className="ghost" disabled={!policyEnabled || policyDeploymentTargets.length >= 10} onClick={() => addPolicyDeploymentTarget('nginx')}>+ 添加 Nginx 目标</button><button type="button" className="ghost" disabled={!policyEnabled || policyDeploymentTargets.length >= 10} onClick={() => addPolicyDeploymentTarget('iis')}>+ 添加 IIS 目标</button></div>
         <div className="acme-actions"><button className="primary" disabled={policySaving || !policyCertificateId}>{policySaving ? '保存中…' : '保存自动续期策略'}</button><span className="hint">{renewalPolicies.find(item => item.certificateId === policyCertificateId)?.lastSuccessAt ? '上次续期成功：' + date(renewalPolicies.find(item => item.certificateId === policyCertificateId)?.lastSuccessAt) : '尚无自动续期成功记录。'}</span></div>
       </form></section>
 )}
