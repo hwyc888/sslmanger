@@ -180,7 +180,7 @@ func Issue(ctx context.Context, dataDir string, req Request) (Result, error) {
 
 	fingerprint := sha256.Sum256(leaf.Raw)
 	slugHash := sha256.Sum256([]byte(strings.Join(domains, "\n")))
-	certDir := filepath.Join(dataDir, "issued", fmt.Sprintf("%x", slugHash[:12]))
+	certDir := filepath.Join(dataDir, "issued", fmt.Sprintf("%x", slugHash[:12]), fmt.Sprintf("%X", fingerprint[:8]))
 	if err = os.MkdirAll(certDir, 0700); err != nil {
 		return out, fmt.Errorf("create certificate directory: %w", err)
 	}
