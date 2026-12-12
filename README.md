@@ -232,3 +232,20 @@ Bootstrap administrators can create Operator or Viewer tokens with optional reso
 Scopes are stored in a separate SQLite table and never include the raw token. The deployment create and failed-deployment retry APIs enforce the scopes server-side; denied actions are written to the audit log. Private-key export and token/audit administration remain Bootstrap-Admin-only.
 
 The current scope enforcement covers Nginx/IIS deployment creation and deployment retry. It does not yet provide resource-scoped read access to certificate metadata, renewal policies, or audit records.
+
+
+## Scoped Operator read isolation
+
+Resource-scoped Operator tokens are filtered server-side on read APIs:
+
+- Managed certificate lists and certificate detail/version endpoints.
+- Domain inventory and discovered certificate inventory associated with the allowed managed-certificate domains (including wildcard names).
+- Agent inventory.
+- Nginx/IIS deployment history and Agent task history.
+- Renewal policy lists, including filtering deployment targets by Agent scope.
+- Notification events by certificate.
+- Probe job detail by its certificate-associated domain.
+
+Certificate renewal and renewal-policy changes require the certificate scope. Renewal-policy deployment targets must also match the token's Agent scope. Scoped Operators cannot create/probe global domains or perform unrestricted ACME issuance/certificate import. Bootstrap Admin and legacy unscoped roles preserve their existing behavior.
+
+This increment does not introduce a separate domain-ID scope. Domain visibility is derived from the DNS names of managed certificates assigned to the token.
