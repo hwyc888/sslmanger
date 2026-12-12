@@ -38,7 +38,7 @@ func TestAgentTaskQueueRequiresAdminAndMtlSForDelivery(t *testing.T) {
 	app := New(store, "admin-secret", "enroll-secret", filepath.Join(dir, "enrollment.token"), ca, false, "test")
 
 	unauthorized := httptest.NewRecorder()
-	app.Handler().ServeHTTP(unauthorized, httptest.NewRequest(http.MethodPost, "/api/v1/agents/agent-1/tasks", strings.NewReader(`{"kind":"agent.ping"}`))
+	app.Handler().ServeHTTP(unauthorized, httptest.NewRequest(http.MethodPost, "/api/v1/agents/agent-1/tasks", strings.NewReader(`{"kind":"agent.ping"}`)))
 	if unauthorized.Code != http.StatusUnauthorized {
 		t.Fatalf("create without admin token status=%d", unauthorized.Code)
 	}
