@@ -46,6 +46,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/agent/enrollment-tokens", s.requireAdmin(http.HandlerFunc(s.handleCreateEnrollmentToken)))
 	mux.Handle("POST /api/v1/agent/heartbeat", s.requireAgent(http.HandlerFunc(s.handleHeartbeat)))
 	mux.Handle("POST /api/v1/agent/tasks/poll", s.requireAgent(http.HandlerFunc(s.handlePollTasks)))
+	mux.Handle("POST /api/v1/acme/obtain", s.requireAdmin(http.HandlerFunc(s.handleACMEObtain)))
 	mux.Handle("GET /api/v1/domains", s.requireAdmin(http.HandlerFunc(s.handleListDomains)))
 	mux.Handle("POST /api/v1/domains", s.requireAdmin(http.HandlerFunc(s.handleCreateDomain)))
 	mux.Handle("POST /api/v1/domains/{id}/probe", s.requireAdmin(http.HandlerFunc(s.handleProbeDomain)))
@@ -135,6 +136,8 @@ func (s *Server) runProbe(jobID string, dID string, host string, port int, sni s
 	job.UpdatedAt = time.Now().UTC()
 	_ = s.store.UpdateJob(job)
 }
+
+func (s *Server) SetACMEDir(path string) { s.acmeDir = path }
 
 // Kept as small wrappers so the asynchronous job runner remains independent of HTTP handlers.
 func timeouts(d time.Duration) (context.Context, context.CancelFunc) {
