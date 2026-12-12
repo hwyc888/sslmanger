@@ -201,7 +201,7 @@ func Restore(backupPath, targetDir string, passphrase []byte) error {
 	if err := os.Remove(archivePath); err != nil {
 		return err
 	}
-	if err := os.Rename(dataDir, targetDir); err != nil {
+	if err := publishDataDirectory(dataDir, targetDir); err != nil {
 		return fmt.Errorf("install restored data directory: %w", err)
 	}
 	return nil

@@ -53,9 +53,6 @@ func (s *Store) ReencryptVaultSecrets(oldVault, newVault *security.Vault) error 
 		if err != nil {
 			return fmt.Errorf("reencrypt ACME account %s: %w", item.email, err)
 		}
-		if encrypted == nil {
-			continue
-		}
 		if _, err := tx.Exec(`UPDATE acme_accounts SET private_key_encrypted=? WHERE ca_url=? AND email=?`,
 			encrypted, item.caURL, item.email); err != nil {
 			return err
@@ -93,19 +90,10 @@ func (s *Store) ReencryptVaultSecrets(oldVault, newVault *security.Vault) error 
 		if err != nil {
 			return fmt.Errorf("reencrypt managed certificate %s private key: %w", item.id, err)
 		}
-		dnsToken, err := reencryptVaultValue(oldVault, newVault,
+		dnsToken, err := reencryptOptionalVaultValue(oldVault, newVault,
 			security.ManagedCertificateDNSCredentialPurpose(item.id), item.dnsToken)
 		if err != nil {
 			return fmt.Errorf("reencrypt managed certificate %s DNS credential: %w", item.id, err)
-		}
-		if privateKey == nil && dnsToken == nil {
-			continue
-		}
-		if privateKey == nil {
-			privateKey = item.privateKey
-		}
-		if dnsToken == nil {
-			dnsToken = item.dnsToken
 		}
 		if _, err := tx.Exec(`UPDATE managed_certificates SET private_key_encrypted=?,dns_credential_encrypted=? WHERE id=?`,
 			privateKey, dnsToken, item.id); err != nil {
@@ -145,19 +133,10 @@ FROM managed_certificate_versions ORDER BY certificate_id,version_number`)
 		if err != nil {
 			return fmt.Errorf("reencrypt certificate version %s private key: %w", item.id, err)
 		}
-		dnsToken, err := reencryptVaultValue(oldVault, newVault,
+		dnsToken, err := reencryptOptionalVaultValue(oldVault, newVault,
 			security.ManagedCertificateDNSCredentialPurpose(item.certificateID), item.dnsToken)
 		if err != nil {
 			return fmt.Errorf("reencrypt certificate version %s DNS credential: %w", item.id, err)
-		}
-		if privateKey == nil && dnsToken == nil {
-			continue
-		}
-		if privateKey == nil {
-			privateKey = item.privateKey
-		}
-		if dnsToken == nil {
-			dnsToken = item.dnsToken
 		}
 		if _, err := tx.Exec(`UPDATE managed_certificate_versions
 SET private_key_encrypted=?,dns_credential_encrypted=? WHERE id=?`,
@@ -177,10 +156,8 @@ SET private_key_encrypted=?,dns_credential_encrypted=? WHERE id=?`,
 		if encryptErr != nil {
 			return fmt.Errorf("reencrypt notification settings: %w", encryptErr)
 		}
-		if encrypted != nil {
-			if _, err := tx.Exec("UPDATE notification_settings SET config_encrypted=? WHERE id=1", encrypted); err != nil {
-				return err
-			}
+		if _, err := tx.Exec("UPDATE notification_settings SET config_encrypted=? WHERE id=1", encrypted); err != nil {
+			return err
 		}
 	}
 
@@ -189,7 +166,7 @@ SET private_key_encrypted=?,dns_credential_encrypted=? WHERE id=?`,
 
 func reencryptVaultValue(oldVault, newVault *security.Vault, purpose string, ciphertext []byte) ([]byte, error) {
 	if len(ciphertext) == 0 {
-		return nil, nil
+		return nil, fmt.Errorf("required encrypted value is empty")
 	}
 	plaintext, err := oldVault.Decrypt(purpose, ciphertext)
 	if err != nil {
@@ -197,6 +174,13 @@ func reencryptVaultValue(oldVault, newVault *security.Vault, purpose string, cip
 	}
 	defer zeroVaultPlaintext(plaintext)
 	return newVault.Encrypt(purpose, plaintext)
+}
+
+func reencryptOptionalVaultValue(oldVault, newVault *security.Vault, purpose string, ciphertext []byte) ([]byte, error) {
+	if len(ciphertext) == 0 {
+		return []byte{}, nil
+	}
+	return reencryptVaultValue(oldVault, newVault, purpose, ciphertext)
 }
 
 func zeroVaultPlaintext(value []byte) {

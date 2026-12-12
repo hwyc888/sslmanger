@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/hwyc888/sslmanger/internal/acme"
 	"github.com/hwyc888/sslmanger/internal/notifications"
@@ -14,7 +15,7 @@ import (
 // RotateVaultKey creates a protected pre-rotation backup, restores it to a
 // staging directory, re-encrypts every Vault-protected database value there,
 // validates the new key, and publishes the new directory only after success.
-// The source data directory is never modified.
+// The source Vault key and logical database contents are preserved.
 func RotateVaultKey(sourceDir, targetDir, backupPath string, passphrase []byte) error {
 	if err := validatePassphrase(passphrase); err != nil {
 		return err
@@ -44,19 +45,12 @@ func RotateVaultKey(sourceDir, targetDir, backupPath string, passphrase []byte) 
 	}
 
 	parent := filepath.Dir(targetDir)
-	stagingDir, err := os.MkdirTemp(parent, ".sslguard-rotate-*")
+	stagingRoot, err := os.MkdirTemp(parent, ".sslguard-rotate-*")
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(stagingDir); err != nil {
-		return err
-	}
-	published := false
-	defer func() {
-		if !published {
-			_ = os.RemoveAll(stagingDir)
-		}
-	}()
+	defer os.RemoveAll(stagingRoot)
+	stagingDir := filepath.Join(stagingRoot, "data")
 
 	if err := Restore(backupPath, stagingDir, passphrase); err != nil {
 		return fmt.Errorf("prepare rotation staging directory: %w", err)
@@ -64,10 +58,9 @@ func RotateVaultKey(sourceDir, targetDir, backupPath string, passphrase []byte) 
 	if err := rotateRestoredDirectory(stagingDir); err != nil {
 		return err
 	}
-	if err := os.Rename(stagingDir, targetDir); err != nil {
+	if err := publishDataDirectory(stagingDir, targetDir); err != nil {
 		return fmt.Errorf("publish rotated data directory: %w", err)
 	}
-	published = true
 	return nil
 }
 
@@ -107,10 +100,29 @@ func rotateRestoredDirectory(dataDir string) error {
 	if err := store.IntegrityCheck(); err != nil {
 		return fmt.Errorf("validate rotated database: %w", err)
 	}
+	if err := store.WriteAudit("local-maintenance", "vault.key.rotate", "vault", "success", time.Now().UTC()); err != nil {
+		return fmt.Errorf("record key rotation audit: %w", err)
+	}
+
+	// Never publish the updated SQLite file itself: old ciphertext can remain
+	// in its free pages or WAL. VACUUM INTO copies only live database contents.
+	compactedPath := filepath.Join(dataDir, ".rotated.db")
+	if err := store.BackupTo(compactedPath); err != nil {
+		return fmt.Errorf("compact rotated database: %w", err)
+	}
 	if err := store.Close(); err != nil {
 		return err
 	}
 	store = nil
+	dbPath := filepath.Join(dataDir, "sslguard.db")
+	for _, path := range []string{dbPath, dbPath + "-wal", dbPath + "-shm", dbPath + "-journal"} {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove retired staging database: %w", err)
+		}
+	}
+	if err := os.Rename(compactedPath, dbPath); err != nil {
+		return fmt.Errorf("install compacted staging database: %w", err)
+	}
 	if err := replaceVaultKey(dataDir, newKey); err != nil {
 		return fmt.Errorf("write rotated Vault key: %w", err)
 	}
@@ -123,11 +135,15 @@ func rotateRestoredDirectory(dataDir string) error {
 	if err != nil {
 		return err
 	}
-	defer verifyStore.Close()
 	if err := validateVaultData(verifyStore, persistedVault); err != nil {
+		_ = verifyStore.Close()
 		return fmt.Errorf("validate persisted Vault key: %w", err)
 	}
-	return nil
+	if err := verifyStore.IntegrityCheck(); err != nil {
+		_ = verifyStore.Close()
+		return fmt.Errorf("validate compacted database: %w", err)
+	}
+	return verifyStore.Close()
 }
 
 func validateVaultData(store *storage.Store, vault *security.Vault) error {

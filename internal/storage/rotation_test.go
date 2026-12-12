@@ -166,3 +166,30 @@ func zeroTestBytes(value []byte) {
 		value[i] = 0
 	}
 }
+
+// Required private keys cannot be silently skipped during rotation.
+func TestReencryptVaultSecretsRejectsEmptyRequiredKey(t *testing.T) {
+	dir := t.TempDir()
+	oldVault, err := security.NewVault(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.Open(filepath.Join(dir, "sslguard.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.SaveACMEAccount(domain.ACMEAccount{
+		CAURL: "https://acme.example/directory", Email: "empty@example.com",
+		PrivateKeyEncrypted: []byte{}, RegistrationJSON: []byte("{}"), UpdatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	newVault, err := security.NewVault(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReencryptVaultSecrets(oldVault, newVault); err == nil {
+		t.Fatal("empty required key must abort rotation")
+	}
+}
