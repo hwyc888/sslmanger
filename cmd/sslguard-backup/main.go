@@ -78,7 +78,7 @@ func runRestore(args []string) error {
 }
 
 func readPassphraseFile(path string) ([]byte, error) {
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
 	}
@@ -88,15 +88,17 @@ func readPassphraseFile(path string) ([]byte, error) {
 	if runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
 		return nil, fmt.Errorf("passphrase file permissions must be 0600 or stricter")
 	}
-	value, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	value = bytes.TrimRight(value, "\r\n")
-	if len(value) < 12 {
-		zeroBytes(value)
+	trimmed := bytes.TrimRight(raw, "\r\n")
+	if len(trimmed) < 12 {
+		zeroBytes(raw)
 		return nil, fmt.Errorf("passphrase file must contain at least 12 bytes")
 	}
+	value := append([]byte(nil), trimmed...)
+	zeroBytes(raw)
 	return value, nil
 }
 
