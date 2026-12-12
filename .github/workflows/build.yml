@@ -46,6 +46,27 @@ jobs:
           rm -rf internal/webui/dist/*
           cp -R ui/dist/. internal/webui/dist/
 
+      - name: Upload source snapshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: sslguard-source-main
+          path: |
+            README.md
+            LICENSE
+            go.mod
+            go.sum
+            Makefile
+            cmd/
+            internal/
+            agent/
+            adapters/
+            deployments/
+            scripts/
+            docs/
+            ui/
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Resolve and verify Go modules
         run: |
           go mod tidy
