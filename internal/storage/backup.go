@@ -11,7 +11,10 @@ func (s *Store) BackupTo(path string) error {
 	if path == "" {
 		return fmt.Errorf("backup path is required")
 	}
-	if _, err := os.Stat(path); err == nil {
+	if strings.IndexByte(path, 0) >= 0 {
+		return fmt.Errorf("backup path contains a NUL byte")
+	}
+	if _, err := os.Lstat(path); err == nil {
 		return fmt.Errorf("backup destination already exists")
 	} else if !os.IsNotExist(err) {
 		return err
@@ -21,9 +24,11 @@ func (s *Store) BackupTo(path string) error {
 	}
 	quotedPath := strings.ReplaceAll(path, "'", "''")
 	if _, err := s.db.Exec("VACUUM INTO '" + quotedPath + "'"); err != nil {
+		_ = os.Remove(path)
 		return fmt.Errorf("create SQLite snapshot: %w", err)
 	}
 	if err := os.Chmod(path, 0600); err != nil {
+		_ = os.Remove(path)
 		return fmt.Errorf("protect SQLite snapshot: %w", err)
 	}
 	return nil
