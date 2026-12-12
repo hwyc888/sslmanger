@@ -6,7 +6,7 @@ type ManagedCertificate = { id: string; domains: string[]; ca: string; email: st
 type ManagedCertificateVersion = { id: string; certificateId: string; version: number; domains: string[]; ca: string; issuer: string; subject: string; serialNumber: string; fingerprintSha256: string; notBefore: string; notAfter: string; status: string; replacedAt: string }
 type Agent = { id: string; name: string; os: string; arch: string; status: string; lastSeen: string; version: string }
 type AgentTask = { id: string; agentId: string; kind: string; status: string; attempts: number; maxAttempts: number; error?: string; createdAt: string; updatedAt: string; completedAt?: string }
-type DeploymentTask = AgentTask & { payload: { certificateId: string; serverName?: string; siteName?: string; httpsPort?: number }; result?: Record<string, unknown>; retryOf?: string }
+type DeploymentTask = AgentTask & { payload: { certificateId: string; serverName?: string; siteName?: string; httpsPort?: number }; result?: Record<string, unknown>; retryOf?: string; retriedBy?: string }
 type DeploymentTarget = { kind: 'nginx' | 'iis'; agentId: string; siteName: string; serverName: string; httpsPort: number; verifyAddress: string; verifyPort: number }
 type RenewalPolicy = { certificateId: string; enabled: boolean; renewBeforeDays: number; autoDeploy: boolean; deploymentTargets?: DeploymentTarget[]; agentId?: string; serverName?: string; verifyAddress?: string; verifyPort?: number; consecutiveFailures: number; nextAttemptAt?: string; lastAttemptAt?: string; lastSuccessAt?: string; lastError?: string }
 type NotificationSettings = { enabled: boolean; smtpHost: string; smtpPort: number; smtpUsername: string; smtpFrom: string; smtpRecipients: string[]; smtpPasswordConfigured: boolean; webhookUrl: string; webhookTokenConfigured: boolean; updatedAt: string }
@@ -173,8 +173,14 @@ export default function App() {
   const isAdmin = session?.role === 'admin'
   const canOperate = isAdmin || session?.role === 'operator'
   const deploymentSummary = useMemo(() => {
-    const groups = new Map<string, { total: number; queued: number; leased: number; succeeded: number; failed: number }>()
+    const latestTargets = new Map<string, DeploymentTask>()
     for (const task of deploymentTasks) {
+      const payload = task.payload || { certificateId: 'unknown' }
+      const key = [payload.certificateId, task.agentId, task.kind, payload.siteName || '', payload.serverName || '', payload.httpsPort || 443].join('|')
+      if (!latestTargets.has(key)) latestTargets.set(key, task)
+    }
+    const groups = new Map<string, { total: number; queued: number; leased: number; succeeded: number; failed: number }>()
+    for (const task of latestTargets.values()) {
       const id = task.payload?.certificateId || 'unknown'
       const item = groups.get(id) || { total: 0, queued: 0, leased: 0, succeeded: 0, failed: 0 }
       item.total++
@@ -596,7 +602,7 @@ export default function App() {
             <td>{task.attempts}/{task.maxAttempts}</td>
             <td>{task.status === 'succeeded' ? (tlsVerified ? '指纹匹配' : '已完成') : '—'}</td>
             <td>{date(task.updatedAt)}</td>
-            <td>{task.error || '—'}{isAdmin && task.status === 'failed' && <button type="button" className="link-button" disabled={retryingDeploymentTaskId === task.id} onClick={() => void retryDeploymentTask(task.id)}>{retryingDeploymentTaskId === task.id ? '创建中…' : '重新部署'}</button>}</td>
+            <td>{task.error || '—'}{isAdmin && task.status === 'failed' && !task.retriedBy && <button type="button" className="link-button" disabled={retryingDeploymentTaskId === task.id} onClick={() => void retryDeploymentTask(task.id)}>{retryingDeploymentTaskId === task.id ? '创建中…' : '重新部署'}</button>}</td>
           </tr>
         })}{deploymentTasks.length === 0 && <tr><td colSpan={7} className="empty">暂无部署历史。自动续期或手动部署创建任务后，将在这里显示各目标的执行和验证结果。</td></tr>}</tbody></table></div>
       </section>

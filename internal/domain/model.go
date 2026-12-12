@@ -72,4 +72,5 @@ type AgentTask struct {
 	UpdatedAt      time.Time       `json:"updatedAt"`
 	CompletedAt    *time.Time      `json:"completedAt,omitempty"`
 	RetryOf        string          `json:"retryOf,omitempty"`
+	RetriedBy      string          `json:"retriedBy,omitempty"`
 }

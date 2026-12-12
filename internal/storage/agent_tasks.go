@@ -12,7 +12,7 @@ import (
 	"github.com/hwyc888/sslmanger/internal/domain"
 )
 
-const agentTaskColumns = "id,agent_id,kind,payload_json,status,attempts,max_attempts,lease_token,lease_expires_at_ns,result_json,error,created_at,updated_at,completed_at,(SELECT original_task_id FROM agent_task_retries WHERE retry_task_id=agent_tasks.id)"
+const agentTaskColumns = "id,agent_id,kind,payload_json,status,attempts,max_attempts,lease_token,lease_expires_at_ns,result_json,error,created_at,updated_at,completed_at,(SELECT original_task_id FROM agent_task_retries WHERE retry_task_id=agent_tasks.id),(SELECT retry_task_id FROM agent_task_retries WHERE original_task_id=agent_tasks.id)"
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -317,7 +317,7 @@ func scanAgentTask(row rowScanner) (domain.AgentTask, error) {
 	var completed sql.NullString
 	if err := row.Scan(
 		&task.ID, &task.AgentID, &task.Kind, &payload, &task.Status, &task.Attempts, &task.MaxAttempts,
-		&task.LeaseToken, &leaseExpires, &result, &task.Error, &created, &updated, &completed, &task.RetryOf,
+		&task.LeaseToken, &leaseExpires, &result, &task.Error, &created, &updated, &completed, &task.RetryOf,, &task.RetriedBy,
 	); err != nil {
 		return task, err
 	}
