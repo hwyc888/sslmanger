@@ -120,6 +120,14 @@ func (s *Service) Import(ctx context.Context, req ImportRequest) (domain.Managed
 	if len(req.CertificatePEM) == 0 || len(req.PrivateKeyPEM) == 0 {
 		return domain.ManagedCertificate{}, errors.New("certificatePem and privateKeyPem are required")
 	}
+	if len(req.CertificatePEM) > 1024*1024 || len(req.PrivateKeyPEM) > 1024*1024 || len(req.IssuerPEM) > 1024*1024 {
+		return domain.ManagedCertificate{}, errors.New("certificate, private key and issuer PEM files must each be 1 MiB or smaller")
+	}
+	if req.IssuerPEM != "" {
+		if _, err := certcrypto.ParsePEMBundle([]byte(req.IssuerPEM)); err != nil {
+			return domain.ManagedCertificate{}, fmt.Errorf("parse issuer certificate chain: %w", err)
+		}
+	}
 	domains, err := normalizeDomains(req.Domains)
 	if err != nil {
 		return domain.ManagedCertificate{}, err
