@@ -117,12 +117,14 @@ func (s *Server) requireAdmin(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "unauthorized", "valid active access token required")
 			return
 		}
+		ctx := context.WithValue(r.Context(), accessIdentityKey{}, accessIdentity{ID:item.ID,Name:item.Name,Role:item.Role})
+		authenticatedRequest := r.WithContext(ctx)
 		if item.Role == "viewer" && r.Method != http.MethodGet && r.Method != http.MethodHead {
+			s.recordAudit(authenticatedRequest, "access.denied", r.URL.Path, "viewer_read_only")
 			writeError(w, http.StatusForbidden, "read_only_role", "viewer role is read-only")
 			return
 		}
-		ctx := context.WithValue(r.Context(), accessIdentityKey{}, accessIdentity{ID:item.ID,Name:item.Name,Role:item.Role})
-		next.ServeHTTP(w, r.WithContext(ctx))
+		next.ServeHTTP(w, authenticatedRequest)
 	})
 }
 
@@ -130,6 +132,7 @@ func (s *Server) requireOwner(next http.Handler) http.Handler {
 	return s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		identity, ok := r.Context().Value(accessIdentityKey{}).(accessIdentity)
 		if !ok || identity.Role != "admin" {
+			s.recordAudit(r, "access.denied", r.URL.Path, "bootstrap_admin_required")
 			writeError(w, http.StatusForbidden, "owner_required", "bootstrap administrator permission required")
 			return
 		}
@@ -141,6 +144,7 @@ func (s *Server) requireOperator(next http.Handler) http.Handler {
 	return s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		identity, ok := r.Context().Value(accessIdentityKey{}).(accessIdentity)
 		if !ok || (identity.Role != "admin" && identity.Role != "operator") {
+			s.recordAudit(r, "access.denied", r.URL.Path, "operator_required")
 			writeError(w, http.StatusForbidden, "operator_required", "operator or bootstrap administrator permission required")
 			return
 		}
