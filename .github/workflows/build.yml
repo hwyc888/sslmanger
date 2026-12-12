@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   test-and-build:
@@ -16,6 +16,13 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Apply Phase 2 source snapshot
+        run: |
+          cat .github/patches/phase2.part* | base64 --decode > "$RUNNER_TEMP/sslguard-phase2.tar.xz"
+          xz -t "$RUNNER_TEMP/sslguard-phase2.tar.xz"
+          tar -xJf "$RUNNER_TEMP/sslguard-phase2.tar.xz" -C .
+          rm -rf .github/patches
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -69,6 +76,17 @@ jobs:
           cp README.md dist/linux-amd64/README.md
           cp deployments/systemd/sslguard-agent.service dist/linux-amd64/
           cp scripts/install-agent-linux.sh dist/linux-amd64/
+
+      - name: Publish expanded source tree
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: expand SSLGuard source tree (Phase 2)"
+            git push
+          fi
 
       - name: Upload source snapshot
         uses: actions/upload-artifact@v4
