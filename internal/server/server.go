@@ -2,9 +2,7 @@ package server
 
 import (
 	"context"
-	"database/sql"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/hwyc888/sslmanger/internal/acme"
