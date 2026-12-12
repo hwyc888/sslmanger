@@ -50,13 +50,13 @@ The Windows Agent performs a fixed local operation:
 
 1. Validate the certificate/private-key pair, hostname, validity dates and expected SHA-256 fingerprint.
 2. Convert the certificate chain and private key to a PFX in memory, protected by a random one-time password.
-3. Import the PFX into the LocalMachine\\My certificate store.
+3. Import the PFX into the LocalMachine\My certificate store.
 4. Locate exactly one existing HTTPS binding matching the selected IIS site, hostname and port.
 5. Save the previous certificate hash, certificate store and SSL flags.
 6. Apply the new certificate to that binding and enable SNI while preserving other SSL flags.
 7. Connect to the configured verification address using the selected hostname for SNI and compare the served leaf certificate fingerprint.
 
-If TLS verification fails, the Agent restores the previous certificate hash/store and SSL flags. If there was no previous certificate associated with the binding, it removes the new SSL association. A certificate imported into LocalMachine\\My is intentionally not deleted during rollback because it may be shared by another Windows service or binding; review unused certificates under local certificate-retention policy.
+If TLS verification fails, the Agent restores the previous certificate hash/store and SSL flags. If there was no previous certificate associated with the binding, it removes the new SSL association. A certificate imported into LocalMachine\My is intentionally not deleted during rollback because it may be shared by another Windows service or binding; review unused certificates under local certificate-retention policy.
 
 The Agent invokes one embedded, fixed PowerShell script with structured JSON on standard input. Task data is never interpolated into a shell command, and no arbitrary PowerShell or command execution is exposed.
 
@@ -64,6 +64,6 @@ The Agent invokes one embedded, fixed PowerShell script with structured JSON on 
 
 - The matching HTTPS binding must already exist; SSLGuard does not create or change the site, IP address, host header or port.
 - The operation updates one binding at a time. Multiple matching IP-specific bindings are rejected as ambiguous.
-- The certificate is imported into LocalMachine\\My. Existing certificates are retained; automatic certificate-store garbage collection is not performed.
+- The certificate is imported into LocalMachine\My. Centralized Certificate Store (CCS) bindings are rejected; use the LocalMachine certificate store. Existing certificates are retained; automatic certificate-store garbage collection is not performed.
 - The TLS verification endpoint must be reachable from the Windows Agent and present a publicly/system-trusted certificate chain.
 - CI covers PFX conversion, task authorization/lease delivery, validation and rollback orchestration. A real Windows Server/IIS acceptance test is still required before production rollout.

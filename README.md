@@ -34,7 +34,7 @@ Not yet implemented or not yet production-verified:
 
 - Commercial CA vendor-specific API purchase/renewal adapters; manual commercial certificates remain manually renewed and re-imported.
 - DNS providers beyond Cloudflare and provider-specific commercial CA APIs (vendor adapter design is documented but not connected to a CA yet).
-- First Windows IIS deployment flow: metadata-only `iis.deploy` task, mTLS/lease-protected certificate retrieval, ephemeral PFX conversion, LocalMachine\\My certificate import, exact existing site/hostname/HTTPS-port binding update with SNI, TLS fingerprint verification and binding rollback. Real Windows Server/IIS acceptance remains pending.
+- First Windows IIS deployment flow: metadata-only `iis.deploy` task, mTLS/lease-protected certificate retrieval, ephemeral PFX conversion, LocalMachine\My certificate import, exact existing site/hostname/HTTPS-port binding update with SNI, TLS fingerprint verification and binding rollback. Real Windows Server/IIS acceptance remains pending.
 - Apache/Caddy deployment and broader Nginx configuration automation (Nginx virtual-host configuration is still prepared manually). Windows IIS is implemented as a first integration but requires real Windows Server/IIS acceptance.
 - Signed deployment task payloads and Agent upgrade.
 - Fine-grained per-resource authorization beyond the current role matrix, remaining audit coverage for additional administrative/background operations and the full security acceptance suite.

@@ -45,6 +45,8 @@ try {
     $binding = Find-SSLGuardBinding $site $payload.serverName $payload.httpsPort
 
     if ($payload.operation -eq 'deploy') {
+        $previousFlags = [int]$binding.SslFlags
+        if (($previousFlags -band 2) -ne 0) { throw 'IIS Centralized Certificate Store bindings are not supported; use the LocalMachine certificate store.' }
         $pfxBytes = [Convert]::FromBase64String([string]$payload.pfx)
         $flags = [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::MachineKeySet -bor [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::PersistKeySet
         $collection = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2Collection
@@ -67,7 +69,6 @@ try {
             $previousHash = [BitConverter]::ToString($binding.CertificateHash).Replace('-', '')
         }
         $previousStore = [string]$binding.CertificateStoreName
-        $previousFlags = [int]$binding.SslFlags
         $method = $binding.Methods['AddSslCertificate']
         if ($null -eq $method) { throw 'IIS AddSslCertificate operation is unavailable.' }
         $instance = $method.CreateInstance()
