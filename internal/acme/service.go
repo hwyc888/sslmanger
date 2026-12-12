@@ -138,21 +138,22 @@ func (s *Service) Import(ctx context.Context, req ImportRequest) (domain.Managed
 		return domain.ManagedCertificate{}, err
 	}
 	now := time.Now().UTC()
-	id, err := security.NewID()
-	if err != nil {
-		return domain.ManagedCertificate{}, err
-	}
+	id := req.ReplaceID
 	createdAt := now
-	if req.ReplaceID != "" {
-		existing, getErr := s.store.GetManagedCertificate(req.ReplaceID)
+	if id != "" {
+		existing, getErr := s.store.GetManagedCertificate(id)
 		if getErr != nil {
 			return domain.ManagedCertificate{}, fmt.Errorf("load certificate to replace: %w", getErr)
 		}
 		if !sameCertificateDomains(existing.Domains, domains) {
 			return domain.ManagedCertificate{}, errors.New("replacement certificate must cover exactly the same managed domains")
 		}
-		id = existing.ID
 		createdAt = existing.CreatedAt
+	} else {
+		id, err = security.NewID()
+		if err != nil {
+			return domain.ManagedCertificate{}, err
+		}
 	}
 	keyEncrypted, err := s.vault.Encrypt(privateKeyPurpose(id), []byte(req.PrivateKeyPEM))
 	if err != nil {

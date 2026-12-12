@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 type Domain = { id: string; hostname: string; port: number; sni: string; status: string; lastProbeAt?: string; lastError?: string }
 type Certificate = { id: string; domainId: string; hostname: string; issuer: string; subject: string; fingerprintSha256: string; dnsNames: string[]; notBefore: string; notAfter: string; chainValid: boolean; chainError?: string }
 type ManagedCertificate = { id: string; domains: string[]; ca: string; email: string; challenge: string; dnsProvider?: string; issuer: string; subject: string; serialNumber: string; fingerprintSha256: string; notBefore: string; notAfter: string; status: string; lastIssuedAt: string }
+type ManagedCertificateVersion = { id: string; certificateId: string; version: number; domains: string[]; ca: string; issuer: string; subject: string; serialNumber: string; fingerprintSha256: string; notBefore: string; notAfter: string; status: string; replacedAt: string }
 type Agent = { id: string; name: string; os: string; arch: string; status: string; lastSeen: string; version: string }
 type AgentTask = { id: string; agentId: string; kind: string; status: string; attempts: number; maxAttempts: number; error?: string; createdAt: string; updatedAt: string; completedAt?: string }
 
@@ -47,6 +48,16 @@ export default function App() {
   const [pfxPassword, setPfxPassword] = useState('')
   const [pfxFile, setPfxFile] = useState<File | null>(null)
   const [pfxInputKey, setPfxInputKey] = useState(0)
+  const [pfxReplaceId, setPfxReplaceId] = useState('')
+  const [pemDomains, setPemDomains] = useState('')
+  const [pemReplaceId, setPemReplaceId] = useState('')
+  const [pemCertificateFile, setPemCertificateFile] = useState<File | null>(null)
+  const [pemPrivateKeyFile, setPemPrivateKeyFile] = useState<File | null>(null)
+  const [pemIssuerFile, setPemIssuerFile] = useState<File | null>(null)
+  const [pemInputKey, setPemInputKey] = useState(0)
+  const [historyCertificateId, setHistoryCertificateId] = useState('')
+  const [certificateVersions, setCertificateVersions] = useState<ManagedCertificateVersion[]>([])
+  const [historyLoading, setHistoryLoading] = useState(false)
   const [loading, setLoading] = useState(false)
   const [acmeLoading, setAcmeLoading] = useState(false)
   const [error, setError] = useState('')
@@ -75,6 +86,10 @@ export default function App() {
   const expiryDates = [...certificates.map(c => c.notAfter), ...managedCertificates.map(c => c.notAfter)]
   const expiring = expiryDates.filter(d => daysLeft(d) <= 30).length
   const expired = expiryDates.filter(d => daysLeft(d) <= 0).length
+  const expiryAlerts = managedCertificates
+    .map(cert => ({ cert, days: daysLeft(cert.notAfter) }))
+    .filter(item => item.days <= 30)
+    .sort((a, b) => a.days - b.days)
 
   async function login() {
     sessionStorage.setItem('sslguard-token', token.trim()); setAuthenticated(true)
@@ -111,11 +126,57 @@ export default function App() {
       for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
       const pfxBase64 = btoa(binary)
       const names = pfxDomains.split(/[\s,;]+/).map(v => v.trim()).filter(Boolean)
-      const result = await api<ManagedCertificate>('/api/v1/managed-certificates/import', { method: 'POST', body: JSON.stringify({ domains: names, pfxBase64, pfxPassword }) })
-      setNotice(`PFX 证书 ${result.id} 已导入并托管。`); setPfxDomains(''); setPfxPassword(''); setPfxFile(null); setPfxInputKey(v => v + 1); await refresh()
+      const result = await api<ManagedCertificate>('/api/v1/managed-certificates/import', {
+        method: 'POST',
+        body: JSON.stringify({ domains: names, pfxBase64, pfxPassword, replaceId: pfxReplaceId || undefined }),
+      })
+      setNotice(pfxReplaceId ? '商业证书已更新，旧版本已保留在证书历史中。' : 'PFX 证书 ' + result.id + ' 已导入并托管。')
+      setPfxDomains(''); setPfxPassword(''); setPfxFile(null); setPfxReplaceId(''); setPfxInputKey(v => v + 1)
+      await refresh()
     } catch (e) { setError(e instanceof Error ? e.message : 'PFX 导入失败') }
     finally { setLoading(false) }
   }
+
+  async function importPEM(e: FormEvent) {
+    e.preventDefault(); setError(''); setNotice('')
+    if (!pemCertificateFile || !pemPrivateKeyFile) { setError('请选择证书文件和私钥文件'); return }
+    if (pemCertificateFile.size > 1024 * 1024 || pemPrivateKeyFile.size > 1024 * 1024 || (pemIssuerFile && pemIssuerFile.size > 1024 * 1024)) {
+      setError('每个 PEM 文件不能超过 1 MiB'); return
+    }
+    setLoading(true)
+    try {
+      const [certificatePem, privateKeyPem, issuerPem] = await Promise.all([
+        pemCertificateFile.text(),
+        pemPrivateKeyFile.text(),
+        pemIssuerFile ? pemIssuerFile.text() : Promise.resolve(''),
+      ])
+      const names = pemDomains.split(/[\s,;]+/).map(v => v.trim()).filter(Boolean)
+      const result = await api<ManagedCertificate>('/api/v1/managed-certificates/import', {
+        method: 'POST',
+        body: JSON.stringify({
+          domains: names,
+          certificatePem,
+          privateKeyPem,
+          issuerPem: issuerPem || undefined,
+          replaceId: pemReplaceId || undefined,
+        }),
+      })
+      setNotice(pemReplaceId ? 'PEM 商业证书已更新，旧版本已保留在证书历史中。' : 'PEM 证书 ' + result.id + ' 已导入并托管。')
+      setPemDomains(''); setPemReplaceId(''); setPemCertificateFile(null); setPemPrivateKeyFile(null); setPemIssuerFile(null); setPemInputKey(v => v + 1)
+      await refresh()
+    } catch (e) { setError(e instanceof Error ? e.message : 'PEM 导入失败') }
+    finally { setLoading(false) }
+  }
+
+  async function openCertificateHistory(id: string) {
+    setHistoryCertificateId(id); setCertificateVersions([]); setHistoryLoading(true)
+    try {
+      const result = await api<{ items: ManagedCertificateVersion[] }>('/api/v1/managed-certificates/' + id + '/versions')
+      setCertificateVersions(result.items)
+    } catch (e) { setError(e instanceof Error ? e.message : '读取证书历史失败') }
+    finally { setHistoryLoading(false) }
+  }
+
   async function createEnrollmentToken() {
     try {
       const result = await api<{ token: string; expiresAt: string }>('/api/v1/agent/enrollment-tokens', { method: 'POST', body: '{}' })
@@ -180,6 +241,7 @@ export default function App() {
     <main className="main-content"><header className="topbar"><div><p className="eyebrow">OVERVIEW</p><h1>证书管理总览</h1></div><div className="top-actions"><span className="server-state"><i/>系统运行中</span><button className="ghost" onClick={logout}>退出</button></div></header>
       {error && <div className="alert error">{error}</div>}{notice && <div className="alert success">{notice}</div>}
       <section className="stats-grid"><Stat label="管理域名" value={domains.length} hint="已登记的监控目标"/><Stat label="已发现证书" value={certificates.length + managedCertificates.length} hint="公开探测 + 托管证书"/><Stat label="30 天内到期" value={expiring} hint="需要关注" tone="warning"/><Stat label="已过期" value={expired} hint="需要紧急处理" tone="danger"/></section>
+      <section className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">CERTIFICATE EXPIRY ALERTS</p><h2>托管证书到期预警</h2></div><span className="muted">提前 30 / 15 / 7 / 3 / 1 天关注</span></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>剩余时间</th><th>到期时间</th><th>处理建议</th></tr></thead><tbody>{expiryAlerts.map(({cert,days}) => <tr key={cert.id}><td><strong>{cert.domains.join(', ')}</strong></td><td><Status value={days<=0?'expired':days<=7?'warning':'pending'}/><span className={days<=7?'warning-text':''}>{days<=0?'已过期':days+' 天'}</span></td><td>{date(cert.notAfter)}</td><td>{cert.ca==='manual'?'请向商业 CA 续购 / 重新签发后导入更新':'检查 ACME 续期状态'}</td></tr>)}{expiryAlerts.length===0&&<tr><td colSpan={4} className="empty">目前没有 30 天内到期的托管证书。</td></tr>}</tbody></table></div></section>
       <section className="panel add-panel"><div><p className="eyebrow">NEW TARGET</p><h2>添加监控域名</h2><p className="muted">输入域名后，系统将自动探测公开 TLS 证书。</p></div><form onSubmit={addDomain} className="add-form"><input value={hostname} onChange={e => setHostname(e.target.value)} placeholder="例如 www.example.com" required/><input className="port-input" type="number" min="1" max="65535" value={port} onChange={e => setPort(e.target.value)} required/><button className="primary" disabled={loading}>{loading ? '提交中…' : '+ 添加域名'}</button></form><p className="hint wide">公开证书探测不需要私钥；探测私有网络需显式启用 --allow-private-probes。</p></section>
       <section className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">ACME ISSUANCE</p><h2>申请 / 托管新证书</h2></div><span className="muted">Let's Encrypt · ZeroSSL · 其他 ACME CA</span></div><form onSubmit={issueCertificate} className="acme-form">
         <label>证书域名<input value={acmeDomains} onChange={e => setAcmeDomains(e.target.value)} placeholder="example.com, www.example.com, *.example.com" required/></label>
@@ -190,7 +252,21 @@ export default function App() {
         {!['letsencrypt','letsencrypt-staging','zerossl'].includes(acmeCA) && <><label>External Account Binding KID<input value={acmeEABKid} onChange={e => setAcmeEABKid(e.target.value)} placeholder="CA 提供的 EAB KID（如需要）"/></label><label>External Account Binding HMAC Key<input type="password" value={acmeEABHMAC} onChange={e => setAcmeEABHMAC(e.target.value)} placeholder="CA 提供的 EAB HMAC Key（如需要）"/></label></>}
         <div className="acme-actions"><button className="primary" disabled={acmeLoading}>{acmeLoading ? '提交中…' : '申请并托管证书'}</button><span className="hint">通配符证书必须使用 DNS-01。签发完成后可下载 PEM 证书包。</span></div>
       </form></section>
-      <section className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">IMPORT CERTIFICATE</p><h2>导入现有 PFX / P12 证书</h2></div><span className="muted">Windows IIS / 其他系统导出的证书包</span></div><form onSubmit={importPFX} className="acme-form"><label>证书域名<input value={pfxDomains} onChange={e => setPfxDomains(e.target.value)} placeholder="example.com, www.example.com" required/></label><label>PFX / P12 文件<input key={pfxInputKey} type="file" accept=".pfx,.p12,application/x-pkcs12" onChange={e => setPfxFile(e.target.files?.[0] || null)} required/></label><label>导出密码<input type="password" value={pfxPassword} onChange={e => setPfxPassword(e.target.value)} placeholder="输入 PFX 密码；无密码可留空"/></label><div className="acme-actions"><button className="primary" disabled={loading || !pfxFile}>{loading ? "导入中…" : "导入并托管 PFX"}</button><span className="hint">PFX 密码仅用于当前导入请求，不会保存；导入后私钥使用本地 Vault 加密。</span></div></form></section>
+      <section className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">IMPORT CERTIFICATE</p><h2>导入现有 PFX / P12 证书</h2></div><span className="muted">商业 CA / 其他系统导出的证书包</span></div><form onSubmit={importPFX} className="acme-form">
+        <label>证书域名<input value={pfxDomains} onChange={e => setPfxDomains(e.target.value)} placeholder="example.com, www.example.com" required/></label>
+        <label>更新已有证书（可选）<select value={pfxReplaceId} onChange={e => { const id = e.target.value; setPfxReplaceId(id); const cert = managedCertificates.find(item => item.id === id); if (cert) setPfxDomains(cert.domains.join(', ')) }}><option value="">作为新证书导入</option>{managedCertificates.map(cert => <option key={cert.id} value={cert.id}>{cert.domains.join(', ')} · {cert.ca}</option>)}</select></label>
+        <label>PFX / P12 文件<input key={pfxInputKey} type="file" accept=".pfx,.p12,application/x-pkcs12" onChange={e => setPfxFile(e.target.files?.[0] || null)} required/></label>
+        <label>导出密码<input type="password" value={pfxPassword} onChange={e => setPfxPassword(e.target.value)} placeholder="输入 PFX 密码；无密码可留空"/></label>
+        <div className="acme-actions"><button className="primary" disabled={loading || !pfxFile}>{loading ? "导入中…" : pfxReplaceId ? "更新并保存历史版本" : "导入并托管 PFX"}</button><span className="hint">密码仅用于本次导入。更新时必须与原证书域名集合一致，旧版本自动归档。</span></div>
+      </form></section>
+      <section className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">PEM IMPORT</p><h2>导入 PEM / CRT / KEY 证书</h2></div><span className="muted">适用于 DigiCert / Sectigo / GlobalSign 等商业证书</span></div><form onSubmit={importPEM} className="acme-form">
+        <label>证书域名<input value={pemDomains} onChange={e => setPemDomains(e.target.value)} placeholder="example.com, www.example.com" required/></label>
+        <label>更新已有证书（可选）<select value={pemReplaceId} onChange={e => { const id = e.target.value; setPemReplaceId(id); const cert = managedCertificates.find(item => item.id === id); if (cert) setPemDomains(cert.domains.join(', ')) }}><option value="">作为新证书导入</option>{managedCertificates.map(cert => <option key={cert.id} value={cert.id}>{cert.domains.join(', ')} · {cert.ca}</option>)}</select></label>
+        <label>证书文件（CRT / CER / PEM / Fullchain）<input key={pemInputKey} type="file" accept=".crt,.cer,.pem,application/x-pem-file" onChange={e => setPemCertificateFile(e.target.files?.[0] || null)} required/></label>
+        <label>私钥文件（KEY / PEM）<input key={pemInputKey + 1000} type="file" accept=".key,.pem" onChange={e => setPemPrivateKeyFile(e.target.files?.[0] || null)} required/></label>
+        <label>中间证书链（可选）<input key={pemInputKey + 2000} type="file" accept=".crt,.cer,.pem" onChange={e => setPemIssuerFile(e.target.files?.[0] || null)}/></label>
+        <div className="acme-actions"><button className="primary" disabled={loading || !pemCertificateFile || !pemPrivateKeyFile}>{loading ? "导入中…" : pemReplaceId ? "更新并保存历史版本" : "导入并托管 PEM"}</button><span className="hint">支持 Fullchain + 私钥；可选单独上传 CA 链。私钥通过 HTTPS 传输后使用 Vault 加密保存。</span></div>
+      </form></section>
             <section className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">NGINX DEPLOYMENT · PHASE 4</p><h2>部署证书到 Nginx</h2></div><span className="muted">Linux Agent · 自动备份与回滚</span></div><form onSubmit={deployNginxToAgent} className="acme-form">
         <label>Linux Agent<select value={nginxAgentId} onChange={e => setNginxAgentId(e.target.value)} required><option value="">选择部署目标</option>{agents.filter(a => a.os.toLowerCase() === 'linux').map(a => <option key={a.id} value={a.id}>{a.name} · {a.status}</option>)}</select></label>
         <label>托管证书<select value={nginxCertificateId} onChange={e => { const id = e.target.value; setNginxCertificateId(id); const cert = managedCertificates.find(item => item.id === id); setNginxServerName(cert?.domains.find(name => !name.startsWith('*.')) || '') }} required><option value="">选择有效证书</option>{managedCertificates.filter(c => c.status === 'active').map(c => <option key={c.id} value={c.id}>{c.domains.join(', ')} · {date(c.notAfter)}</option>)}</select></label>
@@ -202,9 +278,10 @@ export default function App() {
             <section className="content-grid"><div className="panel"><div className="panel-head"><div><p className="eyebrow">DOMAINS</p><h2>域名巡检</h2></div><button className="ghost" onClick={() => void refresh()}>刷新</button></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>状态</th><th>证书有效期</th><th>操作</th></tr></thead><tbody>{domains.map(d => { const c=latestByDomain.get(d.id); const days=c?daysLeft(c.notAfter):null; return <tr key={d.id}><td><strong>{d.hostname}</strong><small>:{d.port}</small></td><td><Status value={d.status}/></td><td>{c ? <span className={days!==null&&days<=30?'warning-text':''}>{days!==null&&days<=0?'已过期':`剩余 ${days} 天`}</span> : '等待探测'}</td><td><button className="link-button" onClick={() => void probe(d.id)}>重新检测</button></td></tr> })}{domains.length===0&&<tr><td colSpan={4} className="empty">尚未添加域名</td></tr>}</tbody></table></div></div>
         <div className="panel"><div className="panel-head"><div><p className="eyebrow">AGENTS</p><h2>Agent 节点</h2></div><button className="ghost" onClick={() => void createEnrollmentToken()}>生成注册令牌</button></div><div className="agent-list">{agents.map(a=><div className="agent-row" key={a.id}><div className="agent-icon">{a.os.toLowerCase().includes('win')?'W':'L'}</div><div className="agent-info"><strong>{a.name}</strong><small>{a.os} · {a.arch}</small></div><Status value={a.status}/><button className="link-button" onClick={() => void queueAgentPing(a.id)}>连通性测试</button></div>)}{agents.length===0&&<div className="empty">暂无 Agent 注册。可在服务器安装 Agent 后进行注册。</div>}</div></div></section>
       <section className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">AGENT TASK QUEUE</p><h2>Agent 任务队列</h2></div><span className="muted">最近 {agentTasks.length} 项</span></div><div className="table-wrap"><table><thead><tr><th>Agent</th><th>任务类型</th><th>状态</th><th>尝试次数</th><th>更新时间</th><th>错误信息</th></tr></thead><tbody>{agentTasks.map(t => { const agent = agents.find(a => a.id === t.agentId); return <tr key={t.id}><td><strong>{agent?.name || t.agentId.slice(0, 8)}</strong></td><td>{t.kind}</td><td><Status value={t.status}/></td><td>{t.attempts}/{t.maxAttempts}</td><td>{date(t.updatedAt)}</td><td>{t.error || '—'}</td></tr> })}{agentTasks.length===0&&<tr><td colSpan={6} className="empty">暂无 Agent 任务。可在 Agent 节点中下发连通性测试。</td></tr>}</tbody></table></div></section>
-      <section className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">MANAGED CERTIFICATES</p><h2>托管证书</h2></div><span className="muted">共 {managedCertificates.length} 张</span></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>CA / 验证</th><th>到期时间</th><th>状态</th><th>操作</th></tr></thead><tbody>{managedCertificates.map(c=>{const days=daysLeft(c.notAfter);return <tr key={c.id}><td><strong>{c.domains.join(', ')}</strong><small>{c.fingerprintSha256.slice(0,24)}…</small></td><td>{c.ca}<small>{c.challenge}{c.dnsProvider?` · ${c.dnsProvider}`:''}</small></td><td><span className={days<=30?'warning-text':''}>{date(c.notAfter)}（{days<=0?'已过期':`剩余 ${days} 天`}）</span></td><td><Status value={c.status}/></td><td><button className="link-button" onClick={()=>void renewManaged(c.id)}>续期</button><button className="link-button" onClick={()=>void downloadManaged(c.id)}>下载</button></td></tr>})}{managedCertificates.length===0&&<tr><td colSpan={5} className="empty">尚无托管证书。使用上方 ACME 表单申请，或通过 API 导入 PEM 证书。</td></tr>}</tbody></table></div></section>
+      {historyCertificateId && <section className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">CERTIFICATE VERSION HISTORY</p><h2>证书历史版本</h2></div><button className="ghost" onClick={() => { setHistoryCertificateId(''); setCertificateVersions([]) }}>关闭</button></div>{historyLoading ? <div className="empty">正在读取历史版本…</div> : <div className="table-wrap"><table><thead><tr><th>版本</th><th>颁发者</th><th>SHA-256 指纹</th><th>原证书到期时间</th><th>归档时间</th></tr></thead><tbody>{certificateVersions.map(v => <tr key={v.id}><td><strong>V{v.version}</strong></td><td>{v.issuer}</td><td><code>{v.fingerprintSha256.slice(0,24)}…</code></td><td>{date(v.notAfter)}</td><td>{date(v.replacedAt)}</td></tr>)}{certificateVersions.length===0&&<tr><td colSpan={5} className="empty">该证书尚无历史版本；首次更新或 ACME 续期后会自动归档旧版本。</td></tr>}</tbody></table></div>}</section>}
+      <section className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">MANAGED CERTIFICATES</p><h2>托管证书</h2></div><span className="muted">共 {managedCertificates.length} 张</span></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>CA / 验证</th><th>到期时间</th><th>状态</th><th>操作</th></tr></thead><tbody>{managedCertificates.map(c=>{const days=daysLeft(c.notAfter);return <tr key={c.id}><td><strong>{c.domains.join(', ')}</strong><small>{c.fingerprintSha256.slice(0,24)}…</small></td><td>{c.ca}<small>{c.challenge}{c.dnsProvider?` · ${c.dnsProvider}`:''}</small></td><td><span className={days<=30?'warning-text':''}>{date(c.notAfter)}（{days<=0?'已过期':`剩余 ${days} 天`}）</span></td><td><Status value={c.status}/></td><td><button className="link-button" onClick={()=>void openCertificateHistory(c.id)}>历史</button><button className="link-button" onClick={()=>void renewManaged(c.id)}>续期</button><button className="link-button" onClick={()=>void downloadManaged(c.id)}>下载</button></td></tr>})}{managedCertificates.length===0&&<tr><td colSpan={5} className="empty">尚无托管证书。使用上方 ACME 表单申请，或通过 API 导入 PEM 证书。</td></tr>}</tbody></table></div></section>
       <section className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">DISCOVERED CERTIFICATES</p><h2>最近发现的公开证书</h2></div><span className="muted">共 {certificates.length} 条记录</span></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>颁发者</th><th>到期时间</th><th>证书链</th><th>SHA-256 指纹</th></tr></thead><tbody>{certificates.slice(0,12).map(c=><tr key={c.id}><td><strong>{c.hostname}</strong><small>{c.subject}</small></td><td>{c.issuer}</td><td>{date(c.notAfter)}</td><td><Status value={c.chainValid?'valid':'invalid'}/></td><td><code>{c.fingerprintSha256.slice(0,20)}…</code></td></tr>)}{certificates.length===0&&<tr><td colSpan={5} className="empty">暂无证书数据。添加域名后自动开始探测。</td></tr>}</tbody></table></div></section>
-      <footer>SSLGuard v0.4.0 · ACME 证书托管 · Nginx 自动部署</footer>
+      <footer>SSLGuard v0.5.0 · 商业证书资产管理 · Nginx 自动部署</footer>
     </main>
   </div>
 }
