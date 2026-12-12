@@ -1,0 +1,179 @@
+package server
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"encoding/pem"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	acmesvc "github.com/hwyc888/sslmanger/internal/acme"
+	"github.com/hwyc888/sslmanger/internal/domain"
+	"github.com/hwyc888/sslmanger/internal/security"
+	"github.com/hwyc888/sslmanger/internal/storage"
+)
+
+func TestNginxDeploymentTaskDeliversCertificateOnlyToLeasedMTLSAgent(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "sslguard.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	now := time.Now().UTC()
+	for _, item := range []domain.Agent{
+		{ID: "agent-linux", Name: "nginx-01", OS: "linux", Arch: "amd64", LastSeen: now, CreatedAt: now},
+		{ID: "agent-windows", Name: "win-01", OS: "windows", Arch: "amd64", LastSeen: now, CreatedAt: now},
+	} {
+		if err = store.CreateAgent(item); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	certPEM, keyPEM := makeNginxTestCertificate(t, "example.com")
+	vault, err := security.NewVault(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificateService := acmesvc.New(store, vault, 80)
+	managed, err := certificateService.Import(context.Background(), acmesvc.ImportRequest{
+		Domains: []string{"example.com"}, CertificatePEM: string(certPEM), PrivateKeyPEM: string(keyPEM),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	app := New(store, "admin-secret", "enroll-secret", filepath.Join(dir, "enrollment.token"), nil, false, "test")
+	app.SetACMEService(certificateService)
+
+	windowsReq := httptest.NewRequest(http.MethodPost, "/api/v1/agents/agent-windows/deployments/nginx", strings.NewReader(
+		"{\"certificateId\":\""+managed.ID+"\",\"serverName\":\"example.com\"}",
+	))
+	windowsReq.Header.Set("Authorization", "Bearer admin-secret")
+	windowsRes := httptest.NewRecorder()
+	app.Handler().ServeHTTP(windowsRes, windowsReq)
+	if windowsRes.Code != http.StatusBadRequest {
+		t.Fatalf("Windows Agent should be rejected, status=%d body=%s", windowsRes.Code, windowsRes.Body.String())
+	}
+
+	createReq := httptest.NewRequest(http.MethodPost, "/api/v1/agents/agent-linux/deployments/nginx", strings.NewReader(
+		"{\"certificateId\":\""+managed.ID+"\",\"serverName\":\"example.com\",\"verifyAddress\":\"127.0.0.1\",\"verifyPort\":443}",
+	))
+	createReq.Header.Set("Authorization", "Bearer admin-secret")
+	createRes := httptest.NewRecorder()
+	app.Handler().ServeHTTP(createRes, createReq)
+	if createRes.Code != http.StatusAccepted {
+		t.Fatalf("create deployment status=%d body=%s", createRes.Code, createRes.Body.String())
+	}
+
+	var created struct {
+		Task domain.AgentTask `json:"task"`
+	}
+	if err = json.Unmarshal(createRes.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Task.Kind != "nginx.deploy" || strings.Contains(string(created.Task.Payload), "privateKeyPem") {
+		t.Fatalf("deployment queue must contain metadata only: %#v", created.Task)
+	}
+
+	agentCert := &x509.Certificate{Subject: pkix.Name{CommonName: "agent-linux"}}
+	agentTLS := &tls.ConnectionState{
+		PeerCertificates: []*x509.Certificate{agentCert},
+		VerifiedChains: [][]*x509.Certificate{{agentCert}},
+	}
+	pollReq := httptest.NewRequest(http.MethodPost, "/api/v1/agent/tasks/poll", strings.NewReader("{}"))
+	pollReq.TLS = agentTLS
+	pollRes := httptest.NewRecorder()
+	app.Handler().ServeHTTP(pollRes, pollReq)
+	if pollRes.Code != http.StatusOK {
+		t.Fatalf("poll task status=%d body=%s", pollRes.Code, pollRes.Body.String())
+	}
+	var polled struct {
+		Tasks []struct {
+			ID string `json:"id"`
+			Kind string `json:"kind"`
+			LeaseToken string `json:"leaseToken"`
+			Payload json.RawMessage `json:"payload"`
+		} `json:"tasks"`
+	}
+	if err = json.Unmarshal(pollRes.Body.Bytes(), &polled); err != nil {
+		t.Fatal(err)
+	}
+	if len(polled.Tasks) != 1 || polled.Tasks[0].ID != created.Task.ID || polled.Tasks[0].Kind != "nginx.deploy" || polled.Tasks[0].LeaseToken == "" {
+		t.Fatalf("unexpected deployment task delivery: %#v", polled.Tasks)
+	}
+
+	wrongLeaseReq := httptest.NewRequest(http.MethodPost, "/api/v1/agent/tasks/"+created.Task.ID+"/certificate", strings.NewReader("{\"leaseToken\":\"wrong\"}"))
+	wrongLeaseReq.TLS = agentTLS
+	wrongLeaseRes := httptest.NewRecorder()
+	app.Handler().ServeHTTP(wrongLeaseRes, wrongLeaseReq)
+	if wrongLeaseRes.Code != http.StatusConflict {
+		t.Fatalf("wrong lease must be rejected, status=%d body=%s", wrongLeaseRes.Code, wrongLeaseRes.Body.String())
+	}
+
+	certificateReq := httptest.NewRequest(http.MethodPost, "/api/v1/agent/tasks/"+created.Task.ID+"/certificate", strings.NewReader(
+		"{\"leaseToken\":\""+polled.Tasks[0].LeaseToken+"\"}",
+	))
+	certificateReq.TLS = agentTLS
+	certificateRes := httptest.NewRecorder()
+	app.Handler().ServeHTTP(certificateRes, certificateReq)
+	if certificateRes.Code != http.StatusOK {
+		t.Fatalf("certificate retrieval status=%d body=%s", certificateRes.Code, certificateRes.Body.String())
+	}
+	if certificateRes.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("certificate response must not be cached: %q", certificateRes.Header().Get("Cache-Control"))
+	}
+	var delivered struct {
+		CertificatePEM string `json:"certificatePem"`
+		PrivateKeyPEM string `json:"privateKeyPem"`
+		FingerprintSHA256 string `json:"fingerprintSha256"`
+	}
+	if err = json.Unmarshal(certificateRes.Body.Bytes(), &delivered); err != nil {
+		t.Fatal(err)
+	}
+	if delivered.CertificatePEM != string(certPEM) || delivered.PrivateKeyPEM != string(keyPEM) || delivered.FingerprintSHA256 != managed.FingerprintSHA256 {
+		t.Fatal("leased Agent did not receive the expected certificate material")
+	}
+}
+
+func makeNginxTestCertificate(t *testing.T, hostname string) ([]byte, []byte) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(42),
+		Subject: pkix.Name{CommonName: hostname},
+		DNSNames: []string{hostname},
+		NotBefore: now.Add(-time.Hour),
+		NotAfter: now.Add(24*time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificatePEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateKeyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+	return certificatePEM, privateKeyPEM
+}

@@ -2,6 +2,9 @@ package server
 
 import (
 	"net/http"
+	"crypto/x509"
+	"database/sql"
+	"encoding/pem"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -104,6 +107,24 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "serverTime": time.Now().UTC()})
 }
 
+type nginxDeploymentRequest struct {
+	CertificateID string `json:"certificateId"`
+	ServerName    string `json:"serverName"`
+	VerifyAddress string `json:"verifyAddress,omitempty"`
+	VerifyPort    int    `json:"verifyPort,omitempty"`
+}
+
+type nginxDeploymentPayload struct {
+	CertificateID string `json:"certificateId"`
+	ServerName    string `json:"serverName"`
+	VerifyAddress string `json:"verifyAddress"`
+	VerifyPort    int    `json:"verifyPort"`
+}
+
+type agentTaskCertificateRequest struct {
+	LeaseToken string `json:"leaseToken"`
+}
+
 type createAgentTaskRequest struct {
 	Kind string `json:"kind"`
 }
@@ -122,6 +143,150 @@ type completeAgentTaskRequest struct {
 	Status     string          `json:"status"`
 	Result     json.RawMessage `json:"result,omitempty"`
 	Error      string          `json:"error,omitempty"`
+}
+
+func (s *Server) handleCreateNginxDeployment(w http.ResponseWriter, r *http.Request) {
+	if s.acmeService == nil {
+		writeError(w, http.StatusServiceUnavailable, "certificate_service_unavailable", "certificate service is not initialized")
+		return
+	}
+	var req nginxDeploymentRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	agentID := r.PathValue("id")
+	agent, err := s.store.GetAgent(agentID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "agent_not_found", "agent not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	if !strings.EqualFold(agent.OS, "linux") {
+		writeError(w, http.StatusBadRequest, "unsupported_agent_os", "Nginx deployment currently requires a Linux Agent")
+		return
+	}
+	cert, err := s.store.GetManagedCertificate(req.CertificateID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "certificate_not_found", "managed certificate not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	if cert.Status != "active" {
+		writeError(w, http.StatusBadRequest, "certificate_not_active", "only active managed certificates can be deployed")
+		return
+	}
+	now := time.Now().UTC()
+	if now.Before(cert.NotBefore) || !now.Before(cert.NotAfter) {
+		writeError(w, http.StatusBadRequest, "certificate_not_valid", "managed certificate is not currently valid")
+		return
+	}
+	serverName, err := domain.NormalizeHostname(req.ServerName)
+	if err != nil || strings.HasPrefix(serverName, "*.") {
+		writeError(w, http.StatusBadRequest, "invalid_server_name", "a concrete certificate hostname is required")
+		return
+	}
+	block, _ := pem.Decode(cert.CertificatePEM)
+	if block == nil || block.Type != "CERTIFICATE" {
+		writeError(w, http.StatusBadRequest, "invalid_certificate", "managed certificate PEM is invalid")
+		return
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || leaf.VerifyHostname(serverName) != nil {
+		writeError(w, http.StatusBadRequest, "certificate_name_mismatch", "managed certificate does not cover the selected server name")
+		return
+	}
+	verifyAddress := strings.TrimSpace(req.VerifyAddress)
+	if verifyAddress == "" {
+		verifyAddress = "127.0.0.1"
+	}
+	verifyAddress, err = domain.NormalizeHostname(verifyAddress)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_verify_address", "verification address must be a hostname or IP address without a scheme or port")
+		return
+	}
+	verifyPort := req.VerifyPort
+	if verifyPort == 0 {
+		verifyPort = 443
+	}
+	if err = domain.ValidatePort(verifyPort); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_verify_port", err.Error())
+		return
+	}
+	payload, err := json.Marshal(nginxDeploymentPayload{
+		CertificateID: cert.ID, ServerName: serverName, VerifyAddress: verifyAddress, VerifyPort: verifyPort,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "task_payload_error", err.Error())
+		return
+	}
+	id, err := security.NewID()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "id_error", err.Error())
+		return
+	}
+	task := domain.AgentTask{
+		ID: id, AgentID: agentID, Kind: "nginx.deploy", Payload: payload,
+		Status: "queued", MaxAttempts: 2, CreatedAt: now, UpdatedAt: now,
+	}
+	if err = s.store.CreateAgentTask(task); err != nil {
+		writeError(w, http.StatusInternalServerError, "task_create_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"task": task})
+}
+
+func (s *Server) handleGetAgentTaskCertificate(w http.ResponseWriter, r *http.Request) {
+	if s.acmeService == nil {
+		writeError(w, http.StatusServiceUnavailable, "certificate_service_unavailable", "certificate service is not initialized")
+		return
+	}
+	var req agentTaskCertificateRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if req.LeaseToken == "" {
+		writeError(w, http.StatusBadRequest, "lease_token_required", "task lease token is required")
+		return
+	}
+	agentID := r.Header.Get("X-SSLGuard-Agent-ID")
+	kind, payloadJSON, err := s.store.GetAgentTaskPayloadForLease(agentID, r.PathValue("id"), req.LeaseToken, time.Now().UTC())
+	if err != nil {
+		writeError(w, http.StatusConflict, "task_lease_invalid", "task lease is expired, invalid, or belongs to another agent")
+		return
+	}
+	if kind != "nginx.deploy" {
+		writeError(w, http.StatusBadRequest, "unsupported_task_kind", "certificate material is available only for Nginx deployment tasks")
+		return
+	}
+	var payload nginxDeploymentPayload
+	if err = json.Unmarshal(payloadJSON, &payload); err != nil {
+		writeError(w, http.StatusInternalServerError, "task_payload_invalid", "stored deployment task payload is invalid")
+		return
+	}
+	cert, err := s.store.GetManagedCertificate(payload.CertificateID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "certificate_not_found", "managed certificate is no longer available")
+		return
+	}
+	bundle, err := s.acmeService.GetBundle(cert.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "certificate_material_unavailable", "unable to retrieve managed certificate material")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"certificatePem": string(bundle.CertificatePEM),
+		"privateKeyPem": string(bundle.PrivateKeyPEM),
+		"fingerprintSha256": cert.FingerprintSHA256,
+	})
 }
 
 func (s *Server) handleCreateAgentTask(w http.ResponseWriter, r *http.Request) {

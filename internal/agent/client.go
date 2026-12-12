@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
+	"errors"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -23,7 +24,7 @@ import (
 	"time"
 )
 
-const Version = "0.3.0"
+const Version = "0.4.0"
 
 type Config struct {
 	ServerURL    string `json:"serverUrl"`
@@ -41,6 +42,19 @@ type agentTask struct {
 	Payload    json.RawMessage `json:"payload"`
 	Attempts   int             `json:"attempts"`
 	LeaseToken string          `json:"leaseToken"`
+}
+
+type certificateBundle struct {
+	CertificatePEM    string `json:"certificatePem"`
+	PrivateKeyPEM     string `json:"privateKeyPem"`
+	FingerprintSHA256 string `json:"fingerprintSha256"`
+}
+
+type nginxDeployPayload struct {
+	CertificateID string `json:"certificateId"`
+	ServerName    string `json:"serverName"`
+	VerifyAddress string `json:"verifyAddress"`
+	VerifyPort    int    `json:"verifyPort"`
 }
 
 type taskPollResponse struct {
@@ -206,7 +220,7 @@ func poll(ctx context.Context, client *http.Client, cfg Config) error {
 		return err
 	}
 	for _, task := range response.Tasks {
-		status, result, taskErr := executeTask(cfg, task)
+		status, result, taskErr := executeTask(ctx, client, cfg, task)
 		completion := map[string]any{"leaseToken": task.LeaseToken, "status": status}
 		if len(result) > 0 {
 			completion["result"] = result
@@ -222,7 +236,7 @@ func poll(ctx context.Context, client *http.Client, cfg Config) error {
 	return nil
 }
 
-func executeTask(cfg Config, task agentTask) (string, json.RawMessage, error) {
+func executeTask(ctx context.Context, client *http.Client, cfg Config, task agentTask) (string, json.RawMessage, error) {
 	switch task.Kind {
 	case "agent.ping":
 		result, err := json.Marshal(map[string]any{
@@ -234,9 +248,35 @@ func executeTask(cfg Config, task agentTask) (string, json.RawMessage, error) {
 			return "failed", nil, err
 		}
 		return "succeeded", json.RawMessage(result), nil
+	case "nginx.deploy":
+		var payload nginxDeployPayload
+		if err := json.Unmarshal(task.Payload, &payload); err != nil {
+			return "failed", nil, fmt.Errorf("decode Nginx deployment task: %w", err)
+		}
+		bundle, err := fetchTaskCertificate(ctx, client, cfg, task)
+		if err != nil {
+			return "failed", nil, err
+		}
+		result, err := deployNginx(ctx, payload, bundle)
+		if err != nil {
+			return "failed", nil, err
+		}
+		return "succeeded", result, nil
 	default:
 		return "failed", nil, fmt.Errorf("unsupported task kind %q", task.Kind)
 	}
+}
+
+func fetchTaskCertificate(ctx context.Context, client *http.Client, cfg Config, task agentTask) (certificateBundle, error) {
+	var bundle certificateBundle
+	endpoint := cfg.ServerURL + "/api/v1/agent/tasks/" + url.PathEscape(task.ID) + "/certificate"
+	if err := postJSON(ctx, client, endpoint, map[string]string{"leaseToken": task.LeaseToken}, &bundle); err != nil {
+		return certificateBundle{}, fmt.Errorf("retrieve certificate for task %s: %w", task.ID, err)
+	}
+	if bundle.CertificatePEM == "" || bundle.PrivateKeyPEM == "" || bundle.FingerprintSHA256 == "" {
+		return certificateBundle{}, errors.New("control center returned incomplete certificate material")
+	}
+	return bundle, nil
 }
 
 func postJSON(ctx context.Context, client *http.Client, url string, payload any, out any) error {

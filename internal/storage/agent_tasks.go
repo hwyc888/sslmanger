@@ -245,3 +245,16 @@ func newAgentTaskLeaseToken() (string, error) {
 	}
 	return hex.EncodeToString(raw[:]), nil
 }
+
+
+func (s *Store) GetAgentTaskPayloadForLease(agentID, taskID, leaseToken string, now time.Time) (string, json.RawMessage, error) {
+	var kind, payload string
+	err := s.db.QueryRow(
+		"SELECT kind,payload_json FROM agent_tasks WHERE id=? AND agent_id=? AND status='leased' AND lease_token=? AND lease_expires_at_ns>?",
+		taskID, agentID, leaseToken, now.UTC().UnixNano(),
+	).Scan(&kind, &payload)
+	if err != nil {
+		return "", nil, err
+	}
+	return kind, json.RawMessage(payload), nil
+}
