@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"os"
 	"runtime"
@@ -26,6 +27,11 @@ type enrollRequest struct {
 
 type heartbeatRequest struct {
 	Version string `json:"version"`
+}
+
+type createEnrollmentTokenResponse struct {
+	Token string `json:"token"`
+	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 func (s *Server) handleCACert(w http.ResponseWriter, r *http.Request) {
@@ -272,94 +278,69 @@ func (s *Server) handleCreateIISDeployment(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	req.SiteName = strings.TrimSpace(req.SiteName)
-	if req.SiteName == "" || len(req.SiteName) > 128 || strings.ContainsAny(req.SiteName, "\x00\r\n") {
-		writeError(w, http.StatusBadRequest, "invalid_site_name", "a valid IIS site name is required (maximum 128 characters)")
-		return
-	}
 	agentID := r.PathValue("id")
+	task, err := s.queueIISDeploymentTask(agentID, req)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "deployment_target_not_found", err.Error())
+		} else {
+			writeError(w, http.StatusBadRequest, "invalid_deployment_target", err.Error())
+		}
+		return
+	}
+	s.recordAudit(r, "iis.deploy", agentID+"/"+req.CertificateID+"/"+req.SiteName, "queued")
+	writeJSON(w, http.StatusAccepted, map[string]any{"task": task})
+}
+
+func (s *Server) validateIISDeployment(agentID string, req iisDeploymentRequest) (iisDeploymentPayload, error) {
 	agent, err := s.store.GetAgent(agentID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "agent_not_found", "agent not found")
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
-		return
-	}
-	if !strings.EqualFold(agent.OS, "windows") {
-		writeError(w, http.StatusBadRequest, "unsupported_agent_os", "IIS deployment requires a Windows Agent")
-		return
-	}
+	if err != nil { return iisDeploymentPayload{}, fmt.Errorf("load deployment Agent: %w", err) }
+	if !strings.EqualFold(agent.OS, "windows") { return iisDeploymentPayload{}, errors.New("IIS deployment requires a Windows Agent") }
 	cert, err := s.store.GetManagedCertificate(req.CertificateID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "certificate_not_found", "managed certificate not found")
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
-		return
-	}
-	if cert.Status != "active" {
-		writeError(w, http.StatusBadRequest, "certificate_not_active", "only active managed certificates can be deployed")
-		return
-	}
+	if err != nil { return iisDeploymentPayload{}, fmt.Errorf("load managed certificate: %w", err) }
+	if cert.Status != "active" { return iisDeploymentPayload{}, errors.New("only active managed certificates can be deployed") }
 	now := time.Now().UTC()
-	if now.Before(cert.NotBefore) || !now.Before(cert.NotAfter) {
-		writeError(w, http.StatusBadRequest, "certificate_not_valid", "managed certificate is not currently valid")
-		return
+	if now.Before(cert.NotBefore) || !now.Before(cert.NotAfter) { return iisDeploymentPayload{}, errors.New("managed certificate is not currently valid") }
+	siteName := strings.TrimSpace(req.SiteName)
+	if siteName == "" || len(siteName) > 128 || strings.ContainsAny(siteName, "\x00\r\n") {
+		return iisDeploymentPayload{}, errors.New("a valid IIS site name is required (maximum 128 characters)")
 	}
 	serverName, err := domain.NormalizeHostname(req.ServerName)
-	if err != nil || strings.HasPrefix(serverName, "*.") {
-		writeError(w, http.StatusBadRequest, "invalid_server_name", "a concrete certificate hostname is required")
-		return
-	}
+	if err != nil || strings.HasPrefix(serverName, "*.") { return iisDeploymentPayload{}, errors.New("a concrete certificate hostname is required") }
 	block, _ := pem.Decode(cert.CertificatePEM)
-	if block == nil || block.Type != "CERTIFICATE" {
-		writeError(w, http.StatusBadRequest, "invalid_certificate", "managed certificate PEM is invalid")
-		return
-	}
+	if block == nil || block.Type != "CERTIFICATE" { return iisDeploymentPayload{}, errors.New("managed certificate PEM is invalid") }
 	leaf, err := x509.ParseCertificate(block.Bytes)
-	if err != nil || leaf.VerifyHostname(serverName) != nil {
-		writeError(w, http.StatusBadRequest, "certificate_name_mismatch", "managed certificate does not cover the selected server name")
-		return
-	}
+	if err != nil || leaf.VerifyHostname(serverName) != nil { return iisDeploymentPayload{}, errors.New("managed certificate does not cover the selected server name") }
 	httpsPort := req.HTTPSPort
 	if httpsPort == 0 { httpsPort = 443 }
-	if err = domain.ValidatePort(httpsPort); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_https_port", err.Error())
-		return
-	}
+	if err = domain.ValidatePort(httpsPort); err != nil { return iisDeploymentPayload{}, err }
 	verifyAddress := strings.TrimSpace(req.VerifyAddress)
 	if verifyAddress == "" { verifyAddress = "127.0.0.1" }
 	verifyAddress, err = domain.NormalizeHostname(verifyAddress)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_verify_address", "verification address must be a hostname or IP address without a scheme or port")
-		return
-	}
+	if err != nil { return iisDeploymentPayload{}, errors.New("verification address must be a hostname or IP address without a scheme or port") }
 	verifyPort := req.VerifyPort
 	if verifyPort == 0 { verifyPort = httpsPort }
-	if err = domain.ValidatePort(verifyPort); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_verify_port", err.Error())
-		return
-	}
-	payload, err := json.Marshal(iisDeploymentPayload{CertificateID: cert.ID, SiteName: req.SiteName, ServerName: serverName, HTTPSPort: httpsPort, VerifyAddress: verifyAddress, VerifyPort: verifyPort})
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "task_payload_error", err.Error())
-		return
-	}
+	if err = domain.ValidatePort(verifyPort); err != nil { return iisDeploymentPayload{}, err }
+	return iisDeploymentPayload{
+		CertificateID: cert.ID, SiteName: siteName, ServerName: serverName,
+		HTTPSPort: httpsPort, VerifyAddress: verifyAddress, VerifyPort: verifyPort,
+	}, nil
+}
+
+func (s *Server) queueIISDeploymentTask(agentID string, req iisDeploymentRequest) (domain.AgentTask, error) {
+	payload, err := s.validateIISDeployment(agentID, req)
+	if err != nil { return domain.AgentTask{}, err }
+	raw, err := json.Marshal(payload)
+	if err != nil { return domain.AgentTask{}, err }
 	id, err := security.NewID()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "id_error", err.Error())
-		return
+	if err != nil { return domain.AgentTask{}, err }
+	now := time.Now().UTC()
+	task := domain.AgentTask{
+		ID: id, AgentID: agentID, Kind: "iis.deploy", Payload: raw,
+		Status: "queued", MaxAttempts: 2, CreatedAt: now, UpdatedAt: now,
 	}
-	task := domain.AgentTask{ID: id, AgentID: agentID, Kind: "iis.deploy", Payload: payload, Status: "queued", MaxAttempts: 2, CreatedAt: now, UpdatedAt: now}
-	if err = s.store.CreateAgentTask(task); err != nil {
-		writeError(w, http.StatusInternalServerError, "task_create_failed", err.Error())
-		return
-	}
-	s.recordAudit(r, "iis.deploy", agentID+"/"+cert.ID+"/"+req.SiteName, "queued")
-	writeJSON(w, http.StatusAccepted, map[string]any{"task": task})
+	if err := s.store.CreateAgentTask(task); err != nil { return domain.AgentTask{}, err }
+	return task, nil
 }
 
 func (s *Server) handleGetAgentTaskCertificate(w http.ResponseWriter, r *http.Request) {
@@ -504,7 +485,12 @@ func (s *Server) handleCompleteAgentTask(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	agentID := r.Header.Get("X-SSLGuard-Agent-ID")
-	updated, err := s.store.CompleteAgentTask(agentID, r.PathValue("id"), req.LeaseToken, req.Status, req.Result, req.Error, time.Now().UTC())
+	taskID := r.PathValue("id")
+	var completedTask domain.AgentTask
+	if req.Status == "failed" {
+		completedTask, _ = s.store.GetAgentTask(agentID, taskID)
+	}
+	updated, err := s.store.CompleteAgentTask(agentID, taskID, req.LeaseToken, req.Status, req.Result, req.Error, time.Now().UTC())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "task_completion_invalid", err.Error())
 		return
@@ -513,13 +499,12 @@ func (s *Server) handleCompleteAgentTask(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusConflict, "task_lease_invalid", "task lease is expired, invalid, or belongs to another agent")
 		return
 	}
-	s.recordAuditAs("agent:"+agentID, "agent.task.complete", r.PathValue("id"), req.Status)
+	now := time.Now().UTC()
+	s.recordAuditAs("agent:"+agentID, "agent.task.complete", taskID, req.Status)
+	if req.Status == "failed" {
+		s.notifyDeploymentTaskFailure(completedTask, req.Error, now)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "accepted"})
-}
-
-type createEnrollmentTokenResponse struct {
-	Token     string    `json:"token"`
-	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 func (s *Server) handleCreateEnrollmentToken(w http.ResponseWriter, r *http.Request) {

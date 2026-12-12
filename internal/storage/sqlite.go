@@ -145,6 +145,21 @@ CREATE TABLE IF NOT EXISTS certificate_renewal_policies (
 );
 CREATE INDEX IF NOT EXISTS idx_renewal_policy_enabled ON certificate_renewal_policies(enabled,next_attempt_at,lease_until);
 
+CREATE TABLE IF NOT EXISTS certificate_renewal_deployment_targets (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ certificate_id TEXT NOT NULL REFERENCES certificate_renewal_policies(certificate_id) ON DELETE CASCADE,
+ position INTEGER NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('nginx','iis')),
+ agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+ site_name TEXT NOT NULL DEFAULT '',
+ server_name TEXT NOT NULL,
+ https_port INTEGER NOT NULL DEFAULT 443,
+ verify_address TEXT NOT NULL DEFAULT '127.0.0.1',
+ verify_port INTEGER NOT NULL DEFAULT 443,
+ UNIQUE(certificate_id,position)
+);
+CREATE INDEX IF NOT EXISTS idx_renewal_deployment_targets_certificate ON certificate_renewal_deployment_targets(certificate_id,position);
+
 CREATE TABLE IF NOT EXISTS notification_settings (
  id INTEGER PRIMARY KEY CHECK(id=1),
  config_encrypted BLOB NOT NULL,

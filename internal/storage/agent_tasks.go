@@ -167,6 +167,14 @@ func (s *Store) ClaimAgentTasks(agentID string, now time.Time, leaseDuration tim
 	return claimed, nil
 }
 
+func (s *Store) GetAgentTask(agentID, taskID string) (domain.AgentTask, error) {
+	if agentID == "" || taskID == "" {
+		return domain.AgentTask{}, errors.New("agent ID and task ID are required")
+	}
+	row := s.db.QueryRow("SELECT "+agentTaskColumns+" FROM agent_tasks WHERE id=? AND agent_id=?", taskID, agentID)
+	return scanAgentTask(row)
+}
+
 func (s *Store) CompleteAgentTask(agentID, taskID, leaseToken, status string, resultJSON json.RawMessage, errorMessage string, now time.Time) (bool, error) {
 	if agentID == "" || taskID == "" || leaseToken == "" {
 		return false, errors.New("agent ID, task ID and lease token are required")

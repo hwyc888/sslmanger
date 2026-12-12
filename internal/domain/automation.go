@@ -5,21 +5,32 @@ import (
 	"time"
 )
 
+type DeploymentTarget struct {
+	Kind          string `json:"kind"`
+	AgentID       string `json:"agentId"`
+	SiteName      string `json:"siteName,omitempty"`
+	ServerName    string `json:"serverName"`
+	HTTPSPort     int    `json:"httpsPort,omitempty"`
+	VerifyAddress string `json:"verifyAddress"`
+	VerifyPort    int    `json:"verifyPort"`
+}
+
 type RenewalPolicy struct {
-	CertificateID       string     `json:"certificateId"`
-	Enabled             bool       `json:"enabled"`
-	RenewBeforeDays     int        `json:"renewBeforeDays"`
-	AutoDeploy          bool       `json:"autoDeploy"`
-	AgentID             string     `json:"agentId,omitempty"`
-	ServerName          string     `json:"serverName,omitempty"`
-	VerifyAddress       string     `json:"verifyAddress,omitempty"`
-	VerifyPort          int        `json:"verifyPort,omitempty"`
-	ConsecutiveFailures int        `json:"consecutiveFailures"`
-	NextAttemptAt       *time.Time `json:"nextAttemptAt,omitempty"`
-	LastAttemptAt       *time.Time `json:"lastAttemptAt,omitempty"`
-	LastSuccessAt       *time.Time `json:"lastSuccessAt,omitempty"`
-	LastError           string     `json:"lastError,omitempty"`
-	UpdatedAt           time.Time  `json:"updatedAt"`
+	CertificateID       string             `json:"certificateId"`
+	Enabled             bool               `json:"enabled"`
+	RenewBeforeDays     int                `json:"renewBeforeDays"`
+	AutoDeploy          bool               `json:"autoDeploy"`
+	DeploymentTargets   []DeploymentTarget `json:"deploymentTargets,omitempty"`
+	AgentID             string             `json:"agentId,omitempty"`
+	ServerName          string             `json:"serverName,omitempty"`
+	VerifyAddress       string             `json:"verifyAddress,omitempty"`
+	VerifyPort          int                `json:"verifyPort,omitempty"`
+	ConsecutiveFailures int                `json:"consecutiveFailures"`
+	NextAttemptAt       *time.Time         `json:"nextAttemptAt,omitempty"`
+	LastAttemptAt       *time.Time         `json:"lastAttemptAt,omitempty"`
+	LastSuccessAt       *time.Time         `json:"lastSuccessAt,omitempty"`
+	LastError           string             `json:"lastError,omitempty"`
+	UpdatedAt           time.Time          `json:"updatedAt"`
 }
 
 type RenewalCandidate struct {

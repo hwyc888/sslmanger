@@ -8,3 +8,11 @@
 .token-secret strong{font-size:11px;color:#244d76}
 .token-secret code{display:block;overflow-wrap:anywhere;padding:10px;border-radius:6px;background:#fff;border:1px solid #e0e9f2;color:#1e3855;font-size:12px;user-select:all}
 .token-secret span{color:#7f91a5;line-height:1.5}
+
+.renewal-deployment-target{border:1px solid #dce4ed;border-radius:8px;padding:12px;background:#fbfcfe}
+.target-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;color:#34475f;font-size:11px}
+.target-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.target-fields label{display:flex;flex-direction:column;gap:6px;font-size:10px;font-weight:650;color:#64758a}
+.target-fields input,.target-fields select{width:100%;min-width:0;border:1px solid #dce4ed;border-radius:7px;padding:10px 12px;font:inherit;font-size:12px;background:#fff;color:#34475f}
+.target-add-actions{display:flex;gap:10px;flex-wrap:wrap}
+@media(max-width:680px){.target-fields{grid-template-columns:1fr}}
