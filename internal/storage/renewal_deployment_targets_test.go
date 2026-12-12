@@ -13,6 +13,12 @@ func TestRenewalPolicyPersistsMultipleDeploymentTargets(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	defer store.Close()
 	now := time.Now().UTC()
+	for _, agent := range []domain.Agent{
+		{ID: "linux-1", Name: "nginx-01", OS: "linux", Arch: "amd64", LastSeen: now, CreatedAt: now},
+		{ID: "windows-1", Name: "iis-01", OS: "windows", Arch: "amd64", LastSeen: now, CreatedAt: now},
+	} {
+		if err := store.CreateAgent(agent); err != nil { t.Fatal(err) }
+	}
 	cert := domain.ManagedCertificate{
 		ID: "renew-targets", Domains: []string{"example.com"}, CA: "letsencrypt",
 		Challenge: "http-01", Subject: "CN=example.com", Issuer: "Example CA",
