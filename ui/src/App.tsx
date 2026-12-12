@@ -510,7 +510,7 @@ export default function App() {
         </tbody></table></div>
       </section>
       <section id="audit-logs" className="panel cert-panel">
-        <div className="panel-head"><div><p className="eyebrow">AUDIT LOG</p><h2>审计记录</h2></div><span className="muted">最近 {auditLogs.length} 条 · 当前记录访问令牌创建与撤销操作</span></div>
+        <div className="panel-head"><div><p className="eyebrow">AUDIT LOG</p><h2>审计记录</h2></div><span className="muted">最近 {auditLogs.length} 条 · 记录证书、Agent、续期、通知和权限管理关键操作（不保存密钥内容）</span></div>
         <div className="table-wrap"><table><thead><tr><th>时间</th><th>操作者</th><th>操作</th><th>资源</th><th>结果</th></tr></thead><tbody>
           {auditLogs.map(item => <tr key={item.id}><td>{date(item.createdAt)}</td><td>{item.actor}</td><td>{item.action}</td><td><code>{item.resource}</code></td><td>{item.result}</td></tr>)}
           {auditLogs.length===0&&<tr><td colSpan={5} className="empty">暂无审计记录。</td></tr>}
