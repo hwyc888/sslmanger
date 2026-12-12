@@ -11,7 +11,7 @@ import (
 	"github.com/hwyc888/sslmanger/internal/agent"
 )
 
-var version = "0.3.0"
+var version = "0.4.0"
 var commit = "dev"
 
 func main() {

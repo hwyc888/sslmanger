@@ -1,0 +1,93 @@
+# SSLGuard Linux Nginx deployment
+
+This is the first Nginx deployment integration. It deploys one managed certificate to one Linux Agent and one concrete SNI hostname. It does not edit Nginx virtual-host files.
+
+## 1. Prepare the Nginx virtual host
+
+Install Nginx and configure the HTTPS server block to use the SSLGuard-managed paths for the hostname. For `example.com`:
+
+~~~nginx
+server {
+    listen 443 ssl;
+    server_name example.com;
+
+    ssl_certificate     /etc/sslguard/certs/example.com/fullchain.pem;
+    ssl_certificate_key /etc/sslguard/certs/example.com/privkey.pem;
+
+    # Keep the rest of your existing site configuration here.
+}
+~~~
+
+The certificate directory name is the selected concrete hostname. For a wildcard certificate, select a real hostname covered by that wildcard (for example, `app.example.com`).
+
+Nginx must already have a usable certificate at these paths if it needs to be running before the first SSLGuard deployment. Existing certificates at these paths are backed up before replacement.
+
+## 2. Install the Linux Agent
+
+Run the installer as root:
+
+~~~bash
+sudo ./install-agent-linux.sh
+~~~
+
+It installs the Agent to `/usr/local/bin/sslguard-agent` and prepares:
+
+- `/var/lib/sslguard-agent` — Agent identity and configuration.
+- `/etc/sslguard/certs` — deployed Nginx certificate files.
+- `/etc/sslguard/backups` — previous certificate files.
+
+Enroll the Agent as root so its private identity files are protected:
+
+~~~bash
+sudo /usr/local/bin/sslguard-agent enroll \\
+  --server https://sslguard.example.com:8443 \\
+  --token ONE_TIME_TOKEN \\
+  --name nginx-01 \\
+  --server-ca ./agent-ca.crt \\
+  --data-dir /var/lib/sslguard-agent
+~~~
+
+Install and start the systemd unit:
+
+~~~bash
+sudo install -m 0644 deployments/systemd/sslguard-agent.service /etc/systemd/system/sslguard-agent.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now sslguard-agent
+sudo systemctl status sslguard-agent
+~~~
+
+The Agent service runs as root because it must write protected certificate files and reload Nginx. The unit enables `ProtectSystem=strict` and allows writes only to the Agent data directory and SSLGuard certificate/backup directories. The Agent does not accept arbitrary shell commands; the Nginx task invokes only fixed `nginx -t` and `systemctl reload nginx` arguments.
+
+## 3. Create a deployment from SSLGuard
+
+In the SSLGuard console:
+
+1. Select a Linux Agent.
+2. Select an active managed certificate.
+3. Enter a concrete server name covered by the certificate.
+4. Keep the verification address at `127.0.0.1` if Nginx listens locally, or enter the address that reaches this Nginx instance.
+5. Use the HTTPS listener port (normally `443`) and create the task.
+
+The verification connection uses the selected server name for SNI and hostname validation. It also compares the served leaf certificate SHA-256 fingerprint with the certificate being deployed. A staging or otherwise untrusted certificate will fail normal system trust verification.
+
+## 4. Deployment and rollback behavior
+
+The Agent performs this fixed sequence:
+
+1. Validate the certificate/private-key pair, hostname coverage, validity dates and expected SHA-256 fingerprint.
+2. Back up any existing `fullchain.pem` and `privkey.pem` in a root-only backup directory.
+3. Atomically replace the two certificate files (`0644` for the certificate and `0600` for the private key).
+4. Run `nginx -t`.
+5. Run `systemctl reload nginx`.
+6. Connect to the configured verification address with SNI and verify the served certificate fingerprint.
+
+If the configuration test, reload or TLS verification fails, the Agent restores the previous files and attempts `nginx -t` and a reload with the restored certificate. The task is marked failed and the error is shown in the task queue. Backups are retained; review and manage their retention according to local policy.
+
+## 5. Security boundaries and current limitations
+
+- Certificate private keys are not stored in the SQLite Agent task queue. The Agent fetches them separately over mTLS, and the server releases them only when the caller's Agent identity, task ID, active lease and lease token all match.
+- The Agent writes only under `/etc/sslguard/certs` and `/etc/sslguard/backups`; the task payload cannot choose file paths or command arguments.
+- Nginx virtual-host configuration is prepared by an administrator; SSLGuard does not edit `nginx.conf` or site files.
+- This integration targets Linux with systemd and an Nginx service named `nginx`.
+- The Windows Agent, Apache and Caddy deployment paths are not included in this release.
+- CI tests exercise file replacement, Nginx command sequencing, TLS-verification failure and rollback with isolated test doubles. A real-host acceptance test is still required before production rollout.

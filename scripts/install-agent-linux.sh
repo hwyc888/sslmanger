@@ -10,11 +10,11 @@ if [ ! -f "$BIN_SOURCE" ]; then
   exit 1
 fi
 
-install -d -m 0750 "$INSTALL_DIR" "$DATA_DIR"
+install -d -m 0755 "$INSTALL_DIR"
+install -d -m 0700 "$DATA_DIR" /etc/sslguard /etc/sslguard/certs /etc/sslguard/backups
 install -m 0755 "$BIN_SOURCE" "$INSTALL_DIR/sslguard-agent"
-if ! id sslguard >/dev/null 2>&1; then
-  useradd --system --home "$DATA_DIR" --shell /usr/sbin/nologin sslguard
-fi
-chown -R sslguard:sslguard "$DATA_DIR"
-echo "Agent installed. Enroll it before enabling the systemd unit."
+chown -R root:root "$DATA_DIR" /etc/sslguard
+chmod 0700 "$DATA_DIR" /etc/sslguard /etc/sslguard/certs /etc/sslguard/backups
+echo "Agent installed. The Nginx deployment service runs as root with systemd filesystem restrictions."
+echo "Enroll it before enabling the systemd unit."
 echo "Example: $INSTALL_DIR/sslguard-agent enroll --server https://host:8443 --token TOKEN --name linux-agent --server-ca agent-ca.crt --data-dir $DATA_DIR"

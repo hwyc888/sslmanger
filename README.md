@@ -4,7 +4,7 @@ SSLGuard is an independent SSL/TLS certificate management control center for Win
 
 ## Current release status
 
-**Release: 0.3.0 — ACME managed certificates and durable Agent task queue. This is not yet the complete V1.0 product.**
+**Release: 0.4.0 — ACME managed certificates, durable Agent task queue and first Linux Nginx deployment flow. This is not yet the complete V1.0 product.**
 
 Implemented:
 
@@ -13,7 +13,8 @@ Implemented:
 - Asynchronous public TLS certificate discovery with SAN, issuer, serial number, SHA-256 fingerprint, validity and chain metadata.
 - SSRF protection: private, loopback, link-local and reserved IP ranges are blocked by default. Private probing requires `--allow-private-probes`.
 - Agent enrollment with one-time tokens, local ECDSA identity keys, server-issued client certificates, mTLS heartbeat and task-poll foundation.
-- Durable Agent task queue with mTLS-bound task leasing, per-lease tokens, expiry retry limits, completion acknowledgements and an allowlisted `agent.ping` connectivity task. No arbitrary remote shell execution.
+- Durable Agent task queue with mTLS-bound task leasing, per-lease tokens, expiry retry limits and completion acknowledgements; allowlisted `agent.ping` and `nginx.deploy` tasks. No arbitrary remote shell execution.
+- First Linux Nginx deployment flow: private-key material is fetched separately over mTLS only by the Agent holding the active task lease; fixed certificate paths, protected backups, `nginx -t`, service reload, live TLS fingerprint verification and rollback.
 - AES-256-GCM vault for ACME account keys, certificate private keys and DNS credentials. The vault key is stored separately as `vault.key` with restricted file permissions.
 - ACME certificate issuance through lego/v5, including Let's Encrypt, Let's Encrypt staging, ZeroSSL (email-based EAB), and other CA directory codes exposed by lego. CAs that require EAB need their account credentials.
 - HTTP-01 standalone challenge and DNS-01 Cloudflare provider.
@@ -26,11 +27,11 @@ Not yet implemented or not yet production-verified:
 - Scheduled unattended renewal, retry/backoff policy and notification providers (Phase 5).
 - DNS providers beyond Cloudflare and provider-specific commercial CA APIs.
 - PFX import/export and automated Windows certificate-store/IIS deployment.
-- Linux Nginx/Apache/Caddy deployment, post-deployment TLS verification and automatic rollback.
+- Apache/Caddy deployment and broader Nginx configuration automation (Nginx virtual-host configuration is still prepared manually).
 - Certificate deployment task execution, signed deployment task payloads, local backup/rollback and Agent upgrade.
 - Full RBAC, key rotation workflow, encrypted backup/restore and security acceptance suite.
 
-Do not treat 0.3.0 as a complete unattended production renewal/deployment system. The Agent task queue currently supports only the safe `agent.ping` connectivity task; certificate deployment tasks are not yet enabled. ACME integration has compile/unit-test coverage, but live issuance depends on a domain you control, DNS/API authorization, public reachability and the selected CA's account policies. No live certificate was issued during the CI build.
+Do not treat 0.4.0 as a complete unattended production renewal/deployment system. The first Nginx flow has CI coverage but still requires acceptance on a real Linux host with Nginx installed, a configured virtual host and a production-trusted certificate. Scheduled renewal, notifications and other web-server integrations remain incomplete. ACME integration has compile/unit-test coverage, but live issuance depends on a domain you control, DNS/API authorization, public reachability and the selected CA's account policies. No live certificate was issued during the CI build.
 
 ## Quick start (Windows)
 
@@ -81,7 +82,9 @@ All management endpoints require `Authorization: Bearer <admin-token>`.
 - `POST /api/v1/managed-certificates/import` — import PEM certificate and private key.
 - `GET /api/v1/managed-certificates/{id}/download` — download a ZIP containing `fullchain.pem` and `privkey.pem`.
 - `GET /api/v1/jobs/{id}` — poll asynchronous task status.
-- `POST /api/v1/agents/{id}/tasks` — queue an allowlisted Agent task (`agent.ping` only in this release).
+- `POST /api/v1/agents/{id}/tasks` — queue the allowlisted `agent.ping` task.
+- `POST /api/v1/agents/{id}/deployments/nginx` — queue a Linux Nginx certificate deployment.
+- `POST /api/v1/agent/tasks/{id}/certificate` — retrieve certificate material over mTLS using the active task lease.
 - `GET /api/v1/agent-tasks` — list recent Agent task metadata and results.
 - `POST /api/v1/agent/tasks/poll` — claim leased tasks using the Agent's verified mTLS identity.
 - `POST /api/v1/agent/tasks/{id}/complete` — acknowledge task success or failure using the lease token.
@@ -108,7 +111,7 @@ For the built-in self-signed control-center certificate, copy `agent-ca.crt` to 
 .\sslguard-agent.exe run --config C:\ProgramData\SSLGuard\Agent\agent.json
 ```
 
-The current Agent reports heartbeat, polls the durable task queue over mTLS and executes the allowlisted `agent.ping` connectivity task. Arbitrary shell/PowerShell execution is intentionally unsupported. Certificate installation and deployment tasks are not yet enabled.
+The Agent reports heartbeat and polls the durable task queue over mTLS. Linux Agents can execute the allowlisted `agent.ping` and `nginx.deploy` tasks. Arbitrary shell/PowerShell execution is intentionally unsupported.
 
 ## Linux
 
@@ -118,7 +121,9 @@ The current Agent reports heartbeat, polls the durable task queue over mTLS and 
 ./sslguard-agent run --config /var/lib/sslguard-agent/agent.json
 ```
 
-A systemd unit template is provided under `deployments/systemd/`. Review paths and service-user permissions before enabling it.
+The Linux Nginx deployment Agent runs as root because it must write certificate files and reload Nginx. Its systemd unit uses `ProtectSystem=strict` and grants write access only to the Agent data directory and SSLGuard certificate/backup directories. Install with `sudo ./install-agent-linux.sh`, enroll with `sudo`, then install and enable `deployments/systemd/sslguard-agent.service`.
+
+See [Nginx deployment setup](docs/NGINX_DEPLOYMENT.md) for the required virtual-host paths, Agent installation and rollback behavior.
 
 ## Data protection and backups
 

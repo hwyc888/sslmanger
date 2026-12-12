@@ -28,6 +28,12 @@ export default function App() {
   const [managedCertificates, setManagedCertificates] = useState<ManagedCertificate[]>([])
   const [agents, setAgents] = useState<Agent[]>([])
   const [agentTasks, setAgentTasks] = useState<AgentTask[]>([])
+  const [nginxAgentId, setNginxAgentId] = useState('')
+  const [nginxCertificateId, setNginxCertificateId] = useState('')
+  const [nginxServerName, setNginxServerName] = useState('')
+  const [nginxVerifyAddress, setNginxVerifyAddress] = useState('127.0.0.1')
+  const [nginxVerifyPort, setNginxVerifyPort] = useState('443')
+  const [nginxLoading, setNginxLoading] = useState(false)
   const [hostname, setHostname] = useState('')
   const [port, setPort] = useState('443')
   const [acmeDomains, setAcmeDomains] = useState('')
@@ -129,6 +135,25 @@ export default function App() {
     } catch (e) { setError(e instanceof Error ? e.message : '下发 Agent 任务失败') }
   }
 
+  async function deployNginxToAgent(e: FormEvent) {
+    e.preventDefault()
+    setNginxLoading(true); setError(''); setNotice('')
+    try {
+      const result = await api<{ task: AgentTask }>('/api/v1/agents/' + nginxAgentId + '/deployments/nginx', {
+        method: 'POST',
+        body: JSON.stringify({
+          certificateId: nginxCertificateId,
+          serverName: nginxServerName.trim(),
+          verifyAddress: nginxVerifyAddress.trim(),
+          verifyPort: Number(nginxVerifyPort),
+        }),
+      })
+      setNotice('Nginx 部署任务已创建：' + result.task.id + '。Agent 将先备份证书，再执行配置检查、Reload 和 TLS 指纹核验。')
+      await refresh()
+    } catch (e) { setError(e instanceof Error ? e.message : '创建 Nginx 部署任务失败') }
+    finally { setNginxLoading(false) }
+  }
+
   async function renewManaged(id: string) {
     try { const result = await api<{ jobId: string }>(`/api/v1/managed-certificates/${id}/renew`, { method: 'POST', body: '{}' }); setNotice(`续期任务 ${result.jobId} 已创建。`); await refresh() }
     catch (e) { setError(e instanceof Error ? e.message : '续期失败') }
@@ -166,12 +191,20 @@ export default function App() {
         <div className="acme-actions"><button className="primary" disabled={acmeLoading}>{acmeLoading ? '提交中…' : '申请并托管证书'}</button><span className="hint">通配符证书必须使用 DNS-01。签发完成后可下载 PEM 证书包。</span></div>
       </form></section>
       <section className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">IMPORT CERTIFICATE</p><h2>导入现有 PFX / P12 证书</h2></div><span className="muted">Windows IIS / 其他系统导出的证书包</span></div><form onSubmit={importPFX} className="acme-form"><label>证书域名<input value={pfxDomains} onChange={e => setPfxDomains(e.target.value)} placeholder="example.com, www.example.com" required/></label><label>PFX / P12 文件<input key={pfxInputKey} type="file" accept=".pfx,.p12,application/x-pkcs12" onChange={e => setPfxFile(e.target.files?.[0] || null)} required/></label><label>导出密码<input type="password" value={pfxPassword} onChange={e => setPfxPassword(e.target.value)} placeholder="输入 PFX 密码；无密码可留空"/></label><div className="acme-actions"><button className="primary" disabled={loading || !pfxFile}>{loading ? "导入中…" : "导入并托管 PFX"}</button><span className="hint">PFX 密码仅用于当前导入请求，不会保存；导入后私钥使用本地 Vault 加密。</span></div></form></section>
+            <section className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">NGINX DEPLOYMENT · PHASE 4</p><h2>部署证书到 Nginx</h2></div><span className="muted">Linux Agent · 自动备份与回滚</span></div><form onSubmit={deployNginxToAgent} className="acme-form">
+        <label>Linux Agent<select value={nginxAgentId} onChange={e => setNginxAgentId(e.target.value)} required><option value="">选择部署目标</option>{agents.filter(a => a.os.toLowerCase() === 'linux').map(a => <option key={a.id} value={a.id}>{a.name} · {a.status}</option>)}</select></label>
+        <label>托管证书<select value={nginxCertificateId} onChange={e => { const id = e.target.value; setNginxCertificateId(id); const cert = managedCertificates.find(item => item.id === id); setNginxServerName(cert?.domains.find(name => !name.startsWith('*.')) || '') }} required><option value="">选择有效证书</option>{managedCertificates.filter(c => c.status === 'active').map(c => <option key={c.id} value={c.id}>{c.domains.join(', ')} · {date(c.notAfter)}</option>)}</select></label>
+        <label>部署域名 / SNI<input value={nginxServerName} onChange={e => setNginxServerName(e.target.value)} placeholder="example.com" required/><small>必须由所选证书覆盖；通配符证书请填写实际主机名。</small></label>
+        <label>TLS 验证地址<input value={nginxVerifyAddress} onChange={e => setNginxVerifyAddress(e.target.value)} placeholder="127.0.0.1" required/><small>默认从 Nginx 所在服务器本机验证，可填写该节点的内网 IP。</small></label>
+        <label>TLS 验证端口<input type="number" min="1" max="65535" value={nginxVerifyPort} onChange={e => setNginxVerifyPort(e.target.value)} required/></label>
+        <div className="acme-actions"><button className="primary" disabled={nginxLoading || !agents.some(a => a.os.toLowerCase() === 'linux') || !managedCertificates.some(c => c.status === 'active')}>{nginxLoading ? '创建任务中…' : '创建 Nginx 部署任务'}</button><span className="hint">Agent 仅执行固定的 nginx -t 和 systemctl reload nginx，不支持远程 Shell。Nginx 虚拟主机须预先引用 SSLGuard 证书路径。</span></div>
+      </form></section>
             <section className="content-grid"><div className="panel"><div className="panel-head"><div><p className="eyebrow">DOMAINS</p><h2>域名巡检</h2></div><button className="ghost" onClick={() => void refresh()}>刷新</button></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>状态</th><th>证书有效期</th><th>操作</th></tr></thead><tbody>{domains.map(d => { const c=latestByDomain.get(d.id); const days=c?daysLeft(c.notAfter):null; return <tr key={d.id}><td><strong>{d.hostname}</strong><small>:{d.port}</small></td><td><Status value={d.status}/></td><td>{c ? <span className={days!==null&&days<=30?'warning-text':''}>{days!==null&&days<=0?'已过期':`剩余 ${days} 天`}</span> : '等待探测'}</td><td><button className="link-button" onClick={() => void probe(d.id)}>重新检测</button></td></tr> })}{domains.length===0&&<tr><td colSpan={4} className="empty">尚未添加域名</td></tr>}</tbody></table></div></div>
         <div className="panel"><div className="panel-head"><div><p className="eyebrow">AGENTS</p><h2>Agent 节点</h2></div><button className="ghost" onClick={() => void createEnrollmentToken()}>生成注册令牌</button></div><div className="agent-list">{agents.map(a=><div className="agent-row" key={a.id}><div className="agent-icon">{a.os.toLowerCase().includes('win')?'W':'L'}</div><div className="agent-info"><strong>{a.name}</strong><small>{a.os} · {a.arch}</small></div><Status value={a.status}/><button className="link-button" onClick={() => void queueAgentPing(a.id)}>连通性测试</button></div>)}{agents.length===0&&<div className="empty">暂无 Agent 注册。可在服务器安装 Agent 后进行注册。</div>}</div></div></section>
       <section className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">AGENT TASK QUEUE</p><h2>Agent 任务队列</h2></div><span className="muted">最近 {agentTasks.length} 项</span></div><div className="table-wrap"><table><thead><tr><th>Agent</th><th>任务类型</th><th>状态</th><th>尝试次数</th><th>更新时间</th><th>错误信息</th></tr></thead><tbody>{agentTasks.map(t => { const agent = agents.find(a => a.id === t.agentId); return <tr key={t.id}><td><strong>{agent?.name || t.agentId.slice(0, 8)}</strong></td><td>{t.kind}</td><td><Status value={t.status}/></td><td>{t.attempts}/{t.maxAttempts}</td><td>{date(t.updatedAt)}</td><td>{t.error || '—'}</td></tr> })}{agentTasks.length===0&&<tr><td colSpan={6} className="empty">暂无 Agent 任务。可在 Agent 节点中下发连通性测试。</td></tr>}</tbody></table></div></section>
       <section className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">MANAGED CERTIFICATES</p><h2>托管证书</h2></div><span className="muted">共 {managedCertificates.length} 张</span></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>CA / 验证</th><th>到期时间</th><th>状态</th><th>操作</th></tr></thead><tbody>{managedCertificates.map(c=>{const days=daysLeft(c.notAfter);return <tr key={c.id}><td><strong>{c.domains.join(', ')}</strong><small>{c.fingerprintSha256.slice(0,24)}…</small></td><td>{c.ca}<small>{c.challenge}{c.dnsProvider?` · ${c.dnsProvider}`:''}</small></td><td><span className={days<=30?'warning-text':''}>{date(c.notAfter)}（{days<=0?'已过期':`剩余 ${days} 天`}）</span></td><td><Status value={c.status}/></td><td><button className="link-button" onClick={()=>void renewManaged(c.id)}>续期</button><button className="link-button" onClick={()=>void downloadManaged(c.id)}>下载</button></td></tr>})}{managedCertificates.length===0&&<tr><td colSpan={5} className="empty">尚无托管证书。使用上方 ACME 表单申请，或通过 API 导入 PEM 证书。</td></tr>}</tbody></table></div></section>
       <section className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">DISCOVERED CERTIFICATES</p><h2>最近发现的公开证书</h2></div><span className="muted">共 {certificates.length} 条记录</span></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>颁发者</th><th>到期时间</th><th>证书链</th><th>SHA-256 指纹</th></tr></thead><tbody>{certificates.slice(0,12).map(c=><tr key={c.id}><td><strong>{c.hostname}</strong><small>{c.subject}</small></td><td>{c.issuer}</td><td>{date(c.notAfter)}</td><td><Status value={c.chainValid?'valid':'invalid'}/></td><td><code>{c.fingerprintSha256.slice(0,20)}…</code></td></tr>)}{certificates.length===0&&<tr><td colSpan={5} className="empty">暂无证书数据。添加域名后自动开始探测。</td></tr>}</tbody></table></div></section>
-      <footer>SSLGuard v0.3.0 · ACME 证书托管 · Agent 任务队列 · 自动部署持续完善</footer>
+      <footer>SSLGuard v0.4.0 · ACME 证书托管 · Nginx 自动部署</footer>
     </main>
   </div>
 }

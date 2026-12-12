@@ -344,7 +344,7 @@ func (s *Server) handleListAgentTasks(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePollTasks(w http.ResponseWriter, r *http.Request) {
 	agentID := r.Header.Get("X-SSLGuard-Agent-ID")
-	items, err := s.store.ClaimAgentTasks(agentID, time.Now().UTC(), 90*time.Second, 5)
+	items, err := s.store.ClaimAgentTasks(agentID, time.Now().UTC(), 5*time.Minute, 5)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "task_poll_failed", err.Error())
 		return
