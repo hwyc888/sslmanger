@@ -121,13 +121,15 @@ func (s *Server) handleImportManagedCertificate(w http.ResponseWriter, r *http.R
 }
 
 func (s *Server) handleDownloadManagedCertificate(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
 	if s.acmeService == nil {
+		s.recordAudit(r, "certificate.private_key.export", id, "service_unavailable")
 		writeError(w, http.StatusServiceUnavailable, "certificate_service_unavailable", "certificate service is not initialized")
 		return
 	}
-	id := r.PathValue("id")
 	bundle, err := s.acmeService.GetBundle(id)
 	if err != nil {
+		s.recordAudit(r, "certificate.private_key.export", id, "failed")
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "not_found", "managed certificate not found")
 			return
