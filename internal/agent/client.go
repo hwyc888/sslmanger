@@ -226,7 +226,11 @@ func poll(ctx context.Context, client *http.Client, cfg Config) error {
 			completion["result"] = result
 		}
 		if taskErr != nil {
-			completion["error"] = taskErr.Error()
+			message := taskErr.Error()
+			if len(message) > 2048 {
+				message = message[:2048]
+			}
+			completion["error"] = message
 		}
 		target := cfg.ServerURL + "/api/v1/agent/tasks/" + url.PathEscape(task.ID) + "/complete"
 		if err := postJSON(ctx, client, target, completion, nil); err != nil {

@@ -71,3 +71,36 @@ func TestPollFailsClosedForUnsupportedTaskKinds(t *testing.T) {
 		t.Fatalf("unsupported task should be rejected: %#v", completion)
 	}
 }
+
+
+func TestFetchTaskCertificateUsesActiveLeaseToken(t *testing.T) {
+	var requestBody map[string]string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/agent/tasks/task-1/certificate" {
+			t.Errorf("unexpected certificate request: %s %s", r.Method, r.URL.Path)
+		}
+		if err := json.NewDecoder(r.Body).Decode(&requestBody); err != nil {
+			t.Errorf("decode certificate request: %v", err)
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(certificateBundle{
+			CertificatePEM: "certificate-pem",
+			PrivateKeyPEM: "private-key-pem",
+			FingerprintSHA256: "ABCDEF",
+		})
+	}))
+	defer server.Close()
+
+	bundle, err := fetchTaskCertificate(context.Background(), server.Client(), Config{ServerURL: server.URL}, agentTask{
+		ID: "task-1", LeaseToken: "lease-token-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requestBody["leaseToken"] != "lease-token-1" {
+		t.Fatalf("certificate request did not carry the active lease token: %#v", requestBody)
+	}
+	if bundle.CertificatePEM != "certificate-pem" || bundle.PrivateKeyPEM != "private-key-pem" || bundle.FingerprintSHA256 != "ABCDEF" {
+		t.Fatalf("unexpected certificate bundle: %#v", bundle)
+	}
+}
