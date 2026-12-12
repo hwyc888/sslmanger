@@ -25,7 +25,7 @@ func TestRenewalPolicyPersistsMultipleDeploymentTargets(t *testing.T) {
 		SerialNumber: "1", FingerprintSHA256: "AABB", NotBefore: now.Add(-time.Hour),
 		NotAfter: now.Add(20*24*time.Hour), Status: "active", LastIssuedAt: now,
 		CreatedAt: now, UpdatedAt: now, CertificatePEM: []byte("certificate"),
-		IssuerPEM: []byte("issuer"), PrivateKeyEncrypted: []byte("encrypted-key"),
+		IssuerPEM: []byte("issuer"), PrivateKeyEncrypted: []byte("encrypted-key"), DNSCredentialEncrypted: []byte{},
 	}
 	if err := store.SaveManagedCertificate(cert); err != nil { t.Fatal(err) }
 	targets := []domain.DeploymentTarget{
