@@ -214,6 +214,7 @@ func (s *Server) runDueRenewals(ctx context.Context, now time.Time) {
 func (s *Server) runAutomaticRenewal(parent context.Context, candidate domain.RenewalCandidate, startedAt time.Time) {
 	job, err := s.newAsyncJob("acme_auto_renew")
 	if err != nil {
+		s.recordAuditAs("automation", "certificate.auto_renew", candidate.CertificateID, "job_create_failed")
 		_ = s.store.FinishRenewal(candidate.CertificateID, false, time.Now().UTC(), renewalRetryDelay(candidate.ConsecutiveFailures), err.Error())
 		slog.Error("create automatic renewal job", "certificateId", candidate.CertificateID, "error", err)
 		return
@@ -232,6 +233,7 @@ func (s *Server) runAutomaticRenewal(parent context.Context, candidate domain.Re
 		job.UpdatedAt = now
 		_ = s.store.UpdateJob(job)
 		_ = s.store.FinishRenewal(candidate.CertificateID, false, now, renewalRetryDelay(candidate.ConsecutiveFailures), renewErr.Error())
+		s.recordAuditAs("automation", "certificate.auto_renew", candidate.CertificateID, "failed")
 		if current, getErr := s.store.GetManagedCertificate(candidate.CertificateID); getErr == nil {
 			s.enqueueCertificateNotification(current, "renewal-failed:"+job.ID, notifications.Event{
 				Type: "renewal_failed", Title: "SSLGuard 证书自动续期失败",
@@ -266,6 +268,13 @@ func (s *Server) runAutomaticRenewal(parent context.Context, candidate domain.Re
 	job.UpdatedAt = now
 	_ = s.store.UpdateJob(job)
 	_ = s.store.FinishRenewal(candidate.CertificateID, true, now, 0, "")
+	auditResult := "succeeded"
+	if deploymentError != "" {
+		auditResult = "renewed_deployment_queue_failed"
+	} else if deploymentTaskID != "" {
+		auditResult = "renewed_deployment_queued"
+	}
+	s.recordAuditAs("automation", "certificate.auto_renew", candidate.CertificateID, auditResult)
 	s.enqueueCertificateNotification(cert, "renewal-succeeded:"+job.ID, notifications.Event{
 		Type: "renewal_succeeded", Title: "SSLGuard 证书自动续期成功",
 		Message: fmt.Sprintf("域名 %s 已成功续期，新证书有效期至 %s。", strings.Join(cert.Domains, ", "), cert.NotAfter.Format(time.RFC3339)),
@@ -388,10 +397,14 @@ func (s *Server) deliverPendingNotifications(ctx context.Context, now time.Time)
 		}
 		if err == nil {
 			_ = s.store.FinishNotificationEvent(item.ID, true, time.Now().UTC(), 0, "", item.Attempts)
+			s.recordAuditAs("automation", "notification.delivery", item.ID, "sent")
 			continue
 		}
 		retry := notificationRetryDelay(item.Attempts)
 		_ = s.store.FinishNotificationEvent(item.ID, false, time.Now().UTC(), retry, err.Error(), item.Attempts)
+		if item.Attempts >= 10 {
+			s.recordAuditAs("automation", "notification.delivery", item.ID, "failed")
+		}
 		slog.Error("notification delivery failed", "eventId", item.ID, "attempt", item.Attempts, "error", err)
 	}
 }
