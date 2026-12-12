@@ -12,7 +12,7 @@ type RenewalPolicy = { certificateId: string; enabled: boolean; renewBeforeDays:
 type NotificationSettings = { enabled: boolean; smtpHost: string; smtpPort: number; smtpUsername: string; smtpFrom: string; smtpRecipients: string[]; smtpPasswordConfigured: boolean; webhookUrl: string; webhookTokenConfigured: boolean; updatedAt: string }
 type NotificationEvent = { id: string; certificateId: string; eventType: string; status: string; attempts: number; createdAt: string; sentAt?: string; lastError?: string }
 type AccessSession = { id: string; name: string; role: 'admin' | 'operator' | 'viewer' }
-type AccessToken = { id: string; name: string; role: 'operator' | 'viewer'; createdAt: string; expiresAt?: string; lastUsedAt?: string; revokedAt?: string }
+type AccessToken = { id: string; name: string; role: 'operator' | 'viewer'; agentIds?: string[]; certificateIds?: string[]; scoped?: boolean; createdAt: string; expiresAt?: string; lastUsedAt?: string; revokedAt?: string }
 type AuditEntry = { id: string; actor: string; action: string; resource: string; result: string; createdAt: string }
 
 const api = async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
@@ -38,6 +38,8 @@ export default function App() {
   const [accessTokenName, setAccessTokenName] = useState('')
   const [accessTokenRole, setAccessTokenRole] = useState<'operator' | 'viewer'>('viewer')
   const [accessTokenExpiresInDays, setAccessTokenExpiresInDays] = useState('90')
+  const [accessTokenAgentIds, setAccessTokenAgentIds] = useState<string[]>([])
+  const [accessTokenCertificateIds, setAccessTokenCertificateIds] = useState<string[]>([])
   const [accessTokenSaving, setAccessTokenSaving] = useState(false)
   const [createdAccessToken, setCreatedAccessToken] = useState('')
   const [domains, setDomains] = useState<Domain[]>([])
@@ -472,10 +474,14 @@ export default function App() {
           name: accessTokenName.trim(),
           role: accessTokenRole,
           expiresInDays: Number(accessTokenExpiresInDays),
+          agentIds: accessTokenAgentIds,
+          certificateIds: accessTokenCertificateIds,
         }),
       })
       setCreatedAccessToken(result.token)
       setAccessTokenName('')
+      setAccessTokenAgentIds([])
+      setAccessTokenCertificateIds([])
       setNotice('访问令牌已创建。请立即复制并安全保存；之后不会再次显示。')
       await refresh()
     } catch (e) { setError(e instanceof Error ? e.message : '创建访问令牌失败') }
@@ -629,12 +635,14 @@ export default function App() {
           <label>令牌名称<input value={accessTokenName} onChange={e => setAccessTokenName(e.target.value)} placeholder="例如：运维值班 / 只读审计" maxLength={80} required/></label>
           <label>角色<select value={accessTokenRole} onChange={e => setAccessTokenRole(e.target.value as 'operator' | 'viewer')}><option value="operator">Operator · 运维操作</option><option value="viewer">Viewer · 只读查看</option></select></label>
           <label>有效期<select value={accessTokenExpiresInDays} onChange={e => setAccessTokenExpiresInDays(e.target.value)}><option value="30">30 天</option><option value="90">90 天</option><option value="180">180 天</option><option value="365">365 天</option><option value="0">永久（不推荐）</option></select></label>
-          <div className="acme-actions"><button className="primary" disabled={accessTokenSaving || !accessTokenName.trim()}>{accessTokenSaving ? '创建中…' : '创建访问令牌'}</button><span className="hint">令牌只在创建时显示一次；优先设置较短有效期。</span></div>
+          <label>允许访问的 Agent（不选择表示不限）<select multiple value={accessTokenAgentIds} onChange={e => setAccessTokenAgentIds(Array.from(e.target.selectedOptions, option => option.value))}>{agents.map(item => <option key={item.id} value={item.id}>{item.name} · {item.os}</option>)}</select></label>
+          <label>允许操作的证书（不选择表示不限）<select multiple value={accessTokenCertificateIds} onChange={e => setAccessTokenCertificateIds(Array.from(e.target.selectedOptions, option => option.value))}>{managedCertificates.map(item => <option key={item.id} value={item.id}>{item.domains.join(', ')}</option>)}</select></label>
+          <div className="acme-actions"><button className="primary" disabled={accessTokenSaving || !accessTokenName.trim()}>{accessTokenSaving ? '创建中…' : '创建访问令牌'}</button><span className="hint">不选择资源范围表示沿用全局 Operator / Viewer 权限。选择 Agent 或证书后，部署和重试操作必须同时符合所有已设置的范围。令牌只显示一次。</span></div>
         </form>
         {createdAccessToken && <div className="token-secret"><strong>新令牌（仅本次显示）</strong><code>{createdAccessToken}</code><span>请立即复制并保存在密码管理器中。刷新或关闭页面后无法再次查看。</span></div>}
-        <div className="table-wrap"><table><thead><tr><th>名称</th><th>角色</th><th>创建时间</th><th>有效期至</th><th>最后使用</th><th>状态</th><th>操作</th></tr></thead><tbody>
-          {accessTokens.map(item => { const expired = item.expiresAt ? new Date(item.expiresAt).getTime() <= Date.now() : false; const revoked = Boolean(item.revokedAt); return <tr key={item.id}><td><strong>{item.name}</strong></td><td>{roleLabel(item.role)}</td><td>{date(item.createdAt)}</td><td>{item.expiresAt ? date(item.expiresAt) : '永不过期'}</td><td>{date(item.lastUsedAt)}</td><td><Status value={revoked ? 'revoked' : expired ? 'expired' : 'active'}/></td><td>{!revoked && <button className="link-button" onClick={() => void revokeAccessToken(item.id)}>撤销</button>}</td></tr> })}
-          {accessTokens.length===0&&<tr><td colSpan={7} className="empty">暂无访问令牌。创建 Operator 或 Viewer 令牌后可在此管理。</td></tr>}
+        <div className="table-wrap"><table><thead><tr><th>名称</th><th>角色</th><th>资源范围</th><th>创建时间</th><th>有效期至</th><th>最后使用</th><th>状态</th><th>操作</th></tr></thead><tbody>
+          {accessTokens.map(item => { const expired = item.expiresAt ? new Date(item.expiresAt).getTime() <= Date.now() : false; const revoked = Boolean(item.revokedAt); return <tr key={item.id}><td><strong>{item.name}</strong></td><td>{roleLabel(item.role)}</td><td>{item.scoped ? 'Agent ' + (item.agentIds?.length || '不限') + ' · 证书 ' + (item.certificateIds?.length || '不限') : '全局'}</td><td>{date(item.createdAt)}</td><td>{item.expiresAt ? date(item.expiresAt) : '永不过期'}</td><td>{date(item.lastUsedAt)}</td><td><Status value={revoked ? 'revoked' : expired ? 'expired' : 'active'}/></td><td>{!revoked && <button className="link-button" onClick={() => void revokeAccessToken(item.id)}>撤销</button>}</td></tr> })}
+          {accessTokens.length===0&&<tr><td colSpan={8} className="empty">暂无访问令牌。创建 Operator 或 Viewer 令牌后可在此管理。</td></tr>}
         </tbody></table></div>
       </section>
       <section id="audit-logs" className="panel cert-panel">

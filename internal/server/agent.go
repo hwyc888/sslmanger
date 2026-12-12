@@ -181,6 +181,9 @@ func (s *Server) handleCreateNginxDeployment(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	agentID := r.PathValue("id")
+	if !s.requireDeploymentScope(w, r, agentID, req.CertificateID) {
+		return
+	}
 	agent, err := s.store.GetAgent(agentID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -280,6 +283,9 @@ func (s *Server) handleCreateIISDeployment(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	agentID := r.PathValue("id")
+	if !s.requireDeploymentScope(w, r, agentID, req.CertificateID) {
+		return
+	}
 	task, err := s.queueIISDeploymentTask(agentID, req)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -470,6 +476,15 @@ func (s *Server) handleRetryDeployment(w http.ResponseWriter, r *http.Request) {
 	}
 	if original.Status != "failed" {
 		writeError(w, http.StatusConflict, "deployment_not_failed", "only failed deployment tasks can be retried")
+		return
+	}
+	var retryScope struct {
+		CertificateID string `json:"certificateId"`
+	}
+	if err := json.Unmarshal(original.Payload, &retryScope); err != nil || !s.requireDeploymentScope(w, r, original.AgentID, retryScope.CertificateID) {
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "deployment_payload_invalid", "stored deployment payload is invalid")
+		}
 		return
 	}
 	switch original.Kind {

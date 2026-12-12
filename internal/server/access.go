@@ -12,6 +12,8 @@ type createAccessTokenRequest struct {
 	Name string `json:"name"`
 	Role string `json:"role"`
 	ExpiresInDays int `json:"expiresInDays"`
+	AgentIDs []string `json:"agentIds,omitempty"`
+	CertificateIDs []string `json:"certificateIds,omitempty"`
 }
 
 func (s *Server) handleListAccessTokens(w http.ResponseWriter,r *http.Request){
@@ -27,10 +29,26 @@ func (s *Server) handleCreateAccessToken(w http.ResponseWriter,r *http.Request){
 		writeError(w,http.StatusBadRequest,"invalid_access_token","name (1-80 chars) and role operator/viewer are required");return
 	}
 	if req.ExpiresInDays<0||req.ExpiresInDays>3650{writeError(w,http.StatusBadRequest,"invalid_expiry","expiresInDays must be between 0 and 3650");return}
+	if len(req.AgentIDs)+len(req.CertificateIDs) > 100 {
+		writeError(w, http.StatusBadRequest, "scope_too_large", "access token scope cannot exceed 100 resources")
+		return
+	}
+	for _, agentID := range req.AgentIDs {
+		if _, err := s.store.GetAgent(agentID); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_agent_scope", "one or more scoped Agents do not exist")
+			return
+		}
+	}
+	for _, certificateID := range req.CertificateIDs {
+		if _, err := s.store.GetManagedCertificate(certificateID); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_certificate_scope", "one or more scoped certificates do not exist")
+			return
+		}
+	}
 	token,err:=security.RandomToken();if err!=nil{writeError(w,http.StatusInternalServerError,"token_error",err.Error());return}
 	id,err:=security.NewID();if err!=nil{writeError(w,http.StatusInternalServerError,"id_error",err.Error());return}
 	now:=time.Now().UTC()
-	item:=domain.AccessToken{ID:id,Name:req.Name,Role:req.Role,CreatedAt:now}
+	item:=domain.AccessToken{ID:id,Name:req.Name,Role:req.Role,AgentIDs:req.AgentIDs,CertificateIDs:req.CertificateIDs,Scoped:len(req.AgentIDs)+len(req.CertificateIDs)>0,CreatedAt:now}
 	if req.ExpiresInDays>0{expires:=now.Add(time.Duration(req.ExpiresInDays)*24*time.Hour);item.ExpiresAt=&expires}
 	if err=s.store.CreateAccessToken(item,security.TokenHash(token));err!=nil{writeError(w,http.StatusInternalServerError,"token_store_failed",err.Error());return}
 	s.recordAudit(r, "access_token.create", id, req.Role)
