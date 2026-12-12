@@ -105,6 +105,40 @@ For the built-in self-signed control-center certificate, copy `agent-ca.crt` to 
 
 The current Agent reports heartbeat and polls the task endpoint. Production certificate installation tasks are not yet enabled.
 
+## ACME certificate issuance preview (0.2.0)
+
+The authenticated API `POST /api/v1/acme/obtain` can issue a certificate through an ACME-compatible CA. The management UI currently defaults to the Let's Encrypt staging directory so the first issuance can be tested without consuming production issuance limits.
+
+Example (HTTP-01; the control center must be reachable on public TCP port 80 for every requested domain):
+
+```json
+{
+  "domains": ["example.com", "www.example.com"],
+  "email": "admin@example.com",
+  "caDirectory": "https://acme-staging-v02.api.letsencrypt.org/directory",
+  "challenge": "http-01"
+}
+```
+
+Example (DNS-01 with a least-privilege Cloudflare API token):
+
+```json
+{
+  "domains": ["example.com", "*.example.com"],
+  "email": "admin@example.com",
+  "caDirectory": "https://acme-staging-v02.api.letsencrypt.org/directory",
+  "challenge": "dns-01",
+  "dnsProvider": "cloudflare",
+  "dnsToken": "CLOUDFLARE_DNS_EDIT_AND_ZONE_READ_TOKEN"
+}
+```
+
+For ACME providers that require External Account Binding, pass both `eabKid` and `eabHmac`. ZeroSSL EAB can be generated using the account email through its supported API.
+
+The API returns certificate metadata and local file paths only; it never returns the issued private key. Certificate files are written under `data/issued/` and ACME account key material under `data/accounts/`, both with restrictive permissions. Back up the complete data directory securely.
+
+**Limitations:** this is an issuance preview, not unattended renewal. DNS credentials are not yet persisted in an encrypted vault; only Cloudflare DNS-01 is currently wired as a DNS provider; certificate import, deployment adapters, live TLS verification and rollback are not yet available. Do not replace production certificates manually based solely on the returned file paths.
+
 ## Linux
 
 ```bash
