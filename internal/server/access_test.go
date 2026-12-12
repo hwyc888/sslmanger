@@ -577,4 +577,20 @@ func TestScopedOperatorReadsOnlyAssignedCertificatesAgentsAndDeploymentHistory(t
 	if res.Code != http.StatusOK { t.Fatalf("Agent task list status=%d body=%s", res.Code, res.Body.String()) }
 	if err := json.Unmarshal(res.Body.Bytes(), &tasks); err != nil { t.Fatal(err) }
 	if len(tasks.Items) != 1 || tasks.Items[0].ID != "task-allowed" { t.Fatalf("Agent tasks leaked outside scope: %#v", tasks.Items) }
+	for _, test := range []struct { method, path, body string }{
+		{http.MethodPut, "/api/v1/managed-certificates/"+otherCert.ID+"/renewal-policy", `{"enabled":false,"renewBeforeDays":30}`},
+		{http.MethodPost, "/api/v1/managed-certificates/"+otherCert.ID+"/renew", "{}"},
+		{http.MethodPost, "/api/v1/domains", `{"hostname":"unassigned.example.com","port":443}`},
+		{http.MethodPost, "/api/v1/domains/domain-unassigned/probe", "{}"},
+		{http.MethodPost, "/api/v1/acme/issue", `{"domains":["unassigned.example.com"]}`},
+		{http.MethodPost, "/api/v1/managed-certificates/import", "{}"},
+	} {
+		req := httptest.NewRequest(test.method, test.path, strings.NewReader(test.body))
+		req.Header.Set("Authorization", "Bearer scoped-reader-secret")
+		resp := httptest.NewRecorder()
+		app.Handler().ServeHTTP(resp, req)
+		if resp.Code != http.StatusForbidden {
+			t.Errorf("%s %s should be forbidden to scoped Operator, status=%d body=%s", test.method, test.path, resp.Code, resp.Body.String())
+		}
+	}
 }
