@@ -2,15 +2,15 @@
 
 Baseline: SSLGuard Software Development Technical Specification, V1.0.
 
-| Phase | Scope | Status in 0.1.0 |
+| Phase | Scope | Current status |
 |---|---|---|
-| 0 | Repository, build and project baseline | Partial: Go modules, UI, CI and build scripts are present |
-| 1 | Domain registration and public certificate monitoring | Implemented foundation |
-| 2 | ACME, DNS providers and certificate import | Not implemented |
-| 3 | Windows/Linux Agent registration and mTLS heartbeat | Foundation implemented; task queue execution is not implemented |
-| 4 | Nginx/IIS deployment, verification and rollback | Not implemented |
-| 5 | Automated renewal and notifications | Not implemented |
-| 6 | Full RBAC, security hardening and recovery tests | Partial; requires further review |
-| 7 | Release packages and installation workflows | CI cross-build workflow included; installer packaging remains incomplete |
+| 0 | Repository, build and project baseline | Foundation implemented; CI builds Windows/Linux and runs tests/vet/UI build. |
+| 1 | Domain registration and public certificate monitoring | Implemented foundation: asynchronous TLS probing, metadata and SSRF restrictions. |
+| 2 | ACME, DNS providers and certificate import | Implemented foundation: lego/v5 CA directory integration, Let's Encrypt/ZeroSSL flows, HTTP-01, Cloudflare DNS-01, PEM/PFX import, encrypted secret storage, managed certificate listing/download and manual renew API. Live CA issuance has not yet been verified against a user-owned domain. |
+| 3 | Windows/Linux Agent registration and mTLS heartbeat | Registration and mTLS heartbeat foundation implemented; durable task queue and certificate deployment execution remain incomplete. |
+| 4 | Nginx/IIS deployment, verification and rollback | Not implemented. |
+| 5 | Automated renewal and notifications | Not implemented; manual renewal endpoint only. |
+| 6 | Full RBAC, security hardening and recovery tests | Partial: AES-GCM vault and secret redaction basics; RBAC, key rotation, encrypted backup/restore and full security tests remain. |
+| 7 | Release packages and installation workflows | CI cross-builds Windows/Linux AMD64 artifacts; signed installers, upgrade/uninstall and full deployment validation remain. |
 
-This status file must be updated at the end of each phase. Do not mark a phase complete until its acceptance tests in the technical specification pass.
+Do not mark a phase complete until its acceptance tests in the technical specification pass. A successful compile does not prove live CA issuance, service deployment or rollback behavior.

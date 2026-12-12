@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/hwyc888/sslmanger/internal/acme"
 	"github.com/hwyc888/sslmanger/internal/certprobe"
 
 	"github.com/hwyc888/sslmanger/internal/security"
@@ -20,11 +21,14 @@ type Server struct {
 	ca                  *security.Authority
 	allowPrivateProbe   bool
 	version             string
+	acmeService         *acme.Service
 }
 
 func New(store *storage.Store, adminToken, enrollmentToken, enrollmentTokenPath string, ca *security.Authority, allowPrivateProbe bool, version string) *Server {
 	return &Server{store: store, adminToken: adminToken, enrollmentToken: enrollmentToken, enrollmentTokenPath: enrollmentTokenPath, ca: ca, allowPrivateProbe: allowPrivateProbe, version: version}
 }
+
+func (s *Server) SetACMEService(service *acme.Service) { s.acmeService = service }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -48,6 +52,12 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/certificates", s.requireAdmin(http.HandlerFunc(s.handleListCertificates)))
 	mux.Handle("GET /api/v1/jobs/{id}", s.requireAdmin(http.HandlerFunc(s.handleGetJob)))
 	mux.Handle("GET /api/v1/agents", s.requireAdmin(http.HandlerFunc(s.handleListAgents)))
+	mux.Handle("POST /api/v1/acme/issue", s.requireAdmin(http.HandlerFunc(s.handleIssueACME)))
+	mux.Handle("GET /api/v1/managed-certificates", s.requireAdmin(http.HandlerFunc(s.handleListManagedCertificates)))
+	mux.Handle("GET /api/v1/managed-certificates/{id}", s.requireAdmin(http.HandlerFunc(s.handleGetManagedCertificate)))
+	mux.Handle("POST /api/v1/managed-certificates/{id}/renew", s.requireAdmin(http.HandlerFunc(s.handleRenewManagedCertificate)))
+	mux.Handle("POST /api/v1/managed-certificates/import", s.requireAdmin(http.HandlerFunc(s.handleImportManagedCertificate)))
+	mux.Handle("GET /api/v1/managed-certificates/{id}/download", s.requireAdmin(http.HandlerFunc(s.handleDownloadManagedCertificate)))
 	mux.Handle("GET /", webui.Handler())
 	return securityHeaders(mux)
 }

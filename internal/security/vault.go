@@ -1,0 +1,102 @@
+package security
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+)
+
+const vaultKeySize = 32
+
+type Vault struct {
+	aead cipher.AEAD
+}
+
+// NewVault loads or creates the local data-encryption key. The key is stored
+// separately from SQLite and is readable only by the service account.
+func NewVault(dataDir string) (*Vault, error) {
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		return nil, fmt.Errorf("create vault directory: %w", err)
+	}
+	path := filepath.Join(dataDir, "vault.key")
+	key, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		key = make([]byte, vaultKeySize)
+		if _, err = io.ReadFull(rand.Reader, key); err != nil {
+			return nil, fmt.Errorf("generate vault key: %w", err)
+		}
+		file, createErr := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if createErr != nil {
+			if !os.IsExist(createErr) {
+				return nil, fmt.Errorf("create vault key: %w", createErr)
+			}
+			key, err = os.ReadFile(path)
+			if err != nil {
+				return nil, fmt.Errorf("read concurrently-created vault key: %w", err)
+			}
+		} else {
+			if _, err = file.Write(key); err != nil {
+				file.Close()
+				_ = os.Remove(path)
+				return nil, fmt.Errorf("write vault key: %w", err)
+			}
+			if err = file.Sync(); err != nil {
+				file.Close()
+				return nil, fmt.Errorf("sync vault key: %w", err)
+			}
+			if err = file.Close(); err != nil {
+				return nil, fmt.Errorf("close vault key: %w", err)
+			}
+		}
+	} else if err != nil {
+		return nil, fmt.Errorf("read vault key: %w", err)
+	}
+	if len(key) != vaultKeySize {
+		return nil, fmt.Errorf("invalid vault key length: got %d bytes, want %d", len(key), vaultKeySize)
+	}
+	if err = os.Chmod(path, 0600); err != nil {
+		return nil, fmt.Errorf("secure vault key permissions: %w", err)
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, fmt.Errorf("initialize vault cipher: %w", err)
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, fmt.Errorf("initialize vault AEAD: %w", err)
+	}
+	return &Vault{aead: aead}, nil
+}
+
+// Encrypt protects a secret with AES-256-GCM and binds it to a purpose string.
+func (v *Vault) Encrypt(purpose string, plaintext []byte) ([]byte, error) {
+	if v == nil || v.aead == nil {
+		return nil, fmt.Errorf("vault is not initialized")
+	}
+	nonce := make([]byte, v.aead.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return nil, fmt.Errorf("generate encryption nonce: %w", err)
+	}
+	sealed := v.aead.Seal(nil, nonce, plaintext, []byte(purpose))
+	return append(nonce, sealed...), nil
+}
+
+// Decrypt authenticates both the ciphertext and its purpose before returning it.
+func (v *Vault) Decrypt(purpose string, ciphertext []byte) ([]byte, error) {
+	if v == nil || v.aead == nil {
+		return nil, fmt.Errorf("vault is not initialized")
+	}
+	nonceSize := v.aead.NonceSize()
+	if len(ciphertext) < nonceSize+v.aead.Overhead() {
+		return nil, fmt.Errorf("encrypted value is truncated")
+	}
+	plain, err := v.aead.Open(nil, ciphertext[:nonceSize], ciphertext[nonceSize:], []byte(purpose))
+	if err != nil {
+		return nil, fmt.Errorf("decrypt value: %w", err)
+	}
+	return plain, nil
+}

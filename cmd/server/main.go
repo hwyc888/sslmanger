@@ -16,12 +16,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hwyc888/sslmanger/internal/acme"
 	"github.com/hwyc888/sslmanger/internal/security"
 	"github.com/hwyc888/sslmanger/internal/server"
 	"github.com/hwyc888/sslmanger/internal/storage"
 )
 
-var version = "0.1.0"
+var version = "0.2.0"
 var commit = "dev"
 
 func main() {
@@ -31,6 +32,7 @@ func main() {
 	tlsKey := flag.String("tls-key", "", "custom TLS private key PEM")
 	serverNames := flag.String("server-names", "localhost,127.0.0.1", "DNS names or IP addresses in the auto-generated server certificate")
 	allowPrivate := flag.Bool("allow-private-probes", false, "allow probing private IP addresses; enable only for trusted internal networks")
+	http01Port := flag.Int("http-01-port", 80, "TCP port used for ACME HTTP-01 challenges")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 	if *showVersion {
@@ -87,7 +89,13 @@ func main() {
 		slog.Error("store bootstrap enrollment token", "error", err)
 		os.Exit(1)
 	}
+	vault, err := security.NewVault(*dataDir)
+	if err != nil {
+		slog.Error("initialize encryption vault", "error", err)
+		os.Exit(1)
+	}
 	app := server.New(store, adminToken, enrollToken, filepath.Join(*dataDir, "enrollment.token"), ca, *allowPrivate, version)
+	app.SetACMEService(acme.New(store, vault, *http01Port))
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: clientRoots}
 	httpServer := &http.Server{Addr: *listen, Handler: app.Handler(), TLSConfig: tlsConfig, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 1 << 20}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -99,10 +107,10 @@ func main() {
 		_ = httpServer.Shutdown(shutdownCtx)
 	}()
 	if adminCreated {
-		slog.Warn("generated initial administrator bearer token; copy it now and keep it secret", "token", adminToken)
+		slog.Warn("generated initial administrator bearer token; read it from the protected file and keep it secret", "path", filepath.Join(*dataDir, "admin.token"))
 	}
 	if enrollCreated {
-		slog.Warn("generated initial one-time agent enrollment token; copy it now and keep it secret", "token", enrollToken)
+		slog.Warn("generated initial one-time agent enrollment token; read it from the protected file and keep it secret", "path", filepath.Join(*dataDir, "enrollment.token"))
 	}
 	caSum := security.Fingerprint(ca.Certificate)
 	host, _, _ := net.SplitHostPort(*listen)

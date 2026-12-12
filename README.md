@@ -1,97 +1,145 @@
 # SSLGuard
 
-SSLGuard is an independent SSL/TLS certificate management control center for Windows and Linux environments. The project follows the `SSLGuard Software Development Technical Specification (Codex Execution Edition)` as its architecture baseline.
+SSLGuard is an independent SSL/TLS certificate management control center for Windows and Linux environments. The project follows the **SSLGuard Software Development Technical Specification (Codex Execution Edition), V1.0** as its architecture baseline.
 
-## Current implementation status
+## Current release status
 
-**Release: 0.1.0 — foundation milestone, not the complete V1.0 product.**
+**Release: 0.2.0 — ACME issuance and managed-certificate foundation. This is not yet the complete V1.0 product.**
 
-Implemented in this milestone:
+Implemented:
 
-- Go control center with SQLite persistence.
-- Administrator bearer-token bootstrap.
-- Domain registration and asynchronous public TLS certificate discovery.
-- Certificate metadata: subject, issuer, SAN, serial number, SHA-256 fingerprint, validity period and chain verification result.
-- SSRF protection: private, loopback, link-local and reserved IP ranges are blocked by default. Private probing requires the explicit `--allow-private-probes` option.
-- Agent enrollment with one-time tokens, locally generated ECDSA key pair and server-issued client certificate.
-- Agent mTLS heartbeat and task polling foundation.
-- React/TypeScript management console.
-- Windows and Linux cross-build workflow.
+- Go control center with SQLite persistence and a React/TypeScript management console.
+- Administrator bearer-token bootstrap and domain registration.
+- Asynchronous public TLS certificate discovery with SAN, issuer, serial number, SHA-256 fingerprint, validity and chain metadata.
+- SSRF protection: private, loopback, link-local and reserved IP ranges are blocked by default. Private probing requires `--allow-private-probes`.
+- Agent enrollment with one-time tokens, local ECDSA identity keys, server-issued client certificates, mTLS heartbeat and task-poll foundation.
+- AES-256-GCM vault for ACME account keys, certificate private keys and DNS credentials. The vault key is stored separately as `vault.key` with restricted file permissions.
+- ACME certificate issuance through lego/v5, including Let's Encrypt, Let's Encrypt staging, ZeroSSL (email-based EAB), and other CA directory codes exposed by lego. CAs that require EAB need their account credentials.
+- HTTP-01 standalone challenge and DNS-01 Cloudflare provider.
+- PEM and PFX/P12 certificate import with domain, validity and certificate/private-key matching checks.
+- Managed certificate metadata, manual renewal endpoint, and authenticated ZIP download containing `fullchain.pem` and `privkey.pem`.
+- Windows AMD64 and Linux AMD64 CI builds, Go tests, `go vet`, and UI production build.
 
-Not yet implemented and therefore **not enabled in this release**:
+Not yet implemented or not yet production-verified:
 
-- ACME certificate issuance and renewal (lego integration).
-- DNS provider plugins and commercial CA integrations.
-- Certificate deployment tasks to Nginx, Apache, Caddy or IIS.
-- Production certificate replacement, TLS post-deployment verification and rollback.
-- Full RBAC, key rotation UI, notification providers and Agent auto-upgrade.
+- Scheduled unattended renewal, retry/backoff policy and notification providers (Phase 5).
+- DNS providers beyond Cloudflare and provider-specific commercial CA APIs.
+- PFX import/export and automated Windows certificate-store/IIS deployment.
+- Linux Nginx/Apache/Caddy deployment, post-deployment TLS verification and automatic rollback.
+- Persistent Agent task execution, signed deployment task payloads, local backup/rollback and Agent upgrade.
+- Full RBAC, key rotation workflow, encrypted backup/restore and security acceptance suite.
 
-Do not use 0.1.0 as an unattended production certificate-renewal system. Those capabilities will be delivered in subsequent phases with integration tests and rollback verification.
+Do not treat 0.2.0 as an unattended production renewal/deployment system. ACME integration has compile/unit-test coverage, but live issuance depends on a domain you control, DNS/API authorization, public reachability and the selected CA's account policies. No live certificate was issued during the CI build.
 
 ## Quick start (Windows)
 
 1. Extract the Windows release package.
-2. Start the control center:
+2. Start the control center (HTTP-01 requires inbound TCP port 80 to be available on the public validation path):
 
 ```powershell
-.\sslguard-server.exe --listen 127.0.0.1:8443 --data-dir .\data
+.\sslguard-server.exe --listen 127.0.0.1:8443 --data-dir C:\ProgramData\SSLGuard --http-01-port 80
 ```
 
-3. On first start, copy the administrator bearer token and one-time Agent enrollment token from the console output. Keep both secret.
-4. Open `https://localhost:8443`. The default server certificate is signed by the local SSLGuard CA. For a browser without a trust warning, install `data\agent-ca.crt` into the appropriate trusted root store, or configure a certificate from a trusted CA using `--tls-cert` and `--tls-key`.
+3. On first start, read the administrator bearer token from `admin.token` and the one-time Agent enrollment token from `enrollment.token` in the protected data directory. Keep both secret.
+4. Open `https://localhost:8443`. For remote access, configure a trusted TLS certificate using `--tls-cert` and `--tls-key`, a proper server name and firewall policy.
 5. Enter the administrator token in the web console.
-6. Add a domain to discover its currently presented public certificate.
+6. Add a domain to discover its currently presented public certificate, or use **申请 / 托管新证书** to request a certificate through ACME.
 
-The default listener binds to loopback only. For a remote control center, explicitly configure the listen address, a trusted TLS certificate, firewall policy and server name:
+The default listener binds to loopback only. For a remote control center:
 
 ```powershell
-.\sslguard-server.exe --listen 0.0.0.0:8443 --data-dir C:\ProgramData\SSLGuard --server-names sslguard.example.com --tls-cert C:\certs\fullchain.pem --tls-key C:\certs\privkey.pem
+.\sslguard-server.exe --listen 0.0.0.0:8443 --data-dir C:\ProgramData\SSLGuard --server-names sslguard.example.com --tls-cert C:\certs\fullchain.pem --tls-key C:\certs\privkey.pem --http-01-port 80
 ```
+
+## ACME issuance
+
+### HTTP-01
+
+- The managed domain must resolve publicly to the validation server or a reverse proxy that forwards `/.well-known/acme-challenge/` to SSLGuard.
+- The ACME validation path must be reachable on TCP port 80. A custom `--http-01-port` only changes the local listener; it does not change the CA's required public port. Configure the network/proxy accordingly.
+- Wildcard certificates cannot use HTTP-01.
+
+### DNS-01 (Cloudflare)
+
+- Select DNS-01 and provide a Cloudflare API Token with the minimum required `Zone:Read` and `DNS:Edit` permissions.
+- Wildcard certificates require DNS-01.
+- The token is encrypted in the SSLGuard vault and is not returned by the API.
+
+### Supported CA directory codes
+
+The UI currently exposes Let's Encrypt, Let's Encrypt staging, ZeroSSL, Google Trust Services, Actalis, GlobalSign, DigiCert, Sectigo and SSL.com directory codes. Some CAs require EAB, specific account plans or additional approval. ZeroSSL uses its email-based EAB flow; other CAs that advertise `externalAccountRequired` must be supplied with EAB credentials. CA availability and issuance policy are controlled by the CA, not SSLGuard.
+
+### API endpoints
+
+All management endpoints require `Authorization: Bearer <admin-token>`.
+
+- `POST /api/v1/acme/issue` — create an asynchronous ACME issuance job.
+- `GET /api/v1/managed-certificates` — list managed certificate metadata.
+- `GET /api/v1/managed-certificates/{id}` — read managed certificate metadata.
+- `POST /api/v1/managed-certificates/{id}/renew` — manually trigger renewal.
+- `POST /api/v1/managed-certificates/import` — import PEM certificate and private key.
+- `GET /api/v1/managed-certificates/{id}/download` — download a ZIP containing `fullchain.pem` and `privkey.pem`.
+- `GET /api/v1/jobs/{id}` — poll asynchronous task status.
+
+Example issuance request:
+
+```json
+{
+  "domains": ["example.com", "www.example.com"],
+  "email": "admin@example.com",
+  "ca": "letsencrypt-staging",
+  "challenge": "http-01"
+}
+```
+
+For Cloudflare DNS-01, add `"dnsProvider":"cloudflare"` and `"dnsApiToken":"<token>"`. Never put real credentials in source control, screenshots or support logs.
 
 ## Agent enrollment
 
-For the built-in self-signed control-center certificate, copy the control center CA certificate (`agent-ca.crt`) to the target server through a trusted channel and verify its SHA-256 fingerprint from the server startup log.
+For the built-in self-signed control-center certificate, copy `agent-ca.crt` to the target server through a trusted channel and verify its SHA-256 fingerprint from the server startup log.
 
 ```powershell
 .\sslguard-agent.exe enroll --server https://sslguard.example.com:8443 --token ONE_TIME_TOKEN --name web-01 --server-ca .\agent-ca.crt --data-dir C:\ProgramData\SSLGuard\Agent
 .\sslguard-agent.exe run --config C:\ProgramData\SSLGuard\Agent\agent.json
 ```
 
-When the control center uses a publicly trusted TLS certificate, omit `--server-ca` so the Agent uses the operating system trust store. The Agent client certificate is stored locally with restricted file permissions and is used for mTLS.
-
-The current Agent reports heartbeat and polls an empty task queue. Certificate installation tasks are not yet active in 0.1.0.
+The current Agent reports heartbeat and polls the task endpoint. Production certificate installation tasks are not yet enabled.
 
 ## Linux
 
 ```bash
-./sslguard-server --listen 127.0.0.1:8443 --data-dir ./data
+./sslguard-server --listen 127.0.0.1:8443 --data-dir ./data --http-01-port 80
 ./sslguard-agent enroll --server https://sslguard.example.com:8443 --token ONE_TIME_TOKEN --name linux-web-01 --server-ca ./agent-ca.crt --data-dir /var/lib/sslguard-agent
 ./sslguard-agent run --config /var/lib/sslguard-agent/agent.json
 ```
 
 A systemd unit template is provided under `deployments/systemd/`. Review paths and service-user permissions before enabling it.
 
+## Data protection and backups
+
+- `vault.key` encrypts ACME account keys, managed certificate private keys and DNS credentials. **Back up `vault.key` together with `sslguard.db` and the data directory.** Losing the vault key makes encrypted secrets unrecoverable.
+- Protect backups with encryption and restrict access. Do not copy `vault.key` to the same unprotected location as a database backup.
+- Downloaded ZIP files contain private keys; store and transmit them as secrets and remove temporary copies securely.
+
 ## Build
 
-The GitHub Actions workflow builds Windows AMD64 and Linux AMD64 server and Agent binaries, runs tests and uploads release artifacts. Go 1.25.14 is used in CI. The SQLite driver is pure Go (no CGO dependency).
-
-Local build requires Go 1.25.14 and the dependencies in `go.mod`:
+CI uses Go 1.25.14 and Node 22.16.0. The SQLite driver is pure Go (no CGO dependency).
 
 ```bash
+go mod tidy
 go test ./...
 go vet ./...
-go build -trimpath -o dist/sslguard-server ./cmd/server
-go build -trimpath -o dist/sslguard-agent ./cmd/agent
+cd ui && npm ci && npm run build
 ```
 
 ## Security notes
 
-- Never expose the bootstrap tokens or private keys in logs, screenshots or issue reports.
 - Use a trusted TLS certificate for a remotely accessible control center.
-- Enrollment tokens are one-time; additional tokens can be generated from the authenticated Agent page/API and expire after 15 minutes.
-- Public TLS discovery is read-only. A domain name alone does not grant access to its private key or the server that hosts it.
+- Enrollment tokens are one-time and expire after 15 minutes.
+- A domain name alone only permits read-only discovery of the public certificate; it does not grant access to the private key or hosting server.
 - Private IP probing is disabled by default to reduce SSRF risk.
-- The Agent does not provide arbitrary shell or PowerShell execution.
+- Agent operations are not a general remote shell; arbitrary Shell/PowerShell execution is not provided.
+- The control center's administrator token, Agent CA private key and vault key must be protected.
 
 ## License
 

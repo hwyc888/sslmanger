@@ -1,8 +1,25 @@
-/data/
+# Build outputs
 /dist/
-/ui/node_modules/
-/ui/dist/
 *.exe
 *.test
 *.out
-.env
+
+# Frontend dependencies and transient files
+/ui/node_modules/
+/ui/tsconfig.tsbuildinfo
+
+# Local runtime data and secrets
+/data/
+*.db
+*.db-shm
+*.db-wal
+vault.key
+admin.token
+enrollment.token
+agent.key
+server.key
+
+# Editor / OS files
+.DS_Store
+.idea/
+.vscode/

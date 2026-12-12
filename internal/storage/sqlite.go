@@ -69,6 +69,19 @@ CREATE TABLE IF NOT EXISTS enrollment_tokens (
  id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, expires_at TEXT NOT NULL,
  used_at TEXT, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS acme_accounts (
+ id TEXT PRIMARY KEY, ca_url TEXT NOT NULL, email TEXT NOT NULL, private_key_encrypted BLOB NOT NULL,
+ registration_json BLOB NOT NULL, updated_at TEXT NOT NULL, UNIQUE(ca_url,email)
+);
+CREATE TABLE IF NOT EXISTS managed_certificates (
+ id TEXT PRIMARY KEY, domains_json TEXT NOT NULL, ca TEXT NOT NULL, email TEXT NOT NULL,
+ challenge TEXT NOT NULL, dns_provider TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL, issuer TEXT NOT NULL,
+ serial_number TEXT NOT NULL, fingerprint_sha256 TEXT NOT NULL, not_before TEXT NOT NULL, not_after TEXT NOT NULL,
+ status TEXT NOT NULL, last_issued_at TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ certificate_pem BLOB NOT NULL, issuer_pem BLOB NOT NULL, private_key_encrypted BLOB NOT NULL,
+ dns_credential_encrypted BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_managed_certificates_expiry ON managed_certificates(not_after);
 `)
 	return err
 }

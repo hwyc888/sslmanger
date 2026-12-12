@@ -1,0 +1,565 @@
+package acme
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"net/url"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-acme/lego/v5/acme"
+	"github.com/go-acme/lego/v5/certcrypto"
+	"github.com/go-acme/lego/v5/certificate"
+	"github.com/go-acme/lego/v5/challenge/http01"
+	lego "github.com/go-acme/lego/v5/lego"
+	"github.com/go-acme/lego/v5/providers/dns/cloudflare"
+	"github.com/go-acme/lego/v5/registration"
+	"github.com/go-acme/lego/v5/registration/zerossl"
+	"software.sslmate.com/src/go-pkcs12"
+
+	"github.com/hwyc888/sslmanger/internal/domain"
+	"github.com/hwyc888/sslmanger/internal/security"
+	"github.com/hwyc888/sslmanger/internal/storage"
+)
+
+type Service struct {
+	store      *storage.Store
+	vault      *security.Vault
+	http01Port int
+	issueMu    sync.Mutex
+}
+
+type IssueRequest struct {
+	Domains     []string `json:"domains"`
+	Email       string   `json:"email"`
+	CA          string   `json:"ca"`
+	Challenge   string   `json:"challenge"`
+	DNSProvider string   `json:"dnsProvider,omitempty"`
+	DNSAPIToken string   `json:"dnsApiToken,omitempty"`
+	EABKid      string   `json:"eabKid,omitempty"`
+	EABHMAC     string   `json:"eabHmacKey,omitempty"`
+}
+
+type ImportRequest struct {
+	Domains        []string `json:"domains"`
+	CertificatePEM string   `json:"certificatePem"`
+	PrivateKeyPEM  string   `json:"privateKeyPem"`
+	IssuerPEM      string   `json:"issuerPem,omitempty"`
+	PFXBase64      string   `json:"pfxBase64,omitempty"`
+	PFXPassword    string   `json:"pfxPassword,omitempty"`
+}
+
+type Bundle struct {
+	CertificatePEM []byte
+	PrivateKeyPEM  []byte
+}
+
+type acmeUser struct {
+	email        string
+	registration *acme.ExtendedAccount
+	privateKey   *ecdsa.PrivateKey
+}
+
+func (u *acmeUser) GetEmail() string                       { return u.email }
+func (u *acmeUser) GetRegistration() *acme.ExtendedAccount { return u.registration }
+func (u *acmeUser) GetPrivateKey() crypto.Signer           { return u.privateKey }
+
+// New creates the certificate issuance service. HTTP-01 binds the configured
+// port only while the ACME challenge is active; DNS-01 does not need inbound ports.
+func New(store *storage.Store, vault *security.Vault, http01Port int) *Service {
+	if http01Port <= 0 || http01Port > 65535 {
+		http01Port = 80
+	}
+	return &Service{store: store, vault: vault, http01Port: http01Port}
+}
+
+func (s *Service) Issue(ctx context.Context, req IssueRequest) (domain.ManagedCertificate, error) {
+	return s.issue(ctx, req, nil)
+}
+
+func (s *Service) Renew(ctx context.Context, id string) (domain.ManagedCertificate, error) {
+	existing, err := s.store.GetManagedCertificate(id)
+	if err != nil {
+		return domain.ManagedCertificate{}, err
+	}
+	if existing.CA == "manual" {
+		return domain.ManagedCertificate{}, errors.New("manually imported certificates cannot be renewed by ACME")
+	}
+	dnsToken := ""
+	if len(existing.DNSCredentialEncrypted) > 0 {
+		dnsTokenBytes, decryptErr := s.vault.Decrypt(dnsCredentialPurpose(existing.ID), existing.DNSCredentialEncrypted)
+		if decryptErr != nil {
+			return domain.ManagedCertificate{}, fmt.Errorf("decrypt DNS credential: %w", decryptErr)
+		}
+		dnsToken = string(dnsTokenBytes)
+	}
+	req := IssueRequest{Domains: existing.Domains, Email: existing.Email, CA: existing.CA, Challenge: existing.Challenge, DNSProvider: existing.DNSProvider, DNSAPIToken: dnsToken}
+	return s.issue(ctx, req, &existing)
+}
+
+func (s *Service) Import(ctx context.Context, req ImportRequest) (domain.ManagedCertificate, error) {
+	if req.PFXBase64 != "" {
+		return s.importPFX(ctx, req)
+	}
+	if len(req.CertificatePEM) == 0 || len(req.PrivateKeyPEM) == 0 {
+		return domain.ManagedCertificate{}, errors.New("certificatePem and privateKeyPem are required")
+	}
+	domains, err := normalizeDomains(req.Domains)
+	if err != nil {
+		return domain.ManagedCertificate{}, err
+	}
+	leaf, err := certcrypto.ParsePEMCertificate([]byte(req.CertificatePEM))
+	if err != nil {
+		return domain.ManagedCertificate{}, fmt.Errorf("parse certificate: %w", err)
+	}
+	if err = validateDomains(leaf, domains); err != nil {
+		return domain.ManagedCertificate{}, err
+	}
+	if now := time.Now().UTC(); now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
+		return domain.ManagedCertificate{}, errors.New("imported certificate is not currently valid")
+	}
+	if err = validateKeyPair(leaf, []byte(req.PrivateKeyPEM)); err != nil {
+		return domain.ManagedCertificate{}, err
+	}
+	now := time.Now().UTC()
+	id, err := security.NewID()
+	if err != nil {
+		return domain.ManagedCertificate{}, err
+	}
+	keyEncrypted, err := s.vault.Encrypt(privateKeyPurpose(id), []byte(req.PrivateKeyPEM))
+	if err != nil {
+		return domain.ManagedCertificate{}, err
+	}
+	issuer := []byte(req.IssuerPEM)
+	if len(issuer) == 0 {
+		issuer = []byte(req.CertificatePEM)
+	}
+	cert := domain.ManagedCertificate{
+		ID: id, Domains: domains, CA: "manual", Challenge: "manual", Subject: leaf.Subject.String(),
+		Issuer: leaf.Issuer.String(), SerialNumber: leaf.SerialNumber.Text(16),
+		FingerprintSHA256: fingerprint(leaf), NotBefore: leaf.NotBefore.UTC(), NotAfter: leaf.NotAfter.UTC(),
+		Status: "active", LastIssuedAt: now, CreatedAt: now, UpdatedAt: now,
+		CertificatePEM: []byte(req.CertificatePEM), IssuerPEM: issuer, PrivateKeyEncrypted: keyEncrypted, DNSCredentialEncrypted: []byte{},
+	}
+	if len(cert.IssuerPEM) == 0 {
+		cert.IssuerPEM = []byte{}
+	}
+	if err = s.store.SaveManagedCertificate(cert); err != nil {
+		return domain.ManagedCertificate{}, err
+	}
+	return cert, nil
+}
+
+func (s *Service) GetBundle(id string) (Bundle, error) {
+	cert, err := s.store.GetManagedCertificate(id)
+	if err != nil {
+		return Bundle{}, err
+	}
+	key, err := s.vault.Decrypt(privateKeyPurpose(id), cert.PrivateKeyEncrypted)
+	if err != nil {
+		return Bundle{}, fmt.Errorf("decrypt certificate private key: %w", err)
+	}
+	return Bundle{CertificatePEM: cert.CertificatePEM, PrivateKeyPEM: key}, nil
+}
+
+func (s *Service) issue(ctx context.Context, req IssueRequest, existing *domain.ManagedCertificate) (domain.ManagedCertificate, error) {
+	s.issueMu.Lock()
+	defer s.issueMu.Unlock()
+
+	domains, err := normalizeDomains(req.Domains)
+	if err != nil {
+		return domain.ManagedCertificate{}, err
+	}
+	email := strings.TrimSpace(req.Email)
+	if !strings.Contains(email, "@") || len(email) > 254 {
+		return domain.ManagedCertificate{}, errors.New("a valid contact email is required")
+	}
+	caCode := strings.ToLower(strings.TrimSpace(req.CA))
+	if caCode == "" {
+		caCode = lego.CodeLetsEncrypt
+	}
+	caURL, err := lego.GetDirectoryURL(caCode)
+	if err != nil {
+		return domain.ManagedCertificate{}, err
+	}
+	parsedCA, err := url.Parse(caURL)
+	if err != nil || parsedCA.Scheme != "https" || parsedCA.Host == "" {
+		return domain.ManagedCertificate{}, errors.New("ACME directory must use HTTPS")
+	}
+	challengeType := strings.ToLower(strings.TrimSpace(req.Challenge))
+	if challengeType == "" {
+		challengeType = "http-01"
+	}
+	if challengeType != "http-01" && challengeType != "dns-01" {
+		return domain.ManagedCertificate{}, errors.New("challenge must be http-01 or dns-01")
+	}
+	for _, name := range domains {
+		if strings.HasPrefix(name, "*.") && challengeType != "dns-01" {
+			return domain.ManagedCertificate{}, errors.New("wildcard certificates require DNS-01 validation")
+		}
+	}
+	if challengeType == "dns-01" {
+		if strings.ToLower(strings.TrimSpace(req.DNSProvider)) != "cloudflare" {
+			return domain.ManagedCertificate{}, errors.New("DNS-01 currently requires the Cloudflare provider")
+		}
+		if req.DNSAPIToken == "" && (existing == nil || len(existing.DNSCredentialEncrypted) == 0) {
+			return domain.ManagedCertificate{}, errors.New("Cloudflare DNS API token is required")
+		}
+	}
+
+	var account *acmeUser
+	stored, getErr := s.store.GetACMEAccount(caURL, email)
+	if getErr == nil {
+		keyPEM, decryptErr := s.vault.Decrypt(accountKeyPurpose(caURL, email), stored.PrivateKeyEncrypted)
+		if decryptErr != nil {
+			return domain.ManagedCertificate{}, fmt.Errorf("decrypt ACME account key: %w", decryptErr)
+		}
+		parsedKey, parseErr := certcrypto.ParsePEMPrivateKey(keyPEM)
+		if parseErr != nil {
+			return domain.ManagedCertificate{}, fmt.Errorf("parse ACME account key: %w", parseErr)
+		}
+		key, ok := parsedKey.(*ecdsa.PrivateKey)
+		if !ok {
+			return domain.ManagedCertificate{}, errors.New("unsupported ACME account key type")
+		}
+		var registration acme.ExtendedAccount
+		if err = json.Unmarshal(stored.RegistrationJSON, &registration); err != nil {
+			return domain.ManagedCertificate{}, fmt.Errorf("decode ACME account registration: %w", err)
+		}
+		account = &acmeUser{email: email, registration: &registration, privateKey: key}
+	} else if errors.Is(getErr, sql.ErrNoRows) {
+		key, keyErr := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if keyErr != nil {
+			return domain.ManagedCertificate{}, fmt.Errorf("generate ACME account key: %w", keyErr)
+		}
+		account = &acmeUser{email: email, privateKey: key}
+	} else {
+		return domain.ManagedCertificate{}, getErr
+	}
+
+	config := lego.NewConfig(account)
+	config.CADirURL = caURL
+	client, err := lego.NewClient(config)
+	if err != nil {
+		return domain.ManagedCertificate{}, fmt.Errorf("create ACME client: %w", err)
+	}
+	if account.registration == nil {
+		account.registration, err = s.registerAccount(ctx, client, account, caCode, req)
+		if err != nil {
+			return domain.ManagedCertificate{}, fmt.Errorf("register ACME account: %w", err)
+		}
+		keyDER, marshalErr := x509.MarshalPKCS8PrivateKey(account.privateKey)
+		if marshalErr != nil {
+			return domain.ManagedCertificate{}, marshalErr
+		}
+		keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+		keyEncrypted, encryptErr := s.vault.Encrypt(accountKeyPurpose(caURL, email), keyPEM)
+		if encryptErr != nil {
+			return domain.ManagedCertificate{}, encryptErr
+		}
+		registrationJSON, marshalErr := json.Marshal(account.registration)
+		if marshalErr != nil {
+			return domain.ManagedCertificate{}, marshalErr
+		}
+		if err = s.store.SaveACMEAccount(domain.ACMEAccount{CAURL: caURL, Email: email, PrivateKeyEncrypted: keyEncrypted, RegistrationJSON: registrationJSON, UpdatedAt: time.Now().UTC()}); err != nil {
+			return domain.ManagedCertificate{}, fmt.Errorf("save ACME account: %w", err)
+		}
+	}
+
+	if challengeType == "http-01" {
+		if err = client.Challenge.SetHTTP01Provider(http01.NewProviderServer("", fmt.Sprintf("%d", s.http01Port))); err != nil {
+			return domain.ManagedCertificate{}, fmt.Errorf("configure HTTP-01 provider: %w", err)
+		}
+	} else {
+		token := req.DNSAPIToken
+		if token == "" && existing != nil {
+			decrypted, decryptErr := s.vault.Decrypt(dnsCredentialPurpose(existing.ID), existing.DNSCredentialEncrypted)
+			if decryptErr != nil {
+				return domain.ManagedCertificate{}, fmt.Errorf("decrypt DNS credential: %w", decryptErr)
+			}
+			token = string(decrypted)
+		}
+		cfConfig := cloudflare.NewDefaultConfig()
+		cfConfig.AuthToken = token
+		provider, providerErr := cloudflare.NewDNSProviderConfig(cfConfig)
+		if providerErr != nil {
+			return domain.ManagedCertificate{}, fmt.Errorf("configure Cloudflare DNS provider: %w", providerErr)
+		}
+		if err = client.Challenge.SetDNS01Provider(provider); err != nil {
+			return domain.ManagedCertificate{}, fmt.Errorf("configure DNS-01 provider: %w", err)
+		}
+	}
+
+	obtain := certificate.ObtainRequest{Domains: domains, Bundle: true, KeyType: certcrypto.EC256}
+	if existing != nil {
+		oldKeyPEM, decryptErr := s.vault.Decrypt(privateKeyPurpose(existing.ID), existing.PrivateKeyEncrypted)
+		if decryptErr != nil {
+			return domain.ManagedCertificate{}, fmt.Errorf("decrypt existing certificate key: %w", decryptErr)
+		}
+		oldKey, parseErr := certcrypto.ParsePEMPrivateKey(oldKeyPEM)
+		if parseErr != nil {
+			return domain.ManagedCertificate{}, fmt.Errorf("parse existing certificate key: %w", parseErr)
+		}
+		obtain.PrivateKey = oldKey
+	}
+	resource, err := client.Certificate.Obtain(ctx, obtain)
+	if err != nil {
+		return domain.ManagedCertificate{}, fmt.Errorf("ACME certificate issuance failed: %w", err)
+	}
+	leaf, err := certcrypto.ParsePEMCertificate(resource.Certificate)
+	if err != nil {
+		return domain.ManagedCertificate{}, fmt.Errorf("parse issued certificate: %w", err)
+	}
+	if err = validateDomains(leaf, domains); err != nil {
+		return domain.ManagedCertificate{}, err
+	}
+	if err = validateKeyPair(leaf, resource.PrivateKey); err != nil {
+		return domain.ManagedCertificate{}, err
+	}
+	if shouldVerifyIssuedChain(caCode) {
+		if err = verifyChain(resource.Certificate, resource.IssuerCertificate); err != nil {
+			return domain.ManagedCertificate{}, fmt.Errorf("issued certificate chain validation failed: %w", err)
+		}
+	}
+	if time.Now().UTC().Before(leaf.NotBefore) || !time.Now().UTC().Before(leaf.NotAfter) {
+		return domain.ManagedCertificate{}, errors.New("issued certificate is not currently valid")
+	}
+
+	id := ""
+	created := time.Now().UTC()
+	if existing != nil {
+		id = existing.ID
+		created = existing.CreatedAt
+	} else {
+		id, err = security.NewID()
+		if err != nil {
+			return domain.ManagedCertificate{}, err
+		}
+	}
+	keyEncrypted, err := s.vault.Encrypt(privateKeyPurpose(id), resource.PrivateKey)
+	if err != nil {
+		return domain.ManagedCertificate{}, err
+	}
+	var dnsEncrypted = []byte{}
+	dnsProvider := ""
+	if challengeType == "dns-01" {
+		dnsProvider = "cloudflare"
+		token := req.DNSAPIToken
+		if token == "" && existing != nil {
+			plain, decryptErr := s.vault.Decrypt(dnsCredentialPurpose(existing.ID), existing.DNSCredentialEncrypted)
+			if decryptErr != nil {
+				return domain.ManagedCertificate{}, decryptErr
+			}
+			token = string(plain)
+		}
+		dnsEncrypted, err = s.vault.Encrypt(dnsCredentialPurpose(id), []byte(token))
+		if err != nil {
+			return domain.ManagedCertificate{}, err
+		}
+	}
+	now := time.Now().UTC()
+	cert := domain.ManagedCertificate{
+		ID: id, Domains: domains, CA: caCode, Email: email, Challenge: challengeType, DNSProvider: dnsProvider,
+		Subject: leaf.Subject.String(), Issuer: leaf.Issuer.String(), SerialNumber: leaf.SerialNumber.Text(16),
+		FingerprintSHA256: fingerprint(leaf), NotBefore: leaf.NotBefore.UTC(), NotAfter: leaf.NotAfter.UTC(),
+		Status: "active", LastIssuedAt: now, CreatedAt: created, UpdatedAt: now,
+		CertificatePEM: resource.Certificate, IssuerPEM: resource.IssuerCertificate,
+		PrivateKeyEncrypted: keyEncrypted, DNSCredentialEncrypted: dnsEncrypted,
+	}
+	if len(cert.IssuerPEM) == 0 {
+		cert.IssuerPEM = []byte{}
+	}
+	if err = s.store.SaveManagedCertificate(cert); err != nil {
+		return domain.ManagedCertificate{}, fmt.Errorf("save issued certificate: %w", err)
+	}
+	return cert, nil
+}
+
+func (s *Service) registerAccount(ctx context.Context, client *lego.Client, account *acmeUser, caCode string, req IssueRequest) (*acme.ExtendedAccount, error) {
+	metadata := client.GetServerMetadata()
+	if caCode == lego.CodeZeroSSL {
+		eab, err := zerossl.NewClient().GenerateEABFromEmail(ctx, account.email)
+		if err != nil {
+			return nil, fmt.Errorf("generate ZeroSSL EAB: %w", err)
+		}
+		return client.Registration.RegisterWithExternalAccountBinding(ctx, registration.RegisterEABOptions{
+			TermsOfServiceAgreed: true, Kid: eab.Kid, HmacEncoded: eab.HmacKey,
+		})
+	}
+	if metadata.ExternalAccountRequired {
+		if req.EABKid == "" || req.EABHMAC == "" {
+			return nil, errors.New("this CA requires external account binding; provide eabKid and eabHmacKey")
+		}
+		return client.Registration.RegisterWithExternalAccountBinding(ctx, registration.RegisterEABOptions{
+			TermsOfServiceAgreed: true, Kid: req.EABKid, HmacEncoded: req.EABHMAC,
+		})
+	}
+	return client.Registration.Register(ctx, registration.RegisterOptions{TermsOfServiceAgreed: true})
+}
+
+func shouldVerifyIssuedChain(caCode string) bool {
+	return caCode != lego.CodeLetsEncryptStaging && caCode != lego.CodeGoogleTrustStaging
+}
+
+func normalizeDomains(values []string) ([]string, error) {
+	if len(values) == 0 || len(values) > 100 {
+		return nil, errors.New("between 1 and 100 domains are required")
+	}
+	seen := make(map[string]struct{}, len(values))
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		domainName := strings.ToLower(strings.TrimSpace(value))
+		if strings.HasPrefix(domainName, "*.") {
+			remainder, err := domain.NormalizeHostname(strings.TrimPrefix(domainName, "*."))
+			if err != nil || !strings.Contains(remainder, ".") {
+				return nil, fmt.Errorf("invalid wildcard domain %q", value)
+			}
+			domainName = "*." + remainder
+		} else {
+			var err error
+			domainName, err = domain.NormalizeHostname(domainName)
+			if err != nil || !strings.Contains(domainName, ".") {
+				return nil, fmt.Errorf("invalid domain %q", value)
+			}
+		}
+		if _, exists := seen[domainName]; exists {
+			continue
+		}
+		seen[domainName] = struct{}{}
+		result = append(result, domainName)
+	}
+	sort.Strings(result)
+	return result, nil
+}
+
+func validateDomains(cert *x509.Certificate, domains []string) error {
+	for _, requested := range domains {
+		if strings.HasPrefix(requested, "*.") {
+			found := false
+			for _, san := range cert.DNSNames {
+				if strings.EqualFold(san, requested) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return fmt.Errorf("issued certificate is missing requested SAN %q", requested)
+			}
+			continue
+		}
+		if err := cert.VerifyHostname(requested); err != nil {
+			return fmt.Errorf("issued certificate does not cover %q: %w", requested, err)
+		}
+	}
+	return nil
+}
+
+func validateKeyPair(cert *x509.Certificate, keyPEM []byte) error {
+	key, err := certcrypto.ParsePEMPrivateKey(keyPEM)
+	if err != nil {
+		return fmt.Errorf("parse certificate private key: %w", err)
+	}
+	certPublic, err := x509.MarshalPKIXPublicKey(cert.PublicKey)
+	if err != nil {
+		return err
+	}
+	keyPublic, err := x509.MarshalPKIXPublicKey(key.Public())
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(certPublic, keyPublic) {
+		return errors.New("certificate and private key do not match")
+	}
+	return nil
+}
+
+func fingerprint(cert *x509.Certificate) string {
+	sum := sha256.Sum256(cert.Raw)
+	return strings.ToUpper(hex.EncodeToString(sum[:]))
+}
+
+func accountKeyPurpose(caURL, email string) string { return "acme-account-key:" + caURL + ":" + email }
+func privateKeyPurpose(id string) string           { return "managed-certificate-key:" + id }
+func dnsCredentialPurpose(id string) string        { return "managed-certificate-dns:" + id }
+
+func verifyChain(certificatePEM, issuerPEM []byte) error {
+	certificates, err := certcrypto.ParsePEMBundle(certificatePEM)
+	if err != nil {
+		return err
+	}
+	roots, err := x509.SystemCertPool()
+	if err != nil || roots == nil {
+		roots = x509.NewCertPool()
+	}
+	intermediates := x509.NewCertPool()
+	for _, cert := range certificates[1:] {
+		intermediates.AddCert(cert)
+	}
+	if len(issuerPEM) > 0 {
+		issuers, parseErr := certcrypto.ParsePEMBundle(issuerPEM)
+		if parseErr == nil {
+			for _, issuer := range issuers {
+				intermediates.AddCert(issuer)
+			}
+		}
+	}
+	_, err = certificates[0].Verify(x509.VerifyOptions{
+		Roots: roots, Intermediates: intermediates,
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	})
+	return err
+}
+
+func (s *Service) importPFX(ctx context.Context, req ImportRequest) (domain.ManagedCertificate, error) {
+	pfxData, err := base64.StdEncoding.DecodeString(req.PFXBase64)
+	if err != nil {
+		return domain.ManagedCertificate{}, fmt.Errorf("decode PFX base64: %w", err)
+	}
+	if len(pfxData) == 0 || len(pfxData) > 2*1024*1024 {
+		return domain.ManagedCertificate{}, errors.New("PFX file must be between 1 byte and 2 MiB")
+	}
+	privateKey, leaf, chain, err := pkcs12.DecodeChain(pfxData, req.PFXPassword)
+	if err != nil {
+		return domain.ManagedCertificate{}, fmt.Errorf("decode PFX: %w", err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(privateKey)
+	if err != nil {
+		return domain.ManagedCertificate{}, fmt.Errorf("encode PFX private key: %w", err)
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+	var fullchainPEM bytes.Buffer
+	if err = pem.Encode(&fullchainPEM, &pem.Block{Type: "CERTIFICATE", Bytes: leaf.Raw}); err != nil {
+		return domain.ManagedCertificate{}, err
+	}
+	var issuerPEM bytes.Buffer
+	for _, issuer := range chain {
+		block := &pem.Block{Type: "CERTIFICATE", Bytes: issuer.Raw}
+		if err = pem.Encode(&issuerPEM, block); err != nil {
+			return domain.ManagedCertificate{}, err
+		}
+		if err = pem.Encode(&fullchainPEM, block); err != nil {
+			return domain.ManagedCertificate{}, err
+		}
+	}
+	req.CertificatePEM = fullchainPEM.String()
+	req.PrivateKeyPEM = string(keyPEM)
+	req.IssuerPEM = issuerPEM.String()
+	req.PFXBase64 = ""
+	req.PFXPassword = ""
+	return s.Import(ctx, req)
+}
