@@ -317,7 +317,7 @@ func scanAgentTask(row rowScanner) (domain.AgentTask, error) {
 	var completed sql.NullString
 	if err := row.Scan(
 		&task.ID, &task.AgentID, &task.Kind, &payload, &task.Status, &task.Attempts, &task.MaxAttempts,
-		&task.LeaseToken, &leaseExpires, &result, &task.Error, &created, &updated, &completed, &task.RetryOf,, &task.RetriedBy,
+		&task.LeaseToken, &leaseExpires, &result, &task.Error, &created, &updated, &completed, &task.RetryOf, &task.RetriedBy,
 	); err != nil {
 		return task, err
 	}
