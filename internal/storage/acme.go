@@ -198,20 +198,24 @@ func (s *Store) ListManagedCertificates() ([]domain.ManagedCertificate, error) {
 	return items, nil
 }
 
-func (s *Store) ListACMEAccounts() ([]domain.ACMEAccount, error) {
-	rows, err := s.db.Query(`SELECT id,ca_url,email,private_key_encrypted,registration_json,updated_at FROM acme_accounts ORDER BY ca_url,email`)
+type ACMEAccountSecret struct {
+	CAURL               string
+	Email               string
+	PrivateKeyEncrypted []byte
+}
+
+func (s *Store) ListACMEAccounts() ([]ACMEAccountSecret, error) {
+	rows, err := s.db.Query(`SELECT ca_url,email,private_key_encrypted FROM acme_accounts ORDER BY ca_url,email`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := make([]domain.ACMEAccount, 0)
+	items := make([]ACMEAccountSecret, 0)
 	for rows.Next() {
-		var account domain.ACMEAccount
-		var updated string
-		if err := rows.Scan(&account.ID, &account.CAURL, &account.Email, &account.PrivateKeyEncrypted, &account.RegistrationJSON, &updated); err != nil {
+		var account ACMEAccountSecret
+		if err := rows.Scan(&account.CAURL, &account.Email, &account.PrivateKeyEncrypted); err != nil {
 			return nil, err
 		}
-		account.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
 		items = append(items, account)
 	}
 	return items, rows.Err()
