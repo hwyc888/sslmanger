@@ -104,7 +104,17 @@ func Create(dataDir, outputPath string, passphrase []byte) error {
 		return fmt.Errorf("open database: %w", err)
 	}
 	if err = store.IntegrityCheck(); err == nil {
-		err = store.BackupTo(filepath.Join(tempDir, "sslguard.db"))
+		var vault *security.Vault
+		vault, err = security.NewVault(dataDir)
+		if err == nil {
+			err = acme.New(store, vault, 80).ValidateStoredSecrets()
+		}
+		if err == nil {
+			_, err = notifications.New(store, vault).GetSettings()
+		}
+		if err == nil {
+			err = store.BackupTo(filepath.Join(tempDir, "sslguard.db"))
+		}
 	}
 	closeErr := store.Close()
 	if err != nil {
