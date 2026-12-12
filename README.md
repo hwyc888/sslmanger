@@ -4,7 +4,7 @@ SSLGuard is an independent SSL/TLS certificate management control center for Win
 
 ## Current release status
 
-**Release: 0.5.0 — PEM/PFX commercial certificate import, managed version history, dashboard expiry alerts and Linux Nginx deployment. This is not yet the complete V1.0 product.**
+**Release: 0.6.0 — commercial certificate management, scheduled ACME renewal, optional Nginx auto-deployment and SMTP/Webhook notifications. This is not yet the complete V1.0 product.**
 
 Implemented:
 
@@ -21,19 +21,22 @@ Implemented:
 - PEM/CRT/KEY and PFX/P12 certificate import with domain, validity and certificate/private-key matching checks; optional issuer-chain parsing.
 - Managed certificate version snapshots on replacement and ACME renewal, with an authenticated history endpoint and UI.
 - Dashboard expiry warnings for managed certificates within 30 days of expiration.
+- Opt-in automatic ACME renewal scheduler with persistent SQLite leases, configurable 1–90 day renewal window, bounded exponential backoff and renewal job records.
+- Optional Nginx auto-deployment after successful scheduled renewal when a Linux Agent target is explicitly configured.
+- SMTP STARTTLS and HTTPS Webhook notification channels; notification credentials are encrypted by the local Vault, events are deduplicated and failed deliveries are retried.
 - Managed certificate metadata, manual renewal endpoint, and authenticated ZIP download containing `fullchain.pem` and `privkey.pem`.
 - Windows AMD64 and Linux AMD64 CI builds, Go tests, `go vet`, and UI production build.
 
 Not yet implemented or not yet production-verified:
 
-- Scheduled unattended renewal, retry/backoff policy and email/webhook notification providers (Phase 5). Dashboard expiry warnings are available; proactive delivery while the console is closed is not implemented.
+- Commercial CA vendor-specific API purchase/renewal adapters; manual commercial certificates remain manually renewed and re-imported.
 - DNS providers beyond Cloudflare and provider-specific commercial CA APIs (vendor adapter design is documented but not connected to a CA yet).
 - PFX import/export and automated Windows certificate-store/IIS deployment.
 - Apache/Caddy deployment and broader Nginx configuration automation (Nginx virtual-host configuration is still prepared manually).
 - Signed deployment task payloads and Agent upgrade.
 - Full RBAC, key rotation workflow, encrypted backup/restore and security acceptance suite.
 
-Do not treat 0.5.0 as a complete unattended production renewal/deployment system. The first Nginx flow has CI coverage but still requires acceptance on a real Linux host with Nginx installed, a configured virtual host and a production-trusted certificate. Scheduled renewal, notifications and other web-server integrations remain incomplete. ACME integration has compile/unit-test coverage, but live issuance depends on a domain you control, DNS/API authorization, public reachability and the selected CA's account policies. No live certificate was issued during the CI build.
+Do not treat 0.6.0 as a complete unattended production renewal/deployment system. The first Nginx flow has CI coverage but still requires acceptance on a real Linux host with Nginx installed, a configured virtual host and a production-trusted certificate. Live production ACME renewal and SMTP/Webhook delivery still require acceptance using the operator's real CA account, mail server or webhook endpoint. Commercial CA vendor-specific API purchase/renewal remains unimplemented. ACME integration has compile/unit-test coverage, but live issuance depends on a domain you control, DNS/API authorization, public reachability and the selected CA's account policies. No live certificate was issued during the CI build.
 
 ## Quick start (Windows)
 
@@ -83,6 +86,10 @@ All management endpoints require `Authorization: Bearer <admin-token>`.
 - `POST /api/v1/managed-certificates/{id}/renew` — manually trigger renewal.
 - `POST /api/v1/managed-certificates/import` — import PEM certificate/private key or PFX/P12; optional `replaceId` replaces the same managed domain asset and archives the previous version.
 - `GET /api/v1/managed-certificates/{id}/versions` — list archived certificate-version metadata.
+- `GET /api/v1/renewal-policies` and `PUT /api/v1/managed-certificates/{id}/renewal-policy` — view and configure opt-in ACME renewal and optional Nginx auto-deployment.
+- `GET/PUT /api/v1/notifications/settings`, `POST /api/v1/notifications/test` and `GET /api/v1/notifications/events` — configure and inspect SMTP/Webhook delivery.
+- `GET /api/v1/renewal-policies` and `PUT /api/v1/managed-certificates/{id}/renewal-policy` — view and configure opt-in ACME renewal and optional Nginx auto-deployment.
+- `GET/PUT /api/v1/notifications/settings`, `POST /api/v1/notifications/test` and `GET /api/v1/notifications/events` — configure and inspect SMTP/Webhook delivery.
 - `GET /api/v1/managed-certificates/{id}/download` — download a ZIP containing `fullchain.pem` and `privkey.pem`.
 - `GET /api/v1/jobs/{id}` — poll asynchronous task status.
 - `POST /api/v1/agents/{id}/tasks` — queue the allowlisted `agent.ping` task.
@@ -104,6 +111,8 @@ Example issuance request:
 ```
 
 For Cloudflare DNS-01, add `"dnsProvider":"cloudflare"` and `"dnsApiToken":"<token>"`. Never put real credentials in source control, screenshots or support logs.
+
+See [Automation and notifications](docs/AUTOMATION_AND_NOTIFICATIONS.md) for renewal scheduling, retry behavior, SMTP and Webhook configuration.
 
 ## Agent enrollment
 

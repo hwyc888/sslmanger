@@ -116,6 +116,48 @@ CREATE TABLE IF NOT EXISTS managed_certificate_versions (
 );
 CREATE INDEX IF NOT EXISTS idx_managed_certificate_versions_certificate
  ON managed_certificate_versions(certificate_id,version_number DESC);
+
+CREATE TABLE IF NOT EXISTS certificate_renewal_policies (
+ certificate_id TEXT PRIMARY KEY REFERENCES managed_certificates(id) ON DELETE CASCADE,
+ enabled INTEGER NOT NULL DEFAULT 0,
+ renew_before_days INTEGER NOT NULL DEFAULT 30 CHECK(renew_before_days BETWEEN 1 AND 90),
+ auto_deploy INTEGER NOT NULL DEFAULT 0,
+ agent_id TEXT NOT NULL DEFAULT '',
+ server_name TEXT NOT NULL DEFAULT '',
+ verify_address TEXT NOT NULL DEFAULT '127.0.0.1',
+ verify_port INTEGER NOT NULL DEFAULT 443,
+ consecutive_failures INTEGER NOT NULL DEFAULT 0,
+ next_attempt_at TEXT NOT NULL DEFAULT '',
+ last_attempt_at TEXT NOT NULL DEFAULT '',
+ last_success_at TEXT NOT NULL DEFAULT '',
+ last_error TEXT NOT NULL DEFAULT '',
+ lease_until TEXT NOT NULL DEFAULT '',
+ updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_renewal_policy_enabled ON certificate_renewal_policies(enabled,next_attempt_at,lease_until);
+
+CREATE TABLE IF NOT EXISTS notification_settings (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ config_encrypted BLOB NOT NULL,
+ updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS notification_events (
+ id TEXT PRIMARY KEY,
+ certificate_id TEXT NOT NULL REFERENCES managed_certificates(id) ON DELETE CASCADE,
+ fingerprint_sha256 TEXT NOT NULL,
+ event_key TEXT NOT NULL,
+ event_type TEXT NOT NULL,
+ payload_json TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('pending','sending','sent','failed')),
+ attempts INTEGER NOT NULL DEFAULT 0,
+ next_attempt_at TEXT NOT NULL,
+ last_error TEXT NOT NULL DEFAULT '',
+ lease_until TEXT NOT NULL DEFAULT '',
+ created_at TEXT NOT NULL,
+ sent_at TEXT,
+ UNIQUE(certificate_id,fingerprint_sha256,event_key)
+);
+CREATE INDEX IF NOT EXISTS idx_notification_events_pending ON notification_events(status,next_attempt_at,created_at);
 `)
 	return err
 }

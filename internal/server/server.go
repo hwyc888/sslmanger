@@ -9,6 +9,7 @@ import (
 	"github.com/hwyc888/sslmanger/internal/certprobe"
 
 	"github.com/hwyc888/sslmanger/internal/security"
+	"github.com/hwyc888/sslmanger/internal/notifications"
 	"github.com/hwyc888/sslmanger/internal/storage"
 	"github.com/hwyc888/sslmanger/internal/webui"
 )
@@ -22,6 +23,7 @@ type Server struct {
 	allowPrivateProbe   bool
 	version             string
 	acmeService         *acme.Service
+	notificationService *notifications.Service
 }
 
 func New(store *storage.Store, adminToken, enrollmentToken, enrollmentTokenPath string, ca *security.Authority, allowPrivateProbe bool, version string) *Server {
@@ -29,6 +31,8 @@ func New(store *storage.Store, adminToken, enrollmentToken, enrollmentTokenPath 
 }
 
 func (s *Server) SetACMEService(service *acme.Service) { s.acmeService = service }
+
+func (s *Server) SetNotificationService(service *notifications.Service) { s.notificationService = service }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -61,6 +65,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/managed-certificates", s.requireAdmin(http.HandlerFunc(s.handleListManagedCertificates)))
 	mux.Handle("GET /api/v1/managed-certificates/{id}", s.requireAdmin(http.HandlerFunc(s.handleGetManagedCertificate)))
 	mux.Handle("GET /api/v1/managed-certificates/{id}/versions", s.requireAdmin(http.HandlerFunc(s.handleListManagedCertificateVersions)))
+
+	mux.Handle("GET /api/v1/renewal-policies", s.requireAdmin(http.HandlerFunc(s.handleListRenewalPolicies)))
+	mux.Handle("PUT /api/v1/managed-certificates/{id}/renewal-policy", s.requireAdmin(http.HandlerFunc(s.handleSaveRenewalPolicy)))
+	mux.Handle("GET /api/v1/notifications/settings", s.requireAdmin(http.HandlerFunc(s.handleGetNotificationSettings)))
+	mux.Handle("PUT /api/v1/notifications/settings", s.requireAdmin(http.HandlerFunc(s.handleSaveNotificationSettings)))
+	mux.Handle("POST /api/v1/notifications/test", s.requireAdmin(http.HandlerFunc(s.handleTestNotification)))
+	mux.Handle("GET /api/v1/notifications/events", s.requireAdmin(http.HandlerFunc(s.handleListNotificationEvents)))
 	mux.Handle("POST /api/v1/managed-certificates/{id}/renew", s.requireAdmin(http.HandlerFunc(s.handleRenewManagedCertificate)))
 	mux.Handle("POST /api/v1/managed-certificates/import", s.requireAdmin(http.HandlerFunc(s.handleImportManagedCertificate)))
 	mux.Handle("GET /api/v1/managed-certificates/{id}/download", s.requireAdmin(http.HandlerFunc(s.handleDownloadManagedCertificate)))

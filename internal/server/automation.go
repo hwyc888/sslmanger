@@ -1,0 +1,477 @@
+package server
+
+import (
+	"context"
+	"crypto/x509"
+	"database/sql"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/hwyc888/sslmanger/internal/domain"
+	"github.com/hwyc888/sslmanger/internal/notifications"
+	"github.com/hwyc888/sslmanger/internal/security"
+)
+
+type renewalPolicyUpdate struct {
+	Enabled         bool   `json:"enabled"`
+	RenewBeforeDays int    `json:"renewBeforeDays"`
+	AutoDeploy      bool   `json:"autoDeploy"`
+	AgentID         string `json:"agentId,omitempty"`
+	ServerName      string `json:"serverName,omitempty"`
+	VerifyAddress   string `json:"verifyAddress,omitempty"`
+	VerifyPort      int    `json:"verifyPort,omitempty"`
+}
+
+func (s *Server) handleListRenewalPolicies(w http.ResponseWriter, r *http.Request) {
+	items, err := s.store.GetRenewalPolicies()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) handleSaveRenewalPolicy(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	cert, err := s.store.GetManagedCertificate(id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "certificate_not_found", "managed certificate not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	var req renewalPolicyUpdate
+	if err = decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if req.RenewBeforeDays == 0 {
+		req.RenewBeforeDays = 30
+	}
+	if req.RenewBeforeDays < 1 || req.RenewBeforeDays > 90 {
+		writeError(w, http.StatusBadRequest, "invalid_renewal_window", "renewBeforeDays must be between 1 and 90")
+		return
+	}
+	if req.Enabled && (cert.CA == "manual" || cert.Status != "active") {
+		writeError(w, http.StatusBadRequest, "automatic_renewal_unavailable", "automatic renewal requires an active ACME-managed certificate")
+		return
+	}
+	policy := domain.RenewalPolicy{
+		CertificateID: id, Enabled: req.Enabled, RenewBeforeDays: req.RenewBeforeDays,
+		AutoDeploy: req.AutoDeploy, AgentID: req.AgentID, ServerName: req.ServerName,
+		VerifyAddress: req.VerifyAddress, VerifyPort: req.VerifyPort,
+	}
+	if policy.AutoDeploy {
+		if !policy.Enabled {
+			writeError(w, http.StatusBadRequest, "auto_deploy_requires_renewal", "enable automatic renewal before enabling automatic deployment")
+			return
+		}
+		target, targetErr := s.validateNginxDeployment(policy.AgentID, nginxDeploymentRequest{
+			CertificateID: id, ServerName: policy.ServerName,
+			VerifyAddress: policy.VerifyAddress, VerifyPort: policy.VerifyPort,
+		})
+		if targetErr != nil {
+			writeError(w, http.StatusBadRequest, "invalid_deployment_target", targetErr.Error())
+			return
+		}
+		policy.ServerName = target.ServerName
+		policy.VerifyAddress = target.VerifyAddress
+		policy.VerifyPort = target.VerifyPort
+	} else {
+		policy.AgentID, policy.ServerName, policy.VerifyAddress, policy.VerifyPort = "", "", "", 443
+	}
+	if err = s.store.SaveRenewalPolicy(policy); err != nil {
+		writeError(w, http.StatusInternalServerError, "renewal_policy_save_failed", err.Error())
+		return
+	}
+	items, err := s.store.GetRenewalPolicies()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	for _, item := range items {
+		if item.CertificateID == id {
+			writeJSON(w, http.StatusOK, item)
+			return
+		}
+	}
+	writeError(w, http.StatusInternalServerError, "renewal_policy_missing", "saved renewal policy could not be read")
+}
+
+func (s *Server) handleGetNotificationSettings(w http.ResponseWriter, r *http.Request) {
+	if s.notificationService == nil {
+		writeError(w, http.StatusServiceUnavailable, "notifications_unavailable", "notification service is not initialized")
+		return
+	}
+	settings, err := s.notificationService.GetSettings()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "notification_settings_read_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, settings)
+}
+
+func (s *Server) handleSaveNotificationSettings(w http.ResponseWriter, r *http.Request) {
+	if s.notificationService == nil {
+		writeError(w, http.StatusServiceUnavailable, "notifications_unavailable", "notification service is not initialized")
+		return
+	}
+	var req notifications.Update
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	settings, err := s.notificationService.SaveSettings(req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "notification_settings_invalid", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, settings)
+}
+
+func (s *Server) handleTestNotification(w http.ResponseWriter, r *http.Request) {
+	if s.notificationService == nil {
+		writeError(w, http.StatusServiceUnavailable, "notifications_unavailable", "notification service is not initialized")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	if err := s.notificationService.Test(ctx); err != nil {
+		writeError(w, http.StatusBadGateway, "notification_test_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "sent"})
+}
+
+func (s *Server) handleListNotificationEvents(w http.ResponseWriter, r *http.Request) {
+	items, err := s.store.ListNotificationEvents(50)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "notification_events_read_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) StartAutomation(ctx context.Context) {
+	if s.acmeService == nil {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(5 * time.Minute)
+		defer ticker.Stop()
+		s.runAutomationTick(ctx, time.Now().UTC())
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-ticker.C:
+				s.runAutomationTick(ctx, now.UTC())
+			}
+		}
+	}()
+}
+
+func (s *Server) runAutomationTick(ctx context.Context, now time.Time) {
+	if ctx.Err() != nil {
+		return
+	}
+	s.runDueRenewals(ctx, now)
+	s.enqueueExpiryNotifications(now)
+	s.deliverPendingNotifications(ctx, now)
+}
+
+func (s *Server) runDueRenewals(ctx context.Context, now time.Time) {
+	candidates, err := s.store.ClaimDueRenewals(now, 25*time.Minute, 1)
+	if err != nil {
+		slog.Error("claim due certificate renewals", "error", err)
+		return
+	}
+	for _, candidate := range candidates {
+		if ctx.Err() != nil {
+			return
+		}
+		s.runAutomaticRenewal(ctx, candidate, now)
+	}
+}
+
+func (s *Server) runAutomaticRenewal(parent context.Context, candidate domain.RenewalCandidate, startedAt time.Time) {
+	job, err := s.newAsyncJob("acme_auto_renew")
+	if err != nil {
+		_ = s.store.FinishRenewal(candidate.CertificateID, false, time.Now().UTC(), renewalRetryDelay(candidate.ConsecutiveFailures), err.Error())
+		slog.Error("create automatic renewal job", "certificateId", candidate.CertificateID, "error", err)
+		return
+	}
+	job.Status = "running"
+	job.UpdatedAt = time.Now().UTC()
+	_ = s.store.UpdateJob(job)
+
+	ctx, cancel := context.WithTimeout(parent, 20*time.Minute)
+	defer cancel()
+	cert, renewErr := s.acmeService.Renew(ctx, candidate.CertificateID)
+	if renewErr != nil {
+		now := time.Now().UTC()
+		job.Status = "failed"
+		job.Error = renewErr.Error()
+		job.UpdatedAt = now
+		_ = s.store.UpdateJob(job)
+		_ = s.store.FinishRenewal(candidate.CertificateID, false, now, renewalRetryDelay(candidate.ConsecutiveFailures), renewErr.Error())
+		if current, getErr := s.store.GetManagedCertificate(candidate.CertificateID); getErr == nil {
+			s.enqueueCertificateNotification(current, "renewal-failed:"+job.ID, notifications.Event{
+				Type: "renewal_failed", Title: "SSLGuard 证书自动续期失败",
+				Message: fmt.Sprintf("域名 %s 的自动续期失败：%s", strings.Join(current.Domains, ", "), renewErr.Error()),
+				CertificateID: current.ID, Domains: current.Domains,
+				FingerprintSHA256: current.FingerprintSHA256, NotAfter: current.NotAfter, OccurredAt: now,
+			}, now)
+		}
+		slog.Error("automatic certificate renewal failed", "certificateId", candidate.CertificateID, "jobId", job.ID, "error", renewErr)
+		return
+	}
+
+	now := time.Now().UTC()
+	deploymentTaskID := ""
+	deploymentError := ""
+	if candidate.AutoDeploy {
+		task, deployErr := s.queueNginxDeploymentTask(candidate.AgentID, nginxDeploymentRequest{
+			CertificateID: cert.ID, ServerName: candidate.ServerName,
+			VerifyAddress: candidate.VerifyAddress, VerifyPort: candidate.VerifyPort,
+		})
+		if deployErr != nil {
+			deploymentError = deployErr.Error()
+		} else {
+			deploymentTaskID = task.ID
+		}
+	}
+	job.Status = "succeeded"
+	job.Result = map[string]any{"certificateId": cert.ID, "fingerprintSha256": cert.FingerprintSHA256, "notAfter": cert.NotAfter, "deploymentTaskId": deploymentTaskID}
+	if deploymentError != "" {
+		job.Error = "certificate renewed, but automatic Nginx deployment could not be queued: " + deploymentError
+	}
+	job.UpdatedAt = now
+	_ = s.store.UpdateJob(job)
+	_ = s.store.FinishRenewal(candidate.CertificateID, true, now, 0, "")
+	s.enqueueCertificateNotification(cert, "renewal-succeeded:"+job.ID, notifications.Event{
+		Type: "renewal_succeeded", Title: "SSLGuard 证书自动续期成功",
+		Message: fmt.Sprintf("域名 %s 已成功续期，新证书有效期至 %s。", strings.Join(cert.Domains, ", "), cert.NotAfter.Format(time.RFC3339)),
+		CertificateID: cert.ID, Domains: cert.Domains,
+		FingerprintSHA256: cert.FingerprintSHA256, NotAfter: cert.NotAfter, OccurredAt: now,
+	}, now)
+	if deploymentError != "" {
+		s.enqueueCertificateNotification(cert, "auto-deploy-failed:"+job.ID, notifications.Event{
+			Type: "auto_deploy_failed", Title: "SSLGuard 自动部署任务创建失败",
+			Message: fmt.Sprintf("证书 %s 已续期，但 Nginx 部署任务未能创建：%s", strings.Join(cert.Domains, ", "), deploymentError),
+			CertificateID: cert.ID, Domains: cert.Domains, FingerprintSHA256: cert.FingerprintSHA256, OccurredAt: now,
+		}, now)
+	} else if deploymentTaskID != "" {
+		s.enqueueCertificateNotification(cert, "auto-deploy-queued:"+job.ID, notifications.Event{
+			Type: "auto_deploy_queued", Title: "SSLGuard 已下发 Nginx 自动部署任务",
+			Message: fmt.Sprintf("证书 %s 已续期，Nginx Agent 部署任务 %s 已进入队列。", strings.Join(cert.Domains, ", "), deploymentTaskID),
+			CertificateID: cert.ID, Domains: cert.Domains, FingerprintSHA256: cert.FingerprintSHA256, OccurredAt: now,
+		}, now)
+	}
+	slog.Info("automatic certificate renewal succeeded", "certificateId", cert.ID, "jobId", job.ID, "startedAt", startedAt, "deploymentTaskId", deploymentTaskID)
+}
+
+func renewalRetryDelay(failures int) time.Duration {
+	switch failures {
+	case 0:
+		return time.Hour
+	case 1:
+		return 6 * time.Hour
+	case 2:
+		return 12 * time.Hour
+	default:
+		return 24 * time.Hour
+	}
+}
+
+func (s *Server) enqueueExpiryNotifications(now time.Time) {
+	if s.notificationService == nil {
+		return
+	}
+	settings, err := s.notificationService.GetSettings()
+	if err != nil || !settings.Enabled {
+		return
+	}
+	certificates, err := s.store.ListManagedCertificates()
+	if err != nil {
+		slog.Error("list certificates for expiry notifications", "error", err)
+		return
+	}
+	for _, cert := range certificates {
+		days := int(math.Ceil(cert.NotAfter.Sub(now).Hours() / 24))
+		stage, due := expiryNotificationStage(days)
+		if !due {
+			continue
+		}
+		event := notifications.Event{
+			Type: "certificate_expiry", Title: "SSLGuard 证书到期提醒",
+			Message: fmt.Sprintf("证书 %s 将于 %s 到期，剩余 %d 天。", strings.Join(cert.Domains, ", "), cert.NotAfter.Format(time.RFC3339), days),
+			CertificateID: cert.ID, Domains: cert.Domains, FingerprintSHA256: cert.FingerprintSHA256,
+			NotAfter: cert.NotAfter, DaysRemaining: days, OccurredAt: now,
+		}
+		s.enqueueCertificateNotification(cert, fmt.Sprintf("expiry:%d", stage), event, now)
+	}
+}
+
+func expiryNotificationStage(days int) (int, bool) {
+	if days <= 0 {
+		return 0, true
+	}
+	for _, stage := range []int{1, 3, 7, 15, 30} {
+		if days <= stage {
+			return stage, true
+		}
+	}
+	return 0, false
+}
+
+func (s *Server) enqueueCertificateNotification(cert domain.ManagedCertificate, eventKey string, event notifications.Event, now time.Time) {
+	if s.notificationService == nil {
+		return
+	}
+	settings, err := s.notificationService.GetSettings()
+	if err != nil || !settings.Enabled {
+		return
+	}
+	payload, err := json.Marshal(event)
+	if err != nil {
+		slog.Error("encode notification event", "error", err)
+		return
+	}
+	_, err = s.store.EnqueueNotificationEvent(domain.NotificationEvent{
+		CertificateID: cert.ID, FingerprintSHA256: cert.FingerprintSHA256,
+		EventKey: eventKey, EventType: event.Type, Payload: payload,
+	}, now)
+	if err != nil {
+		slog.Error("enqueue notification event", "certificateId", cert.ID, "eventKey", eventKey, "error", err)
+	}
+}
+
+func (s *Server) deliverPendingNotifications(ctx context.Context, now time.Time) {
+	if s.notificationService == nil {
+		return
+	}
+	settings, err := s.notificationService.GetSettings()
+	if err != nil || !settings.Enabled {
+		return
+	}
+	events, err := s.store.ClaimNotificationEvents(now, time.Minute, 20)
+	if err != nil {
+		slog.Error("claim pending notification events", "error", err)
+		return
+	}
+	for _, item := range events {
+		if ctx.Err() != nil {
+			return
+		}
+		var event notifications.Event
+		if err = json.Unmarshal(item.Payload, &event); err == nil {
+			event.ID = item.ID
+			err = s.notificationService.Send(ctx, event)
+		}
+		if err == nil {
+			_ = s.store.FinishNotificationEvent(item.ID, true, time.Now().UTC(), 0, "", item.Attempts)
+			continue
+		}
+		retry := notificationRetryDelay(item.Attempts)
+		_ = s.store.FinishNotificationEvent(item.ID, false, time.Now().UTC(), retry, err.Error(), item.Attempts)
+		slog.Error("notification delivery failed", "eventId", item.ID, "attempt", item.Attempts, "error", err)
+	}
+}
+
+func notificationRetryDelay(attempt int) time.Duration {
+	switch {
+	case attempt <= 1:
+		return 15 * time.Minute
+	case attempt == 2:
+		return time.Hour
+	case attempt == 3:
+		return 6 * time.Hour
+	default:
+		return 24 * time.Hour
+	}
+}
+
+func (s *Server) validateNginxDeployment(agentID string, req nginxDeploymentRequest) (nginxDeploymentPayload, error) {
+	agent, err := s.store.GetAgent(agentID)
+	if err != nil {
+		return nginxDeploymentPayload{}, fmt.Errorf("load deployment Agent: %w", err)
+	}
+	if !strings.EqualFold(agent.OS, "linux") {
+		return nginxDeploymentPayload{}, errors.New("automatic Nginx deployment requires a Linux Agent")
+	}
+	cert, err := s.store.GetManagedCertificate(req.CertificateID)
+	if err != nil {
+		return nginxDeploymentPayload{}, fmt.Errorf("load managed certificate: %w", err)
+	}
+	if cert.Status != "active" {
+		return nginxDeploymentPayload{}, errors.New("only active managed certificates can be deployed")
+	}
+	now := time.Now().UTC()
+	if now.Before(cert.NotBefore) || !now.Before(cert.NotAfter) {
+		return nginxDeploymentPayload{}, errors.New("managed certificate is not currently valid")
+	}
+	serverName, err := domain.NormalizeHostname(req.ServerName)
+	if err != nil || strings.HasPrefix(serverName, "*.") {
+		return nginxDeploymentPayload{}, errors.New("a concrete certificate hostname is required")
+	}
+	block, _ := pem.Decode(cert.CertificatePEM)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return nginxDeploymentPayload{}, errors.New("managed certificate PEM is invalid")
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || leaf.VerifyHostname(serverName) != nil {
+		return nginxDeploymentPayload{}, errors.New("managed certificate does not cover the selected server name")
+	}
+	verifyAddress := strings.TrimSpace(req.VerifyAddress)
+	if verifyAddress == "" {
+		verifyAddress = "127.0.0.1"
+	}
+	verifyAddress, err = domain.NormalizeHostname(verifyAddress)
+	if err != nil {
+		return nginxDeploymentPayload{}, errors.New("verification address must be a hostname or IP address without a scheme or port")
+	}
+	verifyPort := req.VerifyPort
+	if verifyPort == 0 {
+		verifyPort = 443
+	}
+	if err = domain.ValidatePort(verifyPort); err != nil {
+		return nginxDeploymentPayload{}, err
+	}
+	return nginxDeploymentPayload{
+		CertificateID: cert.ID, ServerName: serverName, VerifyAddress: verifyAddress, VerifyPort: verifyPort,
+	}, nil
+}
+
+func (s *Server) queueNginxDeploymentTask(agentID string, req nginxDeploymentRequest) (domain.AgentTask, error) {
+	payload, err := s.validateNginxDeployment(agentID, req)
+	if err != nil {
+		return domain.AgentTask{}, err
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return domain.AgentTask{}, err
+	}
+	id, err := security.NewID()
+	if err != nil {
+		return domain.AgentTask{}, err
+	}
+	now := time.Now().UTC()
+	task := domain.AgentTask{
+		ID: id, AgentID: agentID, Kind: "nginx.deploy", Payload: raw,
+		Status: "queued", MaxAttempts: 2, CreatedAt: now, UpdatedAt: now,
+	}
+	if err = s.store.CreateAgentTask(task); err != nil {
+		return domain.AgentTask{}, err
+	}
+	return task, nil
+}

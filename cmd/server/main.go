@@ -20,9 +20,10 @@ import (
 	"github.com/hwyc888/sslmanger/internal/security"
 	"github.com/hwyc888/sslmanger/internal/server"
 	"github.com/hwyc888/sslmanger/internal/storage"
+	"github.com/hwyc888/sslmanger/internal/notifications"
 )
 
-var version = "0.5.0"
+var version = "0.6.0"
 var commit = "dev"
 
 func main() {
@@ -96,10 +97,12 @@ func main() {
 	}
 	app := server.New(store, adminToken, enrollToken, filepath.Join(*dataDir, "enrollment.token"), ca, *allowPrivate, version)
 	app.SetACMEService(acme.New(store, vault, *http01Port))
+	app.SetNotificationService(notifications.New(store, vault))
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: clientRoots}
 	httpServer := &http.Server{Addr: *listen, Handler: app.Handler(), TLSConfig: tlsConfig, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 1 << 20}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	app.StartAutomation(ctx)
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
