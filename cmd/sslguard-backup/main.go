@@ -21,6 +21,8 @@ func main() {
 		err = runBackup(os.Args[2:])
 	case "restore":
 		err = runRestore(os.Args[2:])
+	case "rotate-key":
+		err = runRotateKey(os.Args[2:])
 	default:
 		usage()
 		os.Exit(2)
@@ -77,6 +79,31 @@ func runRestore(args []string) error {
 	return nil
 }
 
+func runRotateKey(args []string) error {
+	flags := flag.NewFlagSet("rotate-key", flag.ContinueOnError)
+	dataDir := flags.String("data-dir", "./data", "current SSLGuard data directory")
+	targetDir := flags.String("target-dir", "", "new data directory with the rotated Vault key")
+	backupOutput := flags.String("backup-output", "", "destination encrypted pre-rotation backup file")
+	passphraseFile := flags.String("passphrase-file", "", "file containing the backup passphrase")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if *targetDir == "" || *backupOutput == "" || *passphraseFile == "" {
+		return fmt.Errorf("rotate-key requires --target-dir, --backup-output and --passphrase-file")
+	}
+	passphrase, err := readPassphraseFile(*passphraseFile)
+	if err != nil {
+		return err
+	}
+	defer zeroBytes(passphrase)
+	if err := backup.RotateVaultKey(*dataDir, *targetDir, *backupOutput, passphrase); err != nil {
+		return err
+	}
+	fmt.Printf("Vault key rotated. New data directory: %s\n", *targetDir)
+	fmt.Printf("Pre-rotation encrypted backup: %s\n", *backupOutput)
+	return nil
+}
+
 func readPassphraseFile(path string) ([]byte, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -112,4 +139,5 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "Usage:")
 	fmt.Fprintln(os.Stderr, "  sslguard-backup backup --data-dir DIR --output FILE --passphrase-file FILE")
 	fmt.Fprintln(os.Stderr, "  sslguard-backup restore --backup FILE --target-dir NEW_DIR --passphrase-file FILE")
+	fmt.Fprintln(os.Stderr, "  sslguard-backup rotate-key --data-dir DIR --target-dir NEW_DIR --backup-output FILE --passphrase-file FILE")
 }

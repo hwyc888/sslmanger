@@ -22,7 +22,7 @@ import (
 	"github.com/hwyc888/sslmanger/internal/storage"
 )
 
-const configPurpose = "sslguard-notification-settings-v1"
+const configPurpose = security.NotificationSettingsPurpose
 
 type Service struct {
 	store *storage.Store

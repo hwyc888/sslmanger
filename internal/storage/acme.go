@@ -222,13 +222,14 @@ func (s *Store) ListACMEAccounts() ([]ACMEAccountSecret, error) {
 }
 
 type ManagedCertificateVersionSecrets struct {
+	ID                     string
 	CertificateID          string
 	PrivateKeyEncrypted    []byte
 	DNSCredentialEncrypted []byte
 }
 
 func (s *Store) ListManagedCertificateVersionSecrets() ([]ManagedCertificateVersionSecrets, error) {
-	rows, err := s.db.Query(`SELECT certificate_id,private_key_encrypted,dns_credential_encrypted FROM managed_certificate_versions ORDER BY certificate_id,version_number`)
+	rows, err := s.db.Query(`SELECT id,certificate_id,private_key_encrypted,dns_credential_encrypted FROM managed_certificate_versions ORDER BY certificate_id,version_number`)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +237,7 @@ func (s *Store) ListManagedCertificateVersionSecrets() ([]ManagedCertificateVers
 	items := make([]ManagedCertificateVersionSecrets, 0)
 	for rows.Next() {
 		var item ManagedCertificateVersionSecrets
-		if err := rows.Scan(&item.CertificateID, &item.PrivateKeyEncrypted, &item.DNSCredentialEncrypted); err != nil {
+		if err := rows.Scan(&item.ID, &item.CertificateID, &item.PrivateKeyEncrypted, &item.DNSCredentialEncrypted); err != nil {
 			return nil, err
 		}
 		items = append(items, item)

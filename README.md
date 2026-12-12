@@ -36,7 +36,7 @@ Not yet implemented or not yet production-verified:
 - PFX import/export and automated Windows certificate-store/IIS deployment.
 - Apache/Caddy deployment and broader Nginx configuration automation (Nginx virtual-host configuration is still prepared manually).
 - Signed deployment task payloads and Agent upgrade.
-- Fine-grained per-resource authorization beyond the current role matrix, remaining audit coverage for additional administrative/background operations, key rotation workflow, encrypted backup/restore and the full security acceptance suite.
+- Fine-grained per-resource authorization beyond the current role matrix, remaining audit coverage for additional administrative/background operations and the full security acceptance suite.
 
 Do not treat 0.6.0 as a complete unattended production renewal/deployment system. The first Nginx flow has CI coverage but still requires acceptance on a real Linux host with Nginx installed, a configured virtual host and a production-trusted certificate. Live production ACME renewal and SMTP/Webhook delivery still require acceptance using the operator's real CA account, mail server or webhook endpoint. Commercial CA vendor-specific API purchase/renewal remains unimplemented. ACME integration has compile/unit-test coverage, but live issuance depends on a domain you control, DNS/API authorization, public reachability and the selected CA's account policies. No live certificate was issued during the CI build.
 
@@ -182,7 +182,15 @@ Restore to a new directory (the destination must not already exist):
 ./sslguard-backup restore --backup ./backups/sslguard-backup.enc --target-dir ./data-restored --passphrase-file ./backup.pass
 ```
 
-On Windows, build with `go build -o sslguard-backup.exe ./cmd/sslguard-backup` and use the same `backup` / `restore` arguments with the executable name changed.
+With the server stopped, rotate the Vault key while preserving the original data directory and its logical database contents. This creates a pre-rotation backup, re-encrypts all Vault-protected database values in a new directory, builds a fresh SQLite snapshot to exclude retired ciphertext from free pages/WAL, and validates the new key before publishing that directory:
+
+```sh
+./sslguard-backup rotate-key --data-dir ./data --target-dir ./data-rotated --backup-output ./backups/pre-rotation.enc --passphrase-file ./backup.pass
+```
+
+Keep the service stopped until you have verified the rotated directory and changed its `--data-dir` setting to `./data-rotated`. Restart and verify certificate export, renewal and Agent connectivity. If acceptance fails, stop the service before switching back; changes made after cutover are not present in the original data. Keep the original directory and pre-rotation backup protected until acceptance. If the old key was compromised, rotate exposed credentials and replace affected certificates separately; a Vault rotation alone cannot revoke them. Use a trusted, private parent directory for backup and restore staging. On Windows, restrict the directory and passphrase file with NTFS ACLs.
+
+On Windows, build with `go build -o sslguard-backup.exe ./cmd/sslguard-backup` and use the same `backup` / `restore` / `rotate-key` arguments with the executable name changed.
 
 ## Build
 
