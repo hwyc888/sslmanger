@@ -69,6 +69,9 @@ func TestRBACRestrictsPrivateKeyExportToBootstrapAdmin(t *testing.T) {
 	}
 
 	downloadPath := "/api/v1/managed-certificates/missing/download"
+	if got := request(http.MethodGet, downloadPath, ""); got != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated private-key export status=%d, want %d", got, http.StatusUnauthorized)
+	}
 	for _, token := range []string{"operator-secret", "viewer-secret"} {
 		if got := request(http.MethodGet, downloadPath, token); got != http.StatusForbidden {
 			t.Errorf("non-admin private-key export with token %q status=%d, want %d", token, got, http.StatusForbidden)
