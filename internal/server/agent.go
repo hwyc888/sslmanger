@@ -86,6 +86,7 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
+	s.recordAuditAs("enrollment-token", "agent.enroll", id, "success")
 	if security.ConstantTimeEqual(header[len(prefix):], s.enrollmentToken) && s.enrollmentTokenPath != "" {
 		_ = os.Remove(s.enrollmentTokenPath)
 	}
@@ -238,6 +239,7 @@ func (s *Server) handleCreateNginxDeployment(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusInternalServerError, "task_create_failed", err.Error())
 		return
 	}
+	s.recordAudit(r, "nginx.deploy", agentID+"/"+cert.ID, "queued")
 	writeJSON(w, http.StatusAccepted, map[string]any{"task": task})
 }
 
@@ -280,6 +282,7 @@ func (s *Server) handleGetAgentTaskCertificate(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusInternalServerError, "certificate_material_unavailable", "unable to retrieve managed certificate material")
 		return
 	}
+	s.recordAuditAs("agent:"+agentID, "certificate.private_key.deliver", r.PathValue("id"), "success")
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"certificatePem": string(bundle.CertificatePEM),
@@ -321,6 +324,7 @@ func (s *Server) handleCreateAgentTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "task_create_failed", err.Error())
 		return
 	}
+	s.recordAudit(r, "agent.task.create", agentID+"/"+req.Kind, "queued")
 	writeJSON(w, http.StatusCreated, map[string]any{"task": task})
 }
 
@@ -383,6 +387,7 @@ func (s *Server) handleCompleteAgentTask(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusConflict, "task_lease_invalid", "task lease is expired, invalid, or belongs to another agent")
 		return
 	}
+	s.recordAuditAs("agent:"+agentID, "agent.task.complete", r.PathValue("id"), req.Status)
 	writeJSON(w, http.StatusOK, map[string]any{"status": "accepted"})
 }
 
@@ -407,5 +412,6 @@ func (s *Server) handleCreateEnrollmentToken(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
+	s.recordAudit(r, "agent.enrollment_token.create", id, "success")
 	writeJSON(w, http.StatusCreated, createEnrollmentTokenResponse{Token: token, ExpiresAt: expires})
 }
