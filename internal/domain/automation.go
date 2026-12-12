@@ -47,3 +47,13 @@ type NotificationEvent struct {
 	CreatedAt        time.Time       `json:"createdAt"`
 	SentAt           *time.Time      `json:"sentAt,omitempty"`
 }
+
+type AccessToken struct {
+	ID string `json:"id"`
+	Name string `json:"name"`
+	Role string `json:"role"`
+	CreatedAt time.Time `json:"createdAt"`
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	LastUsedAt *time.Time `json:"lastUsedAt,omitempty"`
+	RevokedAt *time.Time `json:"revokedAt,omitempty"`
+}

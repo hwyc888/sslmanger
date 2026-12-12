@@ -2,7 +2,10 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
+	"database/sql"
+	"strings"
 	"time"
 
 	"github.com/hwyc888/sslmanger/internal/acme"
@@ -72,6 +75,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /api/v1/notifications/settings", s.requireAdmin(http.HandlerFunc(s.handleSaveNotificationSettings)))
 	mux.Handle("POST /api/v1/notifications/test", s.requireAdmin(http.HandlerFunc(s.handleTestNotification)))
 	mux.Handle("GET /api/v1/notifications/events", s.requireAdmin(http.HandlerFunc(s.handleListNotificationEvents)))
+
+	mux.Handle("GET /api/v1/access-tokens", s.requireOwner(http.HandlerFunc(s.handleListAccessTokens)))
+	mux.Handle("POST /api/v1/access-tokens", s.requireOwner(http.HandlerFunc(s.handleCreateAccessToken)))
+	mux.Handle("DELETE /api/v1/access-tokens/{id}", s.requireOwner(http.HandlerFunc(s.handleRevokeAccessToken)))
+	mux.Handle("GET /api/v1/audit-logs", s.requireAdmin(http.HandlerFunc(s.handleListAuditLogs)))
 	mux.Handle("POST /api/v1/managed-certificates/{id}/renew", s.requireAdmin(http.HandlerFunc(s.handleRenewManagedCertificate)))
 	mux.Handle("POST /api/v1/managed-certificates/import", s.requireAdmin(http.HandlerFunc(s.handleImportManagedCertificate)))
 	mux.Handle("GET /api/v1/managed-certificates/{id}/download", s.requireAdmin(http.HandlerFunc(s.handleDownloadManagedCertificate)))
@@ -89,15 +97,46 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+type accessIdentity struct { ID string; Name string; Role string }
+type accessIdentityKey struct{}
+
 func (s *Server) requireAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		const prefix = "Bearer "
 		header := r.Header.Get("Authorization")
-		if len(header) <= len(prefix) || header[:len(prefix)] != prefix || !security.ConstantTimeEqual(header[len(prefix):], s.adminToken) {
+		if len(header) <= len(prefix) || header[:len(prefix)] != prefix {
 			writeError(w, http.StatusUnauthorized, "unauthorized", "valid bearer token required")
 			return
 		}
-		next.ServeHTTP(w, r)
+		token := header[len(prefix):]
+		if security.ConstantTimeEqual(token, s.adminToken) {
+			ctx := context.WithValue(r.Context(), accessIdentityKey{}, accessIdentity{ID:"bootstrap-admin",Name:"Bootstrap administrator",Role:"admin"})
+			next.ServeHTTP(w, r.WithContext(ctx))
+			return
+		}
+		item, err := s.store.AuthenticateAccessToken(security.TokenHash(token), time.Now().UTC())
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "valid active access token required")
+			return
+		}
+		if item.Role == "viewer" && r.Method != http.MethodGet && r.Method != http.MethodHead {
+			writeError(w, http.StatusForbidden, "read_only_role", "viewer role is read-only")
+			return
+		}
+		ctx := context.WithValue(r.Context(), accessIdentityKey{}, accessIdentity{ID:item.ID,Name:item.Name,Role:item.Role})
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func (s *Server) requireOwner(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		const prefix = "Bearer "
+		header := r.Header.Get("Authorization")
+		if len(header) <= len(prefix) || !security.ConstantTimeEqual(header[len(prefix):], s.adminToken) {
+			writeError(w, http.StatusForbidden, "owner_required", "bootstrap administrator permission required")
+			return
+		}
+		next.ServeHTTP(w,r)
 	})
 }
 

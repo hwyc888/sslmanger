@@ -84,6 +84,15 @@ CREATE TABLE IF NOT EXISTS audit_logs (
  id TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, resource TEXT NOT NULL,
  result TEXT NOT NULL, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS access_tokens (
+ id TEXT PRIMARY KEY, name TEXT NOT NULL,
+ role TEXT NOT NULL CHECK(role IN ('operator','viewer')),
+ token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL,
+ expires_at TEXT NOT NULL DEFAULT '', last_used_at TEXT NOT NULL DEFAULT '',
+ revoked_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_access_tokens_active ON access_tokens(revoked_at,expires_at);
+
 CREATE TABLE IF NOT EXISTS enrollment_tokens (
  id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, expires_at TEXT NOT NULL,
  used_at TEXT, created_at TEXT NOT NULL
