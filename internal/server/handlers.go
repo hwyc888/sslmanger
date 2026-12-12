@@ -75,6 +75,7 @@ func (s *Server) handleCreateDomain(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "job_error", err.Error())
 		return
 	}
+	s.recordAudit(r, "domain.create", d.ID, "accepted")
 	writeJSON(w, http.StatusAccepted, map[string]any{"domain": d, "jobId": job.ID})
 }
 
@@ -93,6 +94,7 @@ func (s *Server) handleProbeDomain(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "job_error", err.Error())
 		return
 	}
+	s.recordAudit(r, "domain.probe", d.ID, "accepted")
 	writeJSON(w, http.StatusAccepted, map[string]any{"jobId": job.ID, "status": job.Status})
 }
 
