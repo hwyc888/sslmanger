@@ -51,3 +51,16 @@ func (s *Server) handleListAuditLogs(w http.ResponseWriter,r *http.Request){
 	if err!=nil{writeError(w,http.StatusInternalServerError,"audit_read_failed",err.Error());return}
 	writeJSON(w,http.StatusOK,map[string]any{"items":items})
 }
+
+func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
+	identity, ok := r.Context().Value(accessIdentityKey{}).(accessIdentity)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "authenticated session required")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"id":   identity.ID,
+		"name": identity.Name,
+		"role": identity.Role,
+	})
+}

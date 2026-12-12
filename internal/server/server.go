@@ -73,6 +73,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/notifications/test", s.requireAdmin(http.HandlerFunc(s.handleTestNotification)))
 	mux.Handle("GET /api/v1/notifications/events", s.requireAdmin(http.HandlerFunc(s.handleListNotificationEvents)))
 
+	mux.Handle("GET /api/v1/session", s.requireAdmin(http.HandlerFunc(s.handleGetSession)))
 	mux.Handle("GET /api/v1/access-tokens", s.requireOwner(http.HandlerFunc(s.handleListAccessTokens)))
 	mux.Handle("POST /api/v1/access-tokens", s.requireOwner(http.HandlerFunc(s.handleCreateAccessToken)))
 	mux.Handle("DELETE /api/v1/access-tokens/{id}", s.requireOwner(http.HandlerFunc(s.handleRevokeAccessToken)))

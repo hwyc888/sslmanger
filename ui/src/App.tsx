@@ -9,6 +9,9 @@ type AgentTask = { id: string; agentId: string; kind: string; status: string; at
 type RenewalPolicy = { certificateId: string; enabled: boolean; renewBeforeDays: number; autoDeploy: boolean; agentId?: string; serverName?: string; verifyAddress?: string; verifyPort?: number; consecutiveFailures: number; nextAttemptAt?: string; lastAttemptAt?: string; lastSuccessAt?: string; lastError?: string }
 type NotificationSettings = { enabled: boolean; smtpHost: string; smtpPort: number; smtpUsername: string; smtpFrom: string; smtpRecipients: string[]; smtpPasswordConfigured: boolean; webhookUrl: string; webhookTokenConfigured: boolean; updatedAt: string }
 type NotificationEvent = { id: string; certificateId: string; eventType: string; status: string; attempts: number; createdAt: string; sentAt?: string; lastError?: string }
+type AccessSession = { id: string; name: string; role: 'admin' | 'operator' | 'viewer' }
+type AccessToken = { id: string; name: string; role: 'operator' | 'viewer'; createdAt: string; expiresAt?: string; lastUsedAt?: string; revokedAt?: string }
+type AuditEntry = { id: string; actor: string; action: string; resource: string; result: string; createdAt: string }
 
 const api = async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
   const token = sessionStorage.getItem('sslguard-token') || ''
@@ -27,6 +30,14 @@ function date(value?: string) { return value ? new Date(value).toLocaleString() 
 export default function App() {
   const [token, setToken] = useState(sessionStorage.getItem('sslguard-token') || '')
   const [authenticated, setAuthenticated] = useState(Boolean(sessionStorage.getItem('sslguard-token')))
+  const [session, setSession] = useState<AccessSession | null>(null)
+  const [accessTokens, setAccessTokens] = useState<AccessToken[]>([])
+  const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([])
+  const [accessTokenName, setAccessTokenName] = useState('')
+  const [accessTokenRole, setAccessTokenRole] = useState<'operator' | 'viewer'>('viewer')
+  const [accessTokenExpiresInDays, setAccessTokenExpiresInDays] = useState('90')
+  const [accessTokenSaving, setAccessTokenSaving] = useState(false)
+  const [createdAccessToken, setCreatedAccessToken] = useState('')
   const [domains, setDomains] = useState<Domain[]>([])
   const [certificates, setCertificates] = useState<Certificate[]>([])
   const [managedCertificates, setManagedCertificates] = useState<ManagedCertificate[]>([])
@@ -91,6 +102,8 @@ export default function App() {
   const refresh = useCallback(async () => {
     if (!authenticated) return
     try {
+      const identity = await api<AccessSession>('/api/v1/session')
+      setSession(identity)
       const [d, c, m, a, t, p, n, events] = await Promise.all([
         api<{ items: Domain[] }>('/api/v1/domains'),
         api<{ items: Certificate[] }>('/api/v1/certificates'),
@@ -102,7 +115,17 @@ export default function App() {
         api<{ items: NotificationEvent[] }>('/api/v1/notifications/events'),
       ])
       setDomains(d.items); setCertificates(c.items); setManagedCertificates(m.items); setAgents(a.items); setAgentTasks(t.items)
-      setRenewalPolicies(p.items); setNotificationSettings(n); setNotificationEvents(events.items); setError('')
+      setRenewalPolicies(p.items); setNotificationSettings(n); setNotificationEvents(events.items)
+      if (identity.role === 'admin') {
+        const [tokens, logs] = await Promise.all([
+          api<{ items: AccessToken[] }>('/api/v1/access-tokens'),
+          api<{ items: AuditEntry[] }>('/api/v1/audit-logs'),
+        ])
+        setAccessTokens(tokens.items); setAuditLogs(logs.items)
+      } else {
+        setAccessTokens([]); setAuditLogs([]); setCreatedAccessToken('')
+      }
+      setError('')
     } catch (e) { setError(e instanceof Error ? e.message : 'Request failed') }
   }, [authenticated])
 
@@ -131,11 +154,26 @@ export default function App() {
     .map(cert => ({ cert, days: daysLeft(cert.notAfter) }))
     .filter(item => item.days <= 30)
     .sort((a, b) => a.days - b.days)
+  const isAdmin = session?.role === 'admin'
+  const canOperate = isAdmin || session?.role === 'operator'
 
   async function login() {
-    sessionStorage.setItem('sslguard-token', token.trim()); setAuthenticated(true)
+    const value = token.trim()
+    sessionStorage.setItem('sslguard-token', value)
+    try {
+      const identity = await api<AccessSession>('/api/v1/session')
+      setSession(identity); setAuthenticated(true); setError('')
+    } catch (e) {
+      sessionStorage.removeItem('sslguard-token')
+      setAuthenticated(false)
+      setError(e instanceof Error ? e.message : '登录失败')
+    }
   }
-  function logout() { sessionStorage.removeItem('sslguard-token'); setAuthenticated(false); setDomains([]); setCertificates([]); setManagedCertificates([]); setAgents([]); setAgentTasks([]) }
+  function logout() {
+    sessionStorage.removeItem('sslguard-token')
+    setAuthenticated(false); setSession(null); setAccessTokens([]); setAuditLogs([]); setCreatedAccessToken('')
+    setDomains([]); setCertificates([]); setManagedCertificates([]); setAgents([]); setAgentTasks([])
+  }
   async function addDomain(e: FormEvent) {
     e.preventDefault(); setLoading(true); setError(''); setNotice('')
     try {
@@ -343,15 +381,44 @@ export default function App() {
     } catch (e) { setError(e instanceof Error ? e.message : '下载失败') }
   }
 
-  if (!authenticated) return <main className="login-shell"><section className="login-card"><div className="brand-mark">SG</div><p className="eyebrow">CERTIFICATE OPERATIONS</p><h1>SSLGuard</h1><p className="muted">SSL/TLS 证书集中监控与自动化管理</p><label>管理员访问令牌</label><input type="password" value={token} onChange={e => setToken(e.target.value)} placeholder="输入首次启动时生成的 admin token" onKeyDown={e => e.key === 'Enter' && void login()} /><button className="primary full" onClick={() => void login()} disabled={!token.trim()}>进入控制台</button><p className="hint">令牌仅保存在当前浏览器会话中。请勿将令牌分享给他人。</p></section></main>
+  async function createAccessToken(e: FormEvent) {
+    e.preventDefault(); setAccessTokenSaving(true); setError(''); setNotice(''); setCreatedAccessToken('')
+    try {
+      const result = await api<{ item: AccessToken; token: string }>('/api/v1/access-tokens', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: accessTokenName.trim(),
+          role: accessTokenRole,
+          expiresInDays: Number(accessTokenExpiresInDays),
+        }),
+      })
+      setCreatedAccessToken(result.token)
+      setAccessTokenName('')
+      setNotice('访问令牌已创建。请立即复制并安全保存；之后不会再次显示。')
+      await refresh()
+    } catch (e) { setError(e instanceof Error ? e.message : '创建访问令牌失败') }
+    finally { setAccessTokenSaving(false) }
+  }
+
+  async function revokeAccessToken(id: string) {
+    setError(''); setNotice('')
+    try {
+      await api<{ status: string }>('/api/v1/access-tokens/' + encodeURIComponent(id), { method: 'DELETE' })
+      setNotice('访问令牌已撤销。')
+      await refresh()
+    } catch (e) { setError(e instanceof Error ? e.message : '撤销访问令牌失败') }
+  }
+
+  if (!authenticated) return <main className="login-shell"><section className="login-card"><div className="brand-mark">SG</div><p className="eyebrow">CERTIFICATE OPERATIONS</p><h1>SSLGuard</h1><p className="muted">SSL/TLS 证书集中监控与自动化管理</p><label>访问令牌</label><input type="password" value={token} onChange={e => setToken(e.target.value)} placeholder="输入 Bootstrap Admin / Operator / Viewer 令牌" onKeyDown={e => e.key === 'Enter' && void login()} /><button className="primary full" onClick={() => void login()} disabled={!token.trim()}>进入控制台</button>{error && <div className="alert error">{error}</div>}<p className="hint">令牌仅保存在当前浏览器会话中。请勿将令牌分享给他人。</p></section></main>
 
   return <div className="app-shell">
-    <aside className="sidebar"><div className="brand"><div className="brand-mark">SG</div><div><strong>SSLGuard</strong><small>Certificate Manager</small></div></div><nav><span className="nav-label">管理中心</span><a className="active" href="#">▦　控制台总览</a><a href="#managed-certificates">◇　证书管理</a><a href="#renewal-settings">↻　自动续期</a><a href="#notification-settings">◉　告警通知</a><a href="#notification-events">≡　通知记录</a><a>▣　服务器管理</a><a>⌘　Agent 管理</a><a>⇧　部署任务</a><span className="nav-label spaced">系统管理</span><a>⚙　服务商配置</a></nav><div className="sidebar-bottom"><span className="online-dot"/> 控制中心已连接</div></aside>
-    <main className="main-content"><header className="topbar"><div><p className="eyebrow">OVERVIEW</p><h1>证书管理总览</h1></div><div className="top-actions"><span className="server-state"><i/>系统运行中</span><button className="ghost" onClick={logout}>退出</button></div></header>
+    <aside className="sidebar"><div className="brand"><div className="brand-mark">SG</div><div><strong>SSLGuard</strong><small>Certificate Manager</small></div></div><nav><span className="nav-label">管理中心</span><a className="active" href="#">▦　控制台总览</a><a href="#managed-certificates">◇　证书管理</a>{canOperate && <><a href="#renewal-settings">↻　自动续期</a><a href="#notification-settings">◉　告警通知</a></>}<a href="#notification-events">≡　通知记录</a><a>▣　服务器管理</a><a>⌘　Agent 管理</a><a>⇧　部署任务</a>{isAdmin && <><a href="#access-control">♙　访问权限</a><a href="#audit-logs">≡　审计记录</a></>}<span className="nav-label spaced">系统管理</span><a>⚙　服务商配置</a></nav><div className="sidebar-bottom"><span className="online-dot"/> 控制中心已连接</div></aside>
+    <main className="main-content"><header className="topbar"><div><p className="eyebrow">OVERVIEW</p><h1>证书管理总览</h1></div><div className="top-actions"><span className="role-pill">{session ? roleLabel(session.role) : "身份验证中"}</span><span className="server-state"><i/>系统运行中</span><button className="ghost" onClick={logout}>退出</button></div></header>
       {error && <div className="alert error">{error}</div>}{notice && <div className="alert success">{notice}</div>}
       <section className="stats-grid"><Stat label="管理域名" value={domains.length} hint="已登记的监控目标"/><Stat label="已发现证书" value={certificates.length + managedCertificates.length} hint="公开探测 + 托管证书"/><Stat label="30 天内到期" value={expiring} hint="需要关注" tone="warning"/><Stat label="已过期" value={expired} hint="需要紧急处理" tone="danger"/></section>
       <section className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">CERTIFICATE EXPIRY ALERTS</p><h2>托管证书到期预警</h2></div><span className="muted">提前 30 / 15 / 7 / 3 / 1 天关注</span></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>剩余时间</th><th>到期时间</th><th>处理建议</th></tr></thead><tbody>{expiryAlerts.map(({cert,days}) => <tr key={cert.id}><td><strong>{cert.domains.join(', ')}</strong></td><td><Status value={days<=0?'expired':'pending'}/><span className={days<=7?'warning-text':''}>{days<=0?'已过期':days+' 天'}</span></td><td>{date(cert.notAfter)}</td><td>{cert.ca==='manual'?'请向商业 CA 续购 / 重新签发后导入更新':'检查 ACME 续期状态'}</td></tr>)}{expiryAlerts.length===0&&<tr><td colSpan={4} className="empty">目前没有 30 天内到期的托管证书。</td></tr>}</tbody></table></div></section>
-      <section id="renewal-settings" className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">AUTOMATED RENEWAL · PHASE 5</p><h2>自动续期策略</h2></div><span className="muted">仅对 ACME 托管证书开放</span></div><form onSubmit={saveRenewalPolicy} className="acme-form">
+      {canOperate && (
+<section id="renewal-settings" className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">AUTOMATED RENEWAL · PHASE 5</p><h2>自动续期策略</h2></div><span className="muted">仅对 ACME 托管证书开放</span></div><form onSubmit={saveRenewalPolicy} className="acme-form">
         <label>选择证书<select value={policyCertificateId} onChange={e => selectRenewalCertificate(e.target.value)} required><option value="">选择需要设置的 ACME 证书</option>{managedCertificates.filter(cert => cert.ca !== 'manual' && cert.status === 'active').map(cert => <option key={cert.id} value={cert.id}>{cert.domains.join(', ')} · {cert.ca}</option>)}</select></label>
         <label>续期提前天数<input type="number" min="1" max="90" value={policyRenewBeforeDays} onChange={e => setPolicyRenewBeforeDays(e.target.value)} required/><small>默认提前 30 天触发；失败后按 1 小时、6 小时、12 小时、24 小时退避重试。</small></label>
         <label className="wide-field"><span><input type="checkbox" checked={policyEnabled} onChange={e => { setPolicyEnabled(e.target.checked); if (!e.target.checked) setPolicyAutoDeploy(false) }}/> 启用自动续期</span><small>默认关闭，必须由管理员明确启用。手动导入的商业证书不会自动续期。</small></label>
@@ -359,8 +426,12 @@ export default function App() {
         {policyAutoDeploy && <><label>Linux Agent<select value={policyAgentId} onChange={e => setPolicyAgentId(e.target.value)} required><option value="">选择部署节点</option>{agents.filter(agent => agent.os.toLowerCase() === 'linux').map(agent => <option key={agent.id} value={agent.id}>{agent.name} · {agent.status}</option>)}</select></label><label>部署域名 / SNI<input value={policyServerName} onChange={e => setPolicyServerName(e.target.value)} placeholder="www.example.com" required/></label><label>TLS 验证地址<input value={policyVerifyAddress} onChange={e => setPolicyVerifyAddress(e.target.value)} placeholder="127.0.0.1" required/></label><label>TLS 验证端口<input type="number" min="1" max="65535" value={policyVerifyPort} onChange={e => setPolicyVerifyPort(e.target.value)} required/></label></>}
         <div className="acme-actions"><button className="primary" disabled={policySaving || !policyCertificateId}>{policySaving ? '保存中…' : '保存自动续期策略'}</button><span className="hint">{renewalPolicies.find(item => item.certificateId === policyCertificateId)?.lastSuccessAt ? '上次续期成功：' + date(renewalPolicies.find(item => item.certificateId === policyCertificateId)?.lastSuccessAt) : '尚无自动续期成功记录。'}</span></div>
       </form></section>
-      <section className="panel add-panel"><div><p className="eyebrow">NEW TARGET</p><h2>添加监控域名</h2><p className="muted">输入域名后，系统将自动探测公开 TLS 证书。</p></div><form onSubmit={addDomain} className="add-form"><input value={hostname} onChange={e => setHostname(e.target.value)} placeholder="例如 www.example.com" required/><input className="port-input" type="number" min="1" max="65535" value={port} onChange={e => setPort(e.target.value)} required/><button className="primary" disabled={loading}>{loading ? '提交中…' : '+ 添加域名'}</button></form><p className="hint wide">公开证书探测不需要私钥；探测私有网络需显式启用 --allow-private-probes。</p></section>
-      <section className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">ACME ISSUANCE</p><h2>申请 / 托管新证书</h2></div><span className="muted">Let's Encrypt · ZeroSSL · 其他 ACME CA</span></div><form onSubmit={issueCertificate} className="acme-form">
+)}
+      {canOperate && (
+<section className="panel add-panel"><div><p className="eyebrow">NEW TARGET</p><h2>添加监控域名</h2><p className="muted">输入域名后，系统将自动探测公开 TLS 证书。</p></div><form onSubmit={addDomain} className="add-form"><input value={hostname} onChange={e => setHostname(e.target.value)} placeholder="例如 www.example.com" required/><input className="port-input" type="number" min="1" max="65535" value={port} onChange={e => setPort(e.target.value)} required/><button className="primary" disabled={loading}>{loading ? '提交中…' : '+ 添加域名'}</button></form><p className="hint wide">公开证书探测不需要私钥；探测私有网络需显式启用 --allow-private-probes。</p></section>
+)}
+      {canOperate && (
+<section className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">ACME ISSUANCE</p><h2>申请 / 托管新证书</h2></div><span className="muted">Let's Encrypt · ZeroSSL · 其他 ACME CA</span></div><form onSubmit={issueCertificate} className="acme-form">
         <label>证书域名<input value={acmeDomains} onChange={e => setAcmeDomains(e.target.value)} placeholder="example.com, www.example.com, *.example.com" required/></label>
         <label>联系邮箱<input type="email" value={acmeEmail} onChange={e => setAcmeEmail(e.target.value)} placeholder="admin@example.com" required/></label>
         <label>证书颁发机构<select value={acmeCA} onChange={e => setAcmeCA(e.target.value)}><option value="letsencrypt">Let's Encrypt（生产）</option><option value="letsencrypt-staging">Let's Encrypt（测试）</option><option value="zerossl">ZeroSSL</option><option value="googletrust">Google Trust Services</option><option value="googletrust-staging">Google Trust（测试）</option><option value="actalis">Actalis</option><option value="globalsign">GlobalSign</option><option value="digicert">DigiCert ACME</option><option value="sectigo">Sectigo DV</option><option value="sectigoov">Sectigo OV</option><option value="sectigoev">Sectigo EV</option><option value="sslcomrsa">SSL.com RSA</option><option value="sslcomecc">SSL.com ECC</option><option value="freessl">FreeSSL</option><option value="litessl">LiteSSL</option><option value="peeringhub">PeeringHub</option></select></label>
@@ -369,14 +440,18 @@ export default function App() {
         {!['letsencrypt','letsencrypt-staging','zerossl'].includes(acmeCA) && <><label>External Account Binding KID<input value={acmeEABKid} onChange={e => setAcmeEABKid(e.target.value)} placeholder="CA 提供的 EAB KID（如需要）"/></label><label>External Account Binding HMAC Key<input type="password" value={acmeEABHMAC} onChange={e => setAcmeEABHMAC(e.target.value)} placeholder="CA 提供的 EAB HMAC Key（如需要）"/></label></>}
         <div className="acme-actions"><button className="primary" disabled={acmeLoading}>{acmeLoading ? '提交中…' : '申请并托管证书'}</button><span className="hint">通配符证书必须使用 DNS-01。签发完成后可下载 PEM 证书包。</span></div>
       </form></section>
-      <section className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">IMPORT CERTIFICATE</p><h2>导入现有 PFX / P12 证书</h2></div><span className="muted">商业 CA / 其他系统导出的证书包</span></div><form onSubmit={importPFX} className="acme-form">
+)}
+      {canOperate && (
+<section className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">IMPORT CERTIFICATE</p><h2>导入现有 PFX / P12 证书</h2></div><span className="muted">商业 CA / 其他系统导出的证书包</span></div><form onSubmit={importPFX} className="acme-form">
         <label>证书域名<input value={pfxDomains} onChange={e => setPfxDomains(e.target.value)} placeholder="example.com, www.example.com" required/></label>
         <label>更新已有证书（可选）<select value={pfxReplaceId} onChange={e => { const id = e.target.value; setPfxReplaceId(id); const cert = managedCertificates.find(item => item.id === id); if (cert) setPfxDomains(cert.domains.join(', ')) }}><option value="">作为新证书导入</option>{managedCertificates.map(cert => <option key={cert.id} value={cert.id}>{cert.domains.join(', ')} · {cert.ca}</option>)}</select></label>
         <label>PFX / P12 文件<input key={pfxInputKey} type="file" accept=".pfx,.p12,application/x-pkcs12" onChange={e => setPfxFile(e.target.files?.[0] || null)} required/></label>
         <label>导出密码<input type="password" value={pfxPassword} onChange={e => setPfxPassword(e.target.value)} placeholder="输入 PFX 密码；无密码可留空"/></label>
         <div className="acme-actions"><button className="primary" disabled={loading || !pfxFile}>{loading ? "导入中…" : pfxReplaceId ? "更新并保存历史版本" : "导入并托管 PFX"}</button><span className="hint">密码仅用于本次导入。更新时必须与原证书域名集合一致，旧版本自动归档。</span></div>
       </form></section>
-      <section className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">PEM IMPORT</p><h2>导入 PEM / CRT / KEY 证书</h2></div><span className="muted">适用于 DigiCert / Sectigo / GlobalSign 等商业证书</span></div><form onSubmit={importPEM} className="acme-form">
+)}
+      {canOperate && (
+<section className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">PEM IMPORT</p><h2>导入 PEM / CRT / KEY 证书</h2></div><span className="muted">适用于 DigiCert / Sectigo / GlobalSign 等商业证书</span></div><form onSubmit={importPEM} className="acme-form">
         <label>证书域名<input value={pemDomains} onChange={e => setPemDomains(e.target.value)} placeholder="example.com, www.example.com" required/></label>
         <label>更新已有证书（可选）<select value={pemReplaceId} onChange={e => { const id = e.target.value; setPemReplaceId(id); const cert = managedCertificates.find(item => item.id === id); if (cert) setPemDomains(cert.domains.join(', ')) }}><option value="">作为新证书导入</option>{managedCertificates.map(cert => <option key={cert.id} value={cert.id}>{cert.domains.join(', ')} · {cert.ca}</option>)}</select></label>
         <label>证书文件（CRT / CER / PEM / Fullchain）<input key={pemInputKey} type="file" accept=".crt,.cer,.pem,application/x-pem-file" onChange={e => setPemCertificateFile(e.target.files?.[0] || null)} required/></label>
@@ -384,7 +459,9 @@ export default function App() {
         <label>中间证书链（可选）<input key={pemInputKey + 2000} type="file" accept=".crt,.cer,.pem" onChange={e => setPemIssuerFile(e.target.files?.[0] || null)}/></label>
         <div className="acme-actions"><button className="primary" disabled={loading || !pemCertificateFile || !pemPrivateKeyFile}>{loading ? "导入中…" : pemReplaceId ? "更新并保存历史版本" : "导入并托管 PEM"}</button><span className="hint">支持 Fullchain + 私钥；可选单独上传 CA 链。私钥通过 HTTPS 传输后使用 Vault 加密保存。</span></div>
       </form></section>
-            <section className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">NGINX DEPLOYMENT · PHASE 4</p><h2>部署证书到 Nginx</h2></div><span className="muted">Linux Agent · 自动备份与回滚</span></div><form onSubmit={deployNginxToAgent} className="acme-form">
+)}
+            {canOperate && (
+<section className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">NGINX DEPLOYMENT · PHASE 4</p><h2>部署证书到 Nginx</h2></div><span className="muted">Linux Agent · 自动备份与回滚</span></div><form onSubmit={deployNginxToAgent} className="acme-form">
         <label>Linux Agent<select value={nginxAgentId} onChange={e => setNginxAgentId(e.target.value)} required><option value="">选择部署目标</option>{agents.filter(a => a.os.toLowerCase() === 'linux').map(a => <option key={a.id} value={a.id}>{a.name} · {a.status}</option>)}</select></label>
         <label>托管证书<select value={nginxCertificateId} onChange={e => { const id = e.target.value; setNginxCertificateId(id); const cert = managedCertificates.find(item => item.id === id); setNginxServerName(cert?.domains.find(name => !name.startsWith('*.')) || '') }} required><option value="">选择有效证书</option>{managedCertificates.filter(c => c.status === 'active').map(c => <option key={c.id} value={c.id}>{c.domains.join(', ')} · {date(c.notAfter)}</option>)}</select></label>
         <label>部署域名 / SNI<input value={nginxServerName} onChange={e => setNginxServerName(e.target.value)} placeholder="example.com" required/><small>必须由所选证书覆盖；通配符证书请填写实际主机名。</small></label>
@@ -392,11 +469,13 @@ export default function App() {
         <label>TLS 验证端口<input type="number" min="1" max="65535" value={nginxVerifyPort} onChange={e => setNginxVerifyPort(e.target.value)} required/></label>
         <div className="acme-actions"><button className="primary" disabled={nginxLoading || !agents.some(a => a.os.toLowerCase() === 'linux') || !managedCertificates.some(c => c.status === 'active')}>{nginxLoading ? '创建任务中…' : '创建 Nginx 部署任务'}</button><span className="hint">Agent 仅执行固定的 nginx -t 和 systemctl reload nginx，不支持远程 Shell。Nginx 虚拟主机须预先引用 SSLGuard 证书路径。</span></div>
       </form></section>
-            <section className="content-grid"><div className="panel"><div className="panel-head"><div><p className="eyebrow">DOMAINS</p><h2>域名巡检</h2></div><button className="ghost" onClick={() => void refresh()}>刷新</button></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>状态</th><th>证书有效期</th><th>操作</th></tr></thead><tbody>{domains.map(d => { const c=latestByDomain.get(d.id); const days=c?daysLeft(c.notAfter):null; return <tr key={d.id}><td><strong>{d.hostname}</strong><small>:{d.port}</small></td><td><Status value={d.status}/></td><td>{c ? <span className={days!==null&&days<=30?'warning-text':''}>{days!==null&&days<=0?'已过期':`剩余 ${days} 天`}</span> : '等待探测'}</td><td><button className="link-button" onClick={() => void probe(d.id)}>重新检测</button></td></tr> })}{domains.length===0&&<tr><td colSpan={4} className="empty">尚未添加域名</td></tr>}</tbody></table></div></div>
-        <div className="panel"><div className="panel-head"><div><p className="eyebrow">AGENTS</p><h2>Agent 节点</h2></div><button className="ghost" onClick={() => void createEnrollmentToken()}>生成注册令牌</button></div><div className="agent-list">{agents.map(a=><div className="agent-row" key={a.id}><div className="agent-icon">{a.os.toLowerCase().includes('win')?'W':'L'}</div><div className="agent-info"><strong>{a.name}</strong><small>{a.os} · {a.arch}</small></div><Status value={a.status}/><button className="link-button" onClick={() => void queueAgentPing(a.id)}>连通性测试</button></div>)}{agents.length===0&&<div className="empty">暂无 Agent 注册。可在服务器安装 Agent 后进行注册。</div>}</div></div></section>
+)}
+            <section className="content-grid"><div className="panel"><div className="panel-head"><div><p className="eyebrow">DOMAINS</p><h2>域名巡检</h2></div><button className="ghost" onClick={() => void refresh()}>刷新</button></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>状态</th><th>证书有效期</th><th>操作</th></tr></thead><tbody>{domains.map(d => { const c=latestByDomain.get(d.id); const days=c?daysLeft(c.notAfter):null; return <tr key={d.id}><td><strong>{d.hostname}</strong><small>:{d.port}</small></td><td><Status value={d.status}/></td><td>{c ? <span className={days!==null&&days<=30?'warning-text':''}>{days!==null&&days<=0?'已过期':`剩余 ${days} 天`}</span> : '等待探测'}</td><td>{canOperate && <button className="link-button" onClick={() => void probe(d.id)}>重新检测</button>}</td></tr> })}{domains.length===0&&<tr><td colSpan={4} className="empty">尚未添加域名</td></tr>}</tbody></table></div></div>
+        <div className="panel"><div className="panel-head"><div><p className="eyebrow">AGENTS</p><h2>Agent 节点</h2></div>{canOperate && <button className="ghost" onClick={() => void createEnrollmentToken()}>生成注册令牌</button>}</div><div className="agent-list">{agents.map(a=><div className="agent-row" key={a.id}><div className="agent-icon">{a.os.toLowerCase().includes('win')?'W':'L'}</div><div className="agent-info"><strong>{a.name}</strong><small>{a.os} · {a.arch}</small></div><Status value={a.status}/>{canOperate && <button className="link-button" onClick={() => void queueAgentPing(a.id)}>连通性测试</button>}</div>)}{agents.length===0&&<div className="empty">暂无 Agent 注册。可在服务器安装 Agent 后进行注册。</div>}</div></div></section>
       <section className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">AGENT TASK QUEUE</p><h2>Agent 任务队列</h2></div><span className="muted">最近 {agentTasks.length} 项</span></div><div className="table-wrap"><table><thead><tr><th>Agent</th><th>任务类型</th><th>状态</th><th>尝试次数</th><th>更新时间</th><th>错误信息</th></tr></thead><tbody>{agentTasks.map(t => { const agent = agents.find(a => a.id === t.agentId); return <tr key={t.id}><td><strong>{agent?.name || t.agentId.slice(0, 8)}</strong></td><td>{t.kind}</td><td><Status value={t.status}/></td><td>{t.attempts}/{t.maxAttempts}</td><td>{date(t.updatedAt)}</td><td>{t.error || '—'}</td></tr> })}{agentTasks.length===0&&<tr><td colSpan={6} className="empty">暂无 Agent 任务。可在 Agent 节点中下发连通性测试。</td></tr>}</tbody></table></div></section>
       {historyCertificateId && <section className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">CERTIFICATE VERSION HISTORY</p><h2>证书历史版本</h2></div><button className="ghost" onClick={() => { setHistoryCertificateId(''); setCertificateVersions([]) }}>关闭</button></div>{historyLoading ? <div className="empty">正在读取历史版本…</div> : <div className="table-wrap"><table><thead><tr><th>版本</th><th>颁发者</th><th>SHA-256 指纹</th><th>原证书到期时间</th><th>归档时间</th></tr></thead><tbody>{certificateVersions.map(v => <tr key={v.id}><td><strong>V{v.version}</strong></td><td>{v.issuer}</td><td><code>{v.fingerprintSha256.slice(0,24)}…</code></td><td>{date(v.notAfter)}</td><td>{date(v.replacedAt)}</td></tr>)}{certificateVersions.length===0&&<tr><td colSpan={5} className="empty">该证书尚无历史版本；首次更新或 ACME 续期后会自动归档旧版本。</td></tr>}</tbody></table></div>}</section>}
-      <section id="notification-settings" className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">NOTIFICATION CHANNELS</p><h2>邮件与 Webhook 告警</h2></div><span className="muted">SMTP 必须启用 STARTTLS</span></div><form onSubmit={saveNotificationSettings} className="acme-form">
+      {canOperate && (
+<section id="notification-settings" className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">NOTIFICATION CHANNELS</p><h2>邮件与 Webhook 告警</h2></div><span className="muted">SMTP 必须启用 STARTTLS</span></div><form onSubmit={saveNotificationSettings} className="acme-form">
         <label className="wide-field"><span><input type="checkbox" checked={notifyEnabled} onChange={e => setNotifyEnabled(e.target.checked)}/> 启用通知投递</span><small>通知配置和密码使用本地 Vault AES-256-GCM 加密保存。</small></label>
         <label>SMTP 主机<input value={smtpHost} onChange={e => setSmtpHost(e.target.value)} placeholder="smtp.example.com"/></label>
         <label>SMTP 端口<input type="number" min="1" max="65535" value={smtpPort} onChange={e => setSmtpPort(e.target.value)}/></label>
@@ -408,13 +487,38 @@ export default function App() {
         <label className="wide-field">Webhook Bearer Token<input type="password" value={webhookToken} onChange={e => setWebhookToken(e.target.value)} placeholder={notificationSettings?.webhookTokenConfigured ? '已配置；留空保持不变' : '可选的接收端认证令牌'}/></label>
         <div className="acme-actions"><button className="primary" disabled={notificationSaving}>{notificationSaving ? '保存中…' : '保存通知配置'}</button><button type="button" className="ghost" disabled={notificationTesting || !notificationSettings?.enabled} onClick={() => void testNotification()}>{notificationTesting ? '测试中…' : '发送测试通知'}</button><span className="hint">到期提醒：30 / 15 / 7 / 3 / 1 天及已过期；续期成功、失败和自动部署任务创建结果也会通知。</span></div>
       </form></section>
+)}
       <section id="notification-events" className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">NOTIFICATION DELIVERY LOG</p><h2>通知投递记录</h2></div><span className="muted">最近 {notificationEvents.length} 条</span></div><div className="table-wrap"><table><thead><tr><th>事件</th><th>状态</th><th>尝试次数</th><th>创建时间</th><th>错误信息</th></tr></thead><tbody>{notificationEvents.map(event => <tr key={event.id}><td><strong>{event.eventType}</strong><small>{event.certificateId.slice(0,12)}</small></td><td><Status value={event.status}/></td><td>{event.attempts}/10</td><td>{date(event.createdAt)}</td><td>{event.lastError || '—'}</td></tr>)}{notificationEvents.length===0&&<tr><td colSpan={5} className="empty">暂无通知投递记录。启用通知后，系统会在到期或续期事件发生时创建记录。</td></tr>}</tbody></table></div></section>
-      <section id="managed-certificates" className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">MANAGED CERTIFICATES</p><h2>托管证书</h2></div><span className="muted">共 {managedCertificates.length} 张</span></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>CA / 验证</th><th>到期时间</th><th>状态</th><th>操作</th></tr></thead><tbody>{managedCertificates.map(c=>{const days=daysLeft(c.notAfter);return <tr key={c.id}><td><strong>{c.domains.join(', ')}</strong><small>{c.fingerprintSha256.slice(0,24)}…</small><small>{renewalPolicies.find(p => p.certificateId === c.id)?.enabled ? '自动续期已启用' : (c.ca === 'manual' ? '手动商业证书' : '自动续期未启用')}</small></td><td>{c.ca==='manual'?'手动导入':c.ca}<small>{c.issuer}{c.challenge?` · ${c.challenge}`:''}{c.dnsProvider?` · ${c.dnsProvider}`:''}</small></td><td><span className={days<=30?'warning-text':''}>{date(c.notAfter)}（{days<=0?'已过期':`剩余 ${days} 天`}）</span></td><td><Status value={c.status}/></td><td><button className="link-button" onClick={()=>void openCertificateHistory(c.id)}>历史</button><button className="link-button" onClick={()=>void renewManaged(c.id)}>续期</button><button className="link-button" onClick={()=>void downloadManaged(c.id)}>下载</button></td></tr>})}{managedCertificates.length===0&&<tr><td colSpan={5} className="empty">尚无托管证书。使用上方 ACME 表单申请，或通过 API 导入 PEM 证书。</td></tr>}</tbody></table></div></section>
+      {isAdmin && <>
+      <section id="access-control" className="panel acme-panel">
+        <div className="panel-head"><div><p className="eyebrow">ACCESS CONTROL</p><h2>访问令牌管理</h2></div><span className="muted">当前身份：{session ? session.name + ' · ' + roleLabel(session.role) : '—'}</span></div>
+        <form onSubmit={createAccessToken} className="acme-form">
+          <label>令牌名称<input value={accessTokenName} onChange={e => setAccessTokenName(e.target.value)} placeholder="例如：运维值班 / 只读审计" maxLength={80} required/></label>
+          <label>角色<select value={accessTokenRole} onChange={e => setAccessTokenRole(e.target.value as 'operator' | 'viewer')}><option value="operator">Operator · 运维操作</option><option value="viewer">Viewer · 只读查看</option></select></label>
+          <label>有效期<select value={accessTokenExpiresInDays} onChange={e => setAccessTokenExpiresInDays(e.target.value)}><option value="30">30 天</option><option value="90">90 天</option><option value="180">180 天</option><option value="365">365 天</option><option value="0">永久（不推荐）</option></select></label>
+          <div className="acme-actions"><button className="primary" disabled={accessTokenSaving || !accessTokenName.trim()}>{accessTokenSaving ? '创建中…' : '创建访问令牌'}</button><span className="hint">令牌只在创建时显示一次；优先设置较短有效期。</span></div>
+        </form>
+        {createdAccessToken && <div className="token-secret"><strong>新令牌（仅本次显示）</strong><code>{createdAccessToken}</code><span>请立即复制并保存在密码管理器中。刷新或关闭页面后无法再次查看。</span></div>}
+        <div className="table-wrap"><table><thead><tr><th>名称</th><th>角色</th><th>创建时间</th><th>有效期至</th><th>最后使用</th><th>状态</th><th>操作</th></tr></thead><tbody>
+          {accessTokens.map(item => { const expired = item.expiresAt ? new Date(item.expiresAt).getTime() <= Date.now() : false; const revoked = Boolean(item.revokedAt); return <tr key={item.id}><td><strong>{item.name}</strong></td><td>{roleLabel(item.role)}</td><td>{date(item.createdAt)}</td><td>{item.expiresAt ? date(item.expiresAt) : '永不过期'}</td><td>{date(item.lastUsedAt)}</td><td><Status value={revoked ? 'revoked' : expired ? 'expired' : 'active'}/></td><td>{!revoked && <button className="link-button" onClick={() => void revokeAccessToken(item.id)}>撤销</button>}</td></tr> })}
+          {accessTokens.length===0&&<tr><td colSpan={7} className="empty">暂无访问令牌。创建 Operator 或 Viewer 令牌后可在此管理。</td></tr>}
+        </tbody></table></div>
+      </section>
+      <section id="audit-logs" className="panel cert-panel">
+        <div className="panel-head"><div><p className="eyebrow">AUDIT LOG</p><h2>审计记录</h2></div><span className="muted">最近 {auditLogs.length} 条 · 当前记录访问令牌创建与撤销操作</span></div>
+        <div className="table-wrap"><table><thead><tr><th>时间</th><th>操作者</th><th>操作</th><th>资源</th><th>结果</th></tr></thead><tbody>
+          {auditLogs.map(item => <tr key={item.id}><td>{date(item.createdAt)}</td><td>{item.actor}</td><td>{item.action}</td><td><code>{item.resource}</code></td><td>{item.result}</td></tr>)}
+          {auditLogs.length===0&&<tr><td colSpan={5} className="empty">暂无审计记录。</td></tr>}
+        </tbody></table></div>
+      </section>
+      </>}
+      <section id="managed-certificates" className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">MANAGED CERTIFICATES</p><h2>托管证书</h2></div><span className="muted">共 {managedCertificates.length} 张</span></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>CA / 验证</th><th>到期时间</th><th>状态</th><th>操作</th></tr></thead><tbody>{managedCertificates.map(c=>{const days=daysLeft(c.notAfter);return <tr key={c.id}><td><strong>{c.domains.join(', ')}</strong><small>{c.fingerprintSha256.slice(0,24)}…</small><small>{renewalPolicies.find(p => p.certificateId === c.id)?.enabled ? '自动续期已启用' : (c.ca === 'manual' ? '手动商业证书' : '自动续期未启用')}</small></td><td>{c.ca==='manual'?'手动导入':c.ca}<small>{c.issuer}{c.challenge?` · ${c.challenge}`:''}{c.dnsProvider?` · ${c.dnsProvider}`:''}</small></td><td><span className={days<=30?'warning-text':''}>{date(c.notAfter)}（{days<=0?'已过期':`剩余 ${days} 天`}）</span></td><td><Status value={c.status}/></td><td><button className="link-button" onClick={()=>void openCertificateHistory(c.id)}>历史</button>{canOperate && <button className="link-button" onClick={()=>void renewManaged(c.id)}>续期</button>}{isAdmin && <button className="link-button" onClick={()=>void downloadManaged(c.id)}>下载</button>}</td></tr>})}{managedCertificates.length===0&&<tr><td colSpan={5} className="empty">尚无托管证书。使用上方 ACME 表单申请，或通过 API 导入 PEM 证书。</td></tr>}</tbody></table></div></section>
       <section className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">DISCOVERED CERTIFICATES</p><h2>最近发现的公开证书</h2></div><span className="muted">共 {certificates.length} 条记录</span></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>颁发者</th><th>到期时间</th><th>证书链</th><th>SHA-256 指纹</th></tr></thead><tbody>{certificates.slice(0,12).map(c=><tr key={c.id}><td><strong>{c.hostname}</strong><small>{c.subject}</small></td><td>{c.issuer}</td><td>{date(c.notAfter)}</td><td><Status value={c.chainValid?'valid':'invalid'}/></td><td><code>{c.fingerprintSha256.slice(0,20)}…</code></td></tr>)}{certificates.length===0&&<tr><td colSpan={5} className="empty">暂无证书数据。添加域名后自动开始探测。</td></tr>}</tbody></table></div></section>
       <footer>SSLGuard v0.6.0 · 自动续期调度 · 邮件 / Webhook 告警</footer>
     </main>
   </div>
 }
 
+function roleLabel(role: string) { return ({ admin: '超级管理员', operator: '运维人员', viewer: '只读访客' } as Record<string, string>)[role] || role }
 function Stat({label,value,hint,tone='normal'}:{label:string;value:number;hint:string;tone?:string}) { return <div className={`stat-card ${tone}`}><span>{label}</span><strong>{value}</strong><small>{hint}</small></div> }
-function Status({value}:{value:string}) { const good=['active','online','valid','succeeded','sent'].includes(value); const bad=['error','failed','invalid','offline','expired'].includes(value); return <span className={`status ${good?'good':bad?'bad':'pending'}`}><i/>{({active:'正常',online:'在线',valid:'完整',succeeded:'成功',sent:'已发送',sending:'发送中',error:'异常',failed:'失败',invalid:'无效',offline:'离线',pending:'等待',queued:'排队中',leased:'执行中',expired:'已过期'} as Record<string,string>)[value]||value}</span> }
+function Status({value}:{value:string}) { const good=['active','online','valid','succeeded','sent'].includes(value); const bad=['error','failed','invalid','offline','expired'].includes(value); return <span className={`status ${good?'good':bad?'bad':'pending'}`}><i/>{({active:'正常',online:'在线',valid:'完整',succeeded:'成功',sent:'已发送',sending:'发送中',error:'异常',failed:'失败',invalid:'无效',offline:'离线',pending:'等待',queued:'排队中',leased:'执行中',expired:'已过期',revoked:'已撤销'} as Record<string,string>)[value]||value}</span> }
