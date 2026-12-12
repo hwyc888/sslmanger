@@ -86,6 +86,7 @@ func Create(dataDir, outputPath string, passphrase []byte) error {
 	if err != nil {
 		return err
 	}
+	defer zeroBytes(vaultKey)
 	if len(vaultKey) != 32 {
 		return fmt.Errorf("vault.key has an unsupported size")
 	}
@@ -150,6 +151,11 @@ func Create(dataDir, outputPath string, passphrase []byte) error {
 		}
 	}
 
+	defer func() {
+		for i := range entries {
+			zeroBytes(entries[i].data)
+		}
+	}()
 	archivePath := filepath.Join(tempDir, "payload.zip")
 	if err := writeArchive(archivePath, entries); err != nil {
 		return err
@@ -636,6 +642,7 @@ func validateRestoredData(dataDir string) error {
 	if err != nil {
 		return err
 	}
+	defer zeroBytes(vaultKey)
 	if len(vaultKey) != 32 {
 		return fmt.Errorf("vault.key has an unsupported size")
 	}
