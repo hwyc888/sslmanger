@@ -10,7 +10,7 @@ Implemented:
 
 - Go control center with SQLite persistence and a React/TypeScript management console.
 - Administrator bearer-token bootstrap and domain registration.
-- Initial RBAC: expiring/revocable operator and viewer access tokens; viewers are read-only, and access-token administration plus private-key ZIP export are restricted to the bootstrap administrator.
+- RBAC management console: current session identity, bootstrap-admin-only creation/revocation of expiring Operator/Viewer tokens, and audit-log viewing. Viewer controls are read-only; private-key ZIP export and access-token administration remain bootstrap-admin-only.
 - Asynchronous public TLS certificate discovery with SAN, issuer, serial number, SHA-256 fingerprint, validity and chain metadata.
 - SSRF protection: private, loopback, link-local and reserved IP ranges are blocked by default. Private probing requires `--allow-private-probes`.
 - Agent enrollment with one-time tokens, local ECDSA identity keys, server-issued client certificates, mTLS heartbeat and task-poll foundation.
@@ -35,7 +35,7 @@ Not yet implemented or not yet production-verified:
 - PFX import/export and automated Windows certificate-store/IIS deployment.
 - Apache/Caddy deployment and broader Nginx configuration automation (Nginx virtual-host configuration is still prepared manually).
 - Signed deployment task payloads and Agent upgrade.
-- Complete RBAC policy and UI, comprehensive audit coverage, key rotation workflow, encrypted backup/restore and security acceptance suite.
+- Fine-grained per-resource authorization beyond the current role matrix, comprehensive audit coverage beyond access-token lifecycle, key rotation workflow, encrypted backup/restore and security acceptance suite.
 
 Do not treat 0.6.0 as a complete unattended production renewal/deployment system. The first Nginx flow has CI coverage but still requires acceptance on a real Linux host with Nginx installed, a configured virtual host and a production-trusted certificate. Live production ACME renewal and SMTP/Webhook delivery still require acceptance using the operator's real CA account, mail server or webhook endpoint. Commercial CA vendor-specific API purchase/renewal remains unimplemented. ACME integration has compile/unit-test coverage, but live issuance depends on a domain you control, DNS/API authorization, public reachability and the selected CA's account policies. No live certificate was issued during the CI build.
 
@@ -165,7 +165,7 @@ cd ui && npm ci && npm run build
 - Private IP probing is disabled by default to reduce SSRF risk.
 - Agent operations are not a general remote shell; arbitrary Shell/PowerShell execution is not provided.
 - The control center's administrator token, Agent CA private key and vault key must be protected.
-- Operator and Viewer tokens cannot administer access tokens or export private-key ZIPs; those actions require the bootstrap administrator token.
+- Operator and Viewer tokens cannot administer access tokens or export private-key ZIPs; those actions require the bootstrap administrator token. The console hides mutation controls from Viewer and private-key export from Operator; server-side authorization remains authoritative.
 
 ## License
 
