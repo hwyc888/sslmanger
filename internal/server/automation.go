@@ -20,13 +20,14 @@ import (
 )
 
 type renewalPolicyUpdate struct {
-	Enabled         bool   `json:"enabled"`
-	RenewBeforeDays int    `json:"renewBeforeDays"`
-	AutoDeploy      bool   `json:"autoDeploy"`
-	AgentID         string `json:"agentId,omitempty"`
-	ServerName      string `json:"serverName,omitempty"`
-	VerifyAddress   string `json:"verifyAddress,omitempty"`
-	VerifyPort      int    `json:"verifyPort,omitempty"`
+	Enabled           bool                   `json:"enabled"`
+	RenewBeforeDays   int                    `json:"renewBeforeDays"`
+	AutoDeploy        bool                   `json:"autoDeploy"`
+	DeploymentTargets []domain.DeploymentTarget `json:"deploymentTargets,omitempty"`
+	AgentID           string                 `json:"agentId,omitempty"`
+	ServerName        string                 `json:"serverName,omitempty"`
+	VerifyAddress     string                 `json:"verifyAddress,omitempty"`
+	VerifyPort        int                    `json:"verifyPort,omitempty"`
 }
 
 func (s *Server) handleListRenewalPolicies(w http.ResponseWriter, r *http.Request) {
@@ -43,7 +44,7 @@ func (s *Server) handleSaveRenewalPolicy(w http.ResponseWriter, r *http.Request)
 	cert, err := s.store.GetManagedCertificate(id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			writeError(w, http.StatusNotFound, "certificate_not_found", "managed certificate not found")
+			writeError(w, http.StatusNotFound, "certificate_not_found", "certificate not found")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
@@ -65,29 +66,38 @@ func (s *Server) handleSaveRenewalPolicy(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "automatic_renewal_unavailable", "automatic renewal requires an active ACME-managed certificate")
 		return
 	}
+	targets := req.DeploymentTargets
+	if len(targets) == 0 && req.AutoDeploy {
+		targets = []domain.DeploymentTarget{{
+			Kind: "nginx", AgentID: req.AgentID, ServerName: req.ServerName,
+			VerifyAddress: req.VerifyAddress, VerifyPort: req.VerifyPort,
+		}}
+	}
+	if len(targets) > 10 {
+		writeError(w, http.StatusBadRequest, "too_many_deployment_targets", "at most 10 deployment targets are allowed")
+		return
+	}
+	if len(targets) > 0 && !req.Enabled {
+		writeError(w, http.StatusBadRequest, "auto_deploy_requires_renewal", "enable automatic renewal before configuring deployment targets")
+		return
+	}
+	normalized, err := s.validateRenewalDeploymentTargets(id, targets)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_deployment_target", err.Error())
+		return
+	}
 	policy := domain.RenewalPolicy{
 		CertificateID: id, Enabled: req.Enabled, RenewBeforeDays: req.RenewBeforeDays,
-		AutoDeploy: req.AutoDeploy, AgentID: req.AgentID, ServerName: req.ServerName,
-		VerifyAddress: req.VerifyAddress, VerifyPort: req.VerifyPort,
+		AutoDeploy: len(normalized) > 0, DeploymentTargets: normalized, VerifyPort: 443,
 	}
-	if policy.AutoDeploy {
-		if !policy.Enabled {
-			writeError(w, http.StatusBadRequest, "auto_deploy_requires_renewal", "enable automatic renewal before enabling automatic deployment")
-			return
+	for _, target := range normalized {
+		if target.Kind == "nginx" {
+			policy.AgentID = target.AgentID
+			policy.ServerName = target.ServerName
+			policy.VerifyAddress = target.VerifyAddress
+			policy.VerifyPort = target.VerifyPort
+			break
 		}
-		target, targetErr := s.validateNginxDeployment(policy.AgentID, nginxDeploymentRequest{
-			CertificateID: id, ServerName: policy.ServerName,
-			VerifyAddress: policy.VerifyAddress, VerifyPort: policy.VerifyPort,
-		})
-		if targetErr != nil {
-			writeError(w, http.StatusBadRequest, "invalid_deployment_target", targetErr.Error())
-			return
-		}
-		policy.ServerName = target.ServerName
-		policy.VerifyAddress = target.VerifyAddress
-		policy.VerifyPort = target.VerifyPort
-	} else {
-		policy.AgentID, policy.ServerName, policy.VerifyAddress, policy.VerifyPort = "", "", "", 443
 	}
 	if err = s.store.SaveRenewalPolicy(policy); err != nil {
 		writeError(w, http.StatusInternalServerError, "renewal_policy_save_failed", err.Error())
@@ -110,6 +120,110 @@ func (s *Server) handleSaveRenewalPolicy(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	writeError(w, http.StatusInternalServerError, "renewal_policy_missing", "saved renewal policy could not be read")
+}
+
+func (s *Server) validateRenewalDeploymentTargets(certificateID string, targets []domain.DeploymentTarget) ([]domain.DeploymentTarget, error) {
+	normalized := make([]domain.DeploymentTarget, 0, len(targets))
+	seen := make(map[string]struct{}, len(targets))
+	for _, target := range targets {
+		target.Kind = strings.ToLower(strings.TrimSpace(target.Kind))
+		switch target.Kind {
+		case "nginx":
+			payload, err := s.validateNginxDeployment(target.AgentID, nginxDeploymentRequest{
+				CertificateID: certificateID, ServerName: target.ServerName,
+				VerifyAddress: target.VerifyAddress, VerifyPort: target.VerifyPort,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("Nginx target on Agent %s: %w", target.AgentID, err)
+			}
+			target.SiteName = ""
+			target.HTTPSPort = 443
+			target.ServerName = payload.ServerName
+			target.VerifyAddress = payload.VerifyAddress
+			target.VerifyPort = payload.VerifyPort
+		case "iis":
+			payload, err := s.validateIISDeployment(target.AgentID, iisDeploymentRequest{
+				CertificateID: certificateID, SiteName: target.SiteName, ServerName: target.ServerName,
+				HTTPSPort: target.HTTPSPort, VerifyAddress: target.VerifyAddress, VerifyPort: target.VerifyPort,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("IIS target %s on Agent %s: %w", target.SiteName, target.AgentID, err)
+			}
+			target.SiteName = payload.SiteName
+			target.ServerName = payload.ServerName
+			target.HTTPSPort = payload.HTTPSPort
+			target.VerifyAddress = payload.VerifyAddress
+			target.VerifyPort = payload.VerifyPort
+		default:
+			return nil, fmt.Errorf("unsupported deployment target kind %q", target.Kind)
+		}
+		key := strings.ToLower(strings.Join([]string{target.Kind, target.AgentID, target.SiteName, target.ServerName, fmt.Sprint(target.HTTPSPort), target.VerifyAddress, fmt.Sprint(target.VerifyPort)}, "|"))
+		if _, ok := seen[key]; ok {
+			return nil, errors.New("duplicate deployment targets are not allowed")
+		}
+		seen[key] = struct{}{}
+		normalized = append(normalized, target)
+	}
+	return normalized, nil
+}
+
+type renewalDeploymentQueueResult struct {
+	Kind     string `json:"kind"`
+	AgentID  string `json:"agentId"`
+	SiteName string `json:"siteName,omitempty"`
+	ServerName string `json:"serverName"`
+	TaskID   string `json:"taskId,omitempty"`
+	Status   string `json:"status"`
+	Error    string `json:"error,omitempty"`
+}
+
+func (s *Server) queueRenewalDeploymentTargets(certificateID string, targets []domain.DeploymentTarget) []renewalDeploymentQueueResult {
+	results := make([]renewalDeploymentQueueResult, 0, len(targets))
+	for _, target := range targets {
+		result := renewalDeploymentQueueResult{
+			Kind: target.Kind, AgentID: target.AgentID, SiteName: target.SiteName,
+			ServerName: target.ServerName, Status: "failed",
+		}
+		var task domain.AgentTask
+		var err error
+		switch target.Kind {
+		case "nginx":
+			task, err = s.queueNginxDeploymentTask(target.AgentID, nginxDeploymentRequest{
+				CertificateID: certificateID, ServerName: target.ServerName,
+				VerifyAddress: target.VerifyAddress, VerifyPort: target.VerifyPort,
+			})
+		case "iis":
+			task, err = s.queueIISDeploymentTask(target.AgentID, iisDeploymentRequest{
+				CertificateID: certificateID, SiteName: target.SiteName, ServerName: target.ServerName,
+				HTTPSPort: target.HTTPSPort, VerifyAddress: target.VerifyAddress, VerifyPort: target.VerifyPort,
+			})
+		default:
+			err = fmt.Errorf("unsupported deployment target kind %q", target.Kind)
+		}
+		if err != nil {
+			result.Error = err.Error()
+		} else {
+			result.TaskID = task.ID
+			result.Status = "queued"
+		}
+		results = append(results, result)
+	}
+	return results
+}
+
+func deploymentQueueSummary(results []renewalDeploymentQueueResult) (queued int, failed int, taskIDs []string, failures []string) {
+	for _, result := range results {
+		if result.Status == "queued" {
+			queued++
+			taskIDs = append(taskIDs, result.TaskID)
+			continue
+		}
+		failed++
+		label := result.Kind + " on Agent " + result.AgentID
+		if result.SiteName != "" { label += " / " + result.SiteName }
+		failures = append(failures, label+": "+result.Error)
+	}
+	return
 }
 
 func (s *Server) handleGetNotificationSettings(w http.ResponseWriter, r *http.Request) {
@@ -247,23 +361,37 @@ func (s *Server) runAutomaticRenewal(parent context.Context, candidate domain.Re
 	}
 
 	now := time.Now().UTC()
+	deploymentResults := make([]renewalDeploymentQueueResult, 0)
 	deploymentTaskID := ""
 	deploymentError := ""
 	if candidate.AutoDeploy {
-		task, deployErr := s.queueNginxDeploymentTask(candidate.AgentID, nginxDeploymentRequest{
-			CertificateID: cert.ID, ServerName: candidate.ServerName,
-			VerifyAddress: candidate.VerifyAddress, VerifyPort: candidate.VerifyPort,
-		})
-		if deployErr != nil {
-			deploymentError = deployErr.Error()
-		} else {
-			deploymentTaskID = task.ID
+		targets, targetErr := s.store.GetRenewalDeploymentTargets(candidate.CertificateID)
+		if targetErr != nil {
+			deploymentError = "load deployment targets: " + targetErr.Error()
+		} else if len(targets) == 0 {
+			// Preserve policies saved by older releases that used one Nginx target.
+			targets = []domain.DeploymentTarget{{
+				Kind: "nginx", AgentID: candidate.AgentID, ServerName: candidate.ServerName,
+				VerifyAddress: candidate.VerifyAddress, VerifyPort: candidate.VerifyPort, HTTPSPort: 443,
+			}}
+		}
+		deploymentResults = s.queueRenewalDeploymentTargets(cert.ID, targets)
+		queued, failed, taskIDs, failures := deploymentQueueSummary(deploymentResults)
+		if queued > 0 { deploymentTaskID = taskIDs[0] }
+		if failed > 0 {
+			deploymentError = strings.Join(failures, "; ")
 		}
 	}
 	job.Status = "succeeded"
-	job.Result = map[string]any{"certificateId": cert.ID, "fingerprintSha256": cert.FingerprintSHA256, "notAfter": cert.NotAfter, "deploymentTaskId": deploymentTaskID}
+	job.Result = map[string]any{
+		"certificateId": cert.ID, "fingerprintSha256": cert.FingerprintSHA256, "notAfter": cert.NotAfter,
+		"deploymentTaskId": deploymentTaskID, "deploymentTaskIds": func() []string {
+			_, _, ids, _ := deploymentQueueSummary(deploymentResults)
+			return ids
+		}(), "deploymentTargets": deploymentResults,
+	}
 	if deploymentError != "" {
-		job.Error = "certificate renewed, but automatic Nginx deployment could not be queued: " + deploymentError
+		job.Error = "certificate renewed, but one or more deployment targets could not be queued: " + deploymentError
 	}
 	job.UpdatedAt = now
 	_ = s.store.UpdateJob(job)
@@ -281,20 +409,22 @@ func (s *Server) runAutomaticRenewal(parent context.Context, candidate domain.Re
 		CertificateID: cert.ID, Domains: cert.Domains,
 		FingerprintSHA256: cert.FingerprintSHA256, NotAfter: cert.NotAfter, OccurredAt: now,
 	}, now)
-	if deploymentError != "" {
+	queuedTargets, failedTargets, taskIDs, failures := deploymentQueueSummary(deploymentResults)
+	if deploymentError != "" && failedTargets > 0 || deploymentError != "" && queuedTargets == 0 && candidate.AutoDeploy {
 		s.enqueueCertificateNotification(cert, "auto-deploy-failed:"+job.ID, notifications.Event{
-			Type: "auto_deploy_failed", Title: "SSLGuard 自动部署任务创建失败",
-			Message: fmt.Sprintf("证书 %s 已续期，但 Nginx 部署任务未能创建：%s", strings.Join(cert.Domains, ", "), deploymentError),
-			CertificateID: cert.ID, Domains: cert.Domains, FingerprintSHA256: cert.FingerprintSHA256, OccurredAt: now,
-		}, now)
-	} else if deploymentTaskID != "" {
-		s.enqueueCertificateNotification(cert, "auto-deploy-queued:"+job.ID, notifications.Event{
-			Type: "auto_deploy_queued", Title: "SSLGuard 已下发 Nginx 自动部署任务",
-			Message: fmt.Sprintf("证书 %s 已续期，Nginx Agent 部署任务 %s 已进入队列。", strings.Join(cert.Domains, ", "), deploymentTaskID),
+			Type: "auto_deploy_failed", Title: "SSLGuard 部分自动部署目标创建失败",
+			Message: fmt.Sprintf("证书 %s 已续期；%d 个部署目标已排队，%d 个目标创建失败：%s", strings.Join(cert.Domains, ", "), queuedTargets, failedTargets, deploymentError),
 			CertificateID: cert.ID, Domains: cert.Domains, FingerprintSHA256: cert.FingerprintSHA256, OccurredAt: now,
 		}, now)
 	}
-	slog.Info("automatic certificate renewal succeeded", "certificateId", cert.ID, "jobId", job.ID, "startedAt", startedAt, "deploymentTaskId", deploymentTaskID)
+	if queuedTargets > 0 {
+		s.enqueueCertificateNotification(cert, "auto-deploy-queued:"+job.ID, notifications.Event{
+			Type: "auto_deploy_queued", Title: "SSLGuard 已下发自动部署任务",
+			Message: fmt.Sprintf("证书 %s 已续期，%d 个 Nginx/IIS 部署目标已进入队列（任务：%s）。", strings.Join(cert.Domains, ", "), queuedTargets, strings.Join(taskIDs, ", ")),
+			CertificateID: cert.ID, Domains: cert.Domains, FingerprintSHA256: cert.FingerprintSHA256, OccurredAt: now,
+		}, now)
+	}
+	slog.Info("automatic certificate renewal succeeded", "certificateId", cert.ID, "jobId", job.ID, "startedAt", startedAt, "deploymentTaskIds", taskIDs)
 }
 
 func renewalRetryDelay(failures int) time.Duration {
@@ -308,6 +438,34 @@ func renewalRetryDelay(failures int) time.Duration {
 	default:
 		return 24 * time.Hour
 	}
+}
+
+func (s *Server) notifyDeploymentTaskFailure(task domain.AgentTask, message string, now time.Time) {
+	if task.Kind != "nginx.deploy" && task.Kind != "iis.deploy" {
+		return
+	}
+	var payload struct {
+		CertificateID string `json:"certificateId"`
+		SiteName string `json:"siteName"`
+		ServerName string `json:"serverName"`
+	}
+	if err := json.Unmarshal(task.Payload, &payload); err != nil || payload.CertificateID == "" {
+		return
+	}
+	cert, err := s.store.GetManagedCertificate(payload.CertificateID)
+	if err != nil {
+		return
+	}
+	target := task.Kind + " on Agent " + task.AgentID
+	if payload.SiteName != "" { target += " / " + payload.SiteName }
+	if payload.ServerName != "" { target += " / " + payload.ServerName }
+	if message == "" { message = "deployment execution or TLS verification failed" }
+	if len(message) > 1024 { message = message[:1024] }
+	s.enqueueCertificateNotification(cert, "deployment-failed:"+task.ID, notifications.Event{
+		Type: "auto_deploy_failed", Title: "SSLGuard 部署目标执行失败",
+		Message: fmt.Sprintf("证书 %s 的部署目标 %s 执行失败（任务 %s）：%s", strings.Join(cert.Domains, ", "), target, task.ID, message),
+		CertificateID: cert.ID, Domains: cert.Domains, FingerprintSHA256: cert.FingerprintSHA256, OccurredAt: now,
+	}, now)
 }
 
 func (s *Server) enqueueExpiryNotifications(now time.Time) {
