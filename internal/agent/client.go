@@ -23,7 +23,7 @@ import (
 	"time"
 )
 
-const Version = "0.2.0"
+const Version = "0.3.0"
 
 type Config struct {
 	ServerURL    string `json:"serverUrl"`

@@ -4,7 +4,7 @@ SSLGuard is an independent SSL/TLS certificate management control center for Win
 
 ## Current release status
 
-**Release: 0.2.0 — ACME issuance and managed-certificate foundation. This is not yet the complete V1.0 product.**
+**Release: 0.3.0 — ACME managed certificates and durable Agent task queue. This is not yet the complete V1.0 product.**
 
 Implemented:
 
@@ -30,7 +30,7 @@ Not yet implemented or not yet production-verified:
 - Persistent Agent task execution, signed deployment task payloads, local backup/rollback and Agent upgrade.
 - Full RBAC, key rotation workflow, encrypted backup/restore and security acceptance suite.
 
-Do not treat 0.2.0 as an unattended production renewal/deployment system. ACME integration has compile/unit-test coverage, but live issuance depends on a domain you control, DNS/API authorization, public reachability and the selected CA's account policies. No live certificate was issued during the CI build.
+Do not treat 0.3.0 as a complete unattended production renewal/deployment system. The Agent task queue currently supports only the safe `agent.ping` connectivity task; certificate deployment tasks are not yet enabled. ACME integration has compile/unit-test coverage, but live issuance depends on a domain you control, DNS/API authorization, public reachability and the selected CA's account policies. No live certificate was issued during the CI build.
 
 ## Quick start (Windows)
 
