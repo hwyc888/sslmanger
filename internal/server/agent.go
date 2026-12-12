@@ -121,6 +121,24 @@ type nginxDeploymentPayload struct {
 	VerifyPort    int    `json:"verifyPort"`
 }
 
+type iisDeploymentRequest struct {
+	CertificateID string `json:"certificateId"`
+	SiteName string `json:"siteName"`
+	ServerName string `json:"serverName"`
+	HTTPSPort int `json:"httpsPort"`
+	VerifyAddress string `json:"verifyAddress,omitempty"`
+	VerifyPort int `json:"verifyPort,omitempty"`
+}
+
+type iisDeploymentPayload struct {
+	CertificateID string `json:"certificateId"`
+	SiteName string `json:"siteName"`
+	ServerName string `json:"serverName"`
+	HTTPSPort int `json:"httpsPort"`
+	VerifyAddress string `json:"verifyAddress"`
+	VerifyPort int `json:"verifyPort"`
+}
+
 type agentTaskCertificateRequest struct {
 	LeaseToken string `json:"leaseToken"`
 }
@@ -243,6 +261,107 @@ func (s *Server) handleCreateNginxDeployment(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusAccepted, map[string]any{"task": task})
 }
 
+
+func (s *Server) handleCreateIISDeployment(w http.ResponseWriter, r *http.Request) {
+	if s.acmeService == nil {
+		writeError(w, http.StatusServiceUnavailable, "certificate_service_unavailable", "certificate service is not initialized")
+		return
+	}
+	var req iisDeploymentRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	req.SiteName = strings.TrimSpace(req.SiteName)
+	if req.SiteName == "" || len(req.SiteName) > 128 || strings.ContainsAny(req.SiteName, "\x00\r\n") {
+		writeError(w, http.StatusBadRequest, "invalid_site_name", "a valid IIS site name is required (maximum 128 characters)")
+		return
+	}
+	agentID := r.PathValue("id")
+	agent, err := s.store.GetAgent(agentID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "agent_not_found", "agent not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	if !strings.EqualFold(agent.OS, "windows") {
+		writeError(w, http.StatusBadRequest, "unsupported_agent_os", "IIS deployment requires a Windows Agent")
+		return
+	}
+	cert, err := s.store.GetManagedCertificate(req.CertificateID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "certificate_not_found", "managed certificate not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	if cert.Status != "active" {
+		writeError(w, http.StatusBadRequest, "certificate_not_active", "only active managed certificates can be deployed")
+		return
+	}
+	now := time.Now().UTC()
+	if now.Before(cert.NotBefore) || !now.Before(cert.NotAfter) {
+		writeError(w, http.StatusBadRequest, "certificate_not_valid", "managed certificate is not currently valid")
+		return
+	}
+	serverName, err := domain.NormalizeHostname(req.ServerName)
+	if err != nil || strings.HasPrefix(serverName, "*.") {
+		writeError(w, http.StatusBadRequest, "invalid_server_name", "a concrete certificate hostname is required")
+		return
+	}
+	block, _ := pem.Decode(cert.CertificatePEM)
+	if block == nil || block.Type != "CERTIFICATE" {
+		writeError(w, http.StatusBadRequest, "invalid_certificate", "managed certificate PEM is invalid")
+		return
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || leaf.VerifyHostname(serverName) != nil {
+		writeError(w, http.StatusBadRequest, "certificate_name_mismatch", "managed certificate does not cover the selected server name")
+		return
+	}
+	httpsPort := req.HTTPSPort
+	if httpsPort == 0 { httpsPort = 443 }
+	if err = domain.ValidatePort(httpsPort); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_https_port", err.Error())
+		return
+	}
+	verifyAddress := strings.TrimSpace(req.VerifyAddress)
+	if verifyAddress == "" { verifyAddress = "127.0.0.1" }
+	verifyAddress, err = domain.NormalizeHostname(verifyAddress)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_verify_address", "verification address must be a hostname or IP address without a scheme or port")
+		return
+	}
+	verifyPort := req.VerifyPort
+	if verifyPort == 0 { verifyPort = httpsPort }
+	if err = domain.ValidatePort(verifyPort); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_verify_port", err.Error())
+		return
+	}
+	payload, err := json.Marshal(iisDeploymentPayload{CertificateID: cert.ID, SiteName: req.SiteName, ServerName: serverName, HTTPSPort: httpsPort, VerifyAddress: verifyAddress, VerifyPort: verifyPort})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "task_payload_error", err.Error())
+		return
+	}
+	id, err := security.NewID()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "id_error", err.Error())
+		return
+	}
+	task := domain.AgentTask{ID: id, AgentID: agentID, Kind: "iis.deploy", Payload: payload, Status: "queued", MaxAttempts: 2, CreatedAt: now, UpdatedAt: now}
+	if err = s.store.CreateAgentTask(task); err != nil {
+		writeError(w, http.StatusInternalServerError, "task_create_failed", err.Error())
+		return
+	}
+	s.recordAudit(r, "iis.deploy", agentID+"/"+cert.ID+"/"+req.SiteName, "queued")
+	writeJSON(w, http.StatusAccepted, map[string]any{"task": task})
+}
+
 func (s *Server) handleGetAgentTaskCertificate(w http.ResponseWriter, r *http.Request) {
 	agentID := r.Header.Get("X-SSLGuard-Agent-ID")
 	taskID := r.PathValue("id")
@@ -266,9 +385,9 @@ func (s *Server) handleGetAgentTaskCertificate(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusConflict, "task_lease_invalid", "task lease is expired, invalid, or belongs to another agent")
 		return
 	}
-	if kind != "nginx.deploy" {
+	if kind != "nginx.deploy" && kind != "iis.deploy" {
 		s.recordAuditAs("agent:"+agentID, "certificate.private_key.deliver", taskID, "unsupported_task")
-		writeError(w, http.StatusBadRequest, "unsupported_task_kind", "certificate material is available only for Nginx deployment tasks")
+		writeError(w, http.StatusBadRequest, "unsupported_task_kind", "certificate material is available only for an active Nginx or IIS deployment task")
 		return
 	}
 	var payload nginxDeploymentPayload
