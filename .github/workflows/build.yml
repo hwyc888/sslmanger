@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   test-and-build:
@@ -16,12 +16,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Reassemble source archive
-        run: |
-          cat sslguard-source.tar.xz sslguard-source.tar.xz.part01 sslguard-source.tar.xz.part02 sslguard-source.tar.xz.part03 > "$RUNNER_TEMP/sslguard-source.full.tar.xz"
-          xz -t "$RUNNER_TEMP/sslguard-source.full.tar.xz"
-          tar -xJf "$RUNNER_TEMP/sslguard-source.full.tar.xz" -C .
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -33,11 +27,13 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22.16.0'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
 
       - name: Build management UI
         working-directory: ui
         run: |
-          npm install --no-audit --no-fund
+          npm ci --no-audit --no-fund
           npm run build
 
       - name: Embed UI assets
@@ -45,27 +41,6 @@ jobs:
           mkdir -p internal/webui/dist
           rm -rf internal/webui/dist/*
           cp -R ui/dist/. internal/webui/dist/
-
-      - name: Upload source snapshot
-        uses: actions/upload-artifact@v4
-        with:
-          name: sslguard-source-main
-          path: |
-            README.md
-            LICENSE
-            go.mod
-            go.sum
-            Makefile
-            cmd/
-            internal/
-            agent/
-            adapters/
-            deployments/
-            scripts/
-            docs/
-            ui/
-          if-no-files-found: error
-          retention-days: 30
 
       - name: Resolve and verify Go modules
         run: |
@@ -95,18 +70,24 @@ jobs:
           cp deployments/systemd/sslguard-agent.service dist/linux-amd64/
           cp scripts/install-agent-linux.sh dist/linux-amd64/
 
-      - name: Publish expanded source tree
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-        run: |
-          git show HEAD:.github/workflows/build.yml > .github/workflows/build.yml
-          rm -f sslguard-source.tar.xz sslguard-source.tar.xz.part01 sslguard-source.tar.xz.part02 sslguard-source.tar.xz.part03
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          if ! git diff --cached --quiet; then
-            git commit -m "chore: expand SSLGuard source tree"
-            git push
-          fi
+      - name: Upload source snapshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: sslguard-source-main
+          path: |
+            README.md
+            LICENSE
+            go.mod
+            go.sum
+            Makefile
+            cmd/
+            internal/
+            deployments/
+            scripts/
+            docs/
+            ui/
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Upload Windows binaries
         uses: actions/upload-artifact@v4
