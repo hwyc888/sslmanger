@@ -63,14 +63,14 @@ func Create(dataDir, outputPath string, passphrase []byte) error {
 	if err := validatePassphrase(passphrase); err != nil {
 		return err
 	}
-	if err := ensureNewPath(outputPath); err != nil {
-		return err
-	}
 	dataDir, err := filepath.Abs(dataDir)
 	if err != nil {
 		return err
 	}
 	if err := ensureOutsideDataDir(dataDir, outputPath); err != nil {
+		return err
+	}
+	if err := ensureNewPath(outputPath); err != nil {
 		return err
 	}
 	dbPath := filepath.Join(dataDir, "sslguard.db")
@@ -447,7 +447,7 @@ func encryptFile(sourcePath, destinationPath string, passphrase []byte) error {
 	if err := temp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tempPath, destinationPath); err != nil {
+	if err := os.Link(tempPath, destinationPath); err != nil {
 		return err
 	}
 	return os.Chmod(destinationPath, 0600)
