@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	acmesvc "github.com/hwyc888/sslmanger/internal/acme"
 	"github.com/hwyc888/sslmanger/internal/domain"
 	"github.com/hwyc888/sslmanger/internal/security"
 	"github.com/hwyc888/sslmanger/internal/storage"
@@ -499,4 +500,81 @@ func TestScopedOperatorCannotRetryDeploymentOutsideAgentScope(t *testing.T) {
 	if len(logs) == 0 || logs[0].Action != "access.denied" || logs[0].Result != "deployment_scope_denied" {
 		t.Fatalf("scoped retry denial was not audited: %#v", logs)
 	}
+}
+
+func TestScopedOperatorReadsOnlyAssignedCertificatesAgentsAndDeploymentHistory(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "scoped-reads.db"))
+	if err != nil { t.Fatal(err) }
+	defer store.Close()
+	now := time.Now().UTC()
+	for _, item := range []domain.Agent{
+		{ID: "agent-a", Name: "Agent A", OS: "linux", Arch: "amd64", LastSeen: now, CreatedAt: now},
+		{ID: "agent-b", Name: "Agent B", OS: "linux", Arch: "amd64", LastSeen: now, CreatedAt: now},
+	} {
+		if err := store.CreateAgent(item); err != nil { t.Fatal(err) }
+	}
+	certPEM, keyPEM := makeNginxTestCertificate(t, "allowed.example.com")
+	otherCertPEM, otherKeyPEM := makeNginxTestCertificate(t, "other.example.com")
+	vault, err := security.NewVault(dir)
+	if err != nil { t.Fatal(err) }
+	certificateService := acmesvc.New(store, vault, 80)
+	allowedCert, err := certificateService.Import(context.Background(), acmesvc.ImportRequest{
+		Domains: []string{"allowed.example.com"}, CertificatePEM: string(certPEM), PrivateKeyPEM: string(keyPEM),
+	})
+	if err != nil { t.Fatal(err) }
+	otherCert, err := certificateService.Import(context.Background(), acmesvc.ImportRequest{
+		Domains: []string{"other.example.com"}, CertificatePEM: string(otherCertPEM), PrivateKeyPEM: string(otherKeyPEM),
+	})
+	if err != nil { t.Fatal(err) }
+	if err := store.SaveRenewalPolicy(domain.RenewalPolicy{CertificateID: allowedCert.ID, Enabled: false, RenewBeforeDays: 30, UpdatedAt: now}); err != nil { t.Fatal(err) }
+	if err := store.SaveRenewalPolicy(domain.RenewalPolicy{CertificateID: otherCert.ID, Enabled: false, RenewBeforeDays: 30, UpdatedAt: now}); err != nil { t.Fatal(err) }
+	for _, item := range []domain.AgentTask{
+		{ID: "task-allowed", AgentID: "agent-a", Kind: "nginx.deploy", Payload: json.RawMessage(`{"certificateId":"`+allowedCert.ID+`","serverName":"allowed.example.com"}`), Status: "queued", MaxAttempts: 2, CreatedAt: now, UpdatedAt: now},
+		{ID: "task-other-agent", AgentID: "agent-b", Kind: "nginx.deploy", Payload: json.RawMessage(`{"certificateId":"`+allowedCert.ID+`","serverName":"allowed.example.com"}`), Status: "queued", MaxAttempts: 2, CreatedAt: now, UpdatedAt: now},
+		{ID: "task-other-cert", AgentID: "agent-a", Kind: "nginx.deploy", Payload: json.RawMessage(`{"certificateId":"`+otherCert.ID+`","serverName":"other.example.com"}`), Status: "queued", MaxAttempts: 2, CreatedAt: now, UpdatedAt: now},
+	} {
+		if err := store.CreateAgentTask(item); err != nil { t.Fatal(err) }
+	}
+	if err := store.CreateAccessToken(domain.AccessToken{
+		ID: "scoped-reader", Name: "Scoped Operator", Role: "operator",
+		AgentIDs: []string{"agent-a"}, CertificateIDs: []string{allowedCert.ID}, Scoped: true, CreatedAt: now,
+	}, security.TokenHash("scoped-reader-secret")); err != nil { t.Fatal(err) }
+	app := New(store, "bootstrap-secret", "enroll-secret", filepath.Join(dir, "enrollment.token"), nil, false, "test")
+	app.SetACMEService(certificateService)
+	request := func(path string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer scoped-reader-secret")
+		res := httptest.NewRecorder()
+		app.Handler().ServeHTTP(res, req)
+		return res
+	}
+	var certs struct { Items []domain.ManagedCertificate `json:"items"` }
+	res := request("/api/v1/managed-certificates")
+	if res.Code != http.StatusOK { t.Fatalf("managed cert list status=%d body=%s", res.Code, res.Body.String()) }
+	if err := json.Unmarshal(res.Body.Bytes(), &certs); err != nil { t.Fatal(err) }
+	if len(certs.Items) != 1 || certs.Items[0].ID != allowedCert.ID { t.Fatalf("managed certificates leaked outside scope: %#v", certs.Items) }
+	if res := request("/api/v1/managed-certificates/"+otherCert.ID); res.Code != http.StatusForbidden { t.Fatalf("out-of-scope certificate detail status=%d body=%s", res.Code, res.Body.String()) }
+	if res := request("/api/v1/managed-certificates/"+otherCert.ID+"/versions"); res.Code != http.StatusForbidden { t.Fatalf("out-of-scope certificate versions status=%d body=%s", res.Code, res.Body.String()) }
+	var agents struct { Items []domain.Agent `json:"items"` }
+	res = request("/api/v1/agents")
+	if res.Code != http.StatusOK { t.Fatalf("Agent list status=%d body=%s", res.Code, res.Body.String()) }
+	if err := json.Unmarshal(res.Body.Bytes(), &agents); err != nil { t.Fatal(err) }
+	if len(agents.Items) != 1 || agents.Items[0].ID != "agent-a" { t.Fatalf("Agents leaked outside scope: %#v", agents.Items) }
+	var policies struct { Items []domain.RenewalPolicy `json:"items"` }
+	res = request("/api/v1/renewal-policies")
+	if res.Code != http.StatusOK { t.Fatalf("renewal policy list status=%d body=%s", res.Code, res.Body.String()) }
+	if err := json.Unmarshal(res.Body.Bytes(), &policies); err != nil { t.Fatal(err) }
+	if len(policies.Items) != 1 || policies.Items[0].CertificateID != allowedCert.ID { t.Fatalf("renewal policies leaked outside scope: %#v", policies.Items) }
+	var deployments struct { Items []domain.AgentTask `json:"items"` }
+	res = request("/api/v1/deployments")
+	if res.Code != http.StatusOK { t.Fatalf("deployment list status=%d body=%s", res.Code, res.Body.String()) }
+	if err := json.Unmarshal(res.Body.Bytes(), &deployments); err != nil { t.Fatal(err) }
+	if len(deployments.Items) != 1 || deployments.Items[0].ID != "task-allowed" { t.Fatalf("deployment history leaked outside scope: %#v", deployments.Items) }
+	var tasks struct { Items []domain.AgentTask `json:"items"` }
+	res = request("/api/v1/agent-tasks")
+	if res.Code != http.StatusOK { t.Fatalf("Agent task list status=%d body=%s", res.Code, res.Body.String()) }
+	if err := json.Unmarshal(res.Body.Bytes(), &tasks); err != nil { t.Fatal(err) }
+	if len(tasks.Items) != 1 || tasks.Items[0].ID != "task-allowed" { t.Fatalf("Agent tasks leaked outside scope: %#v", tasks.Items) }
 }
