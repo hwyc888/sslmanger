@@ -39,7 +39,8 @@ It installs the Agent to `/usr/local/bin/sslguard-agent` and prepares:
 Enroll the Agent as the restricted sslguard user so its private identity files are protected:
 
 ~~~bash
-sudo -u sslguard /usr/local/bin/sslguard-agent enroll --server https://sslguard.example.com:8443 --token ONE_TIME_TOKEN --name nginx-01 --server-ca ./agent-ca.crt --data-dir /var/lib/sslguard-agent
+sudo install -m 0644 ./agent-ca.crt /etc/sslguard/agent-ca.crt
+sudo -u sslguard /usr/local/bin/sslguard-agent enroll --server https://sslguard.example.com:8443 --token ONE_TIME_TOKEN --name nginx-01 --server-ca /etc/sslguard/agent-ca.crt --data-dir /var/lib/sslguard-agent
 ~~~
 
 Install and start the systemd unit:

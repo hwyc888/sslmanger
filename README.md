@@ -118,7 +118,8 @@ The Agent reports heartbeat and polls the durable task queue over mTLS. Linux Ag
 ~~~bash
 ./sslguard-server --listen 127.0.0.1:8443 --data-dir ./data --http-01-port 80
 sudo ./install-agent-linux.sh
-sudo -u sslguard /usr/local/bin/sslguard-agent enroll --server https://sslguard.example.com:8443 --token ONE_TIME_TOKEN --name linux-web-01 --server-ca ./agent-ca.crt --data-dir /var/lib/sslguard-agent
+sudo install -m 0644 ./agent-ca.crt /etc/sslguard/agent-ca.crt
+sudo -u sslguard /usr/local/bin/sslguard-agent enroll --server https://sslguard.example.com:8443 --token ONE_TIME_TOKEN --name linux-web-01 --server-ca /etc/sslguard/agent-ca.crt --data-dir /var/lib/sslguard-agent
 sudo install -m 0644 deployments/systemd/sslguard-agent.service /etc/systemd/system/sslguard-agent.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now sslguard-agent
