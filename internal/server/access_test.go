@@ -527,7 +527,13 @@ func TestScopedOperatorReadsOnlyAssignedCertificatesAgentsAndDeploymentHistory(t
 		Domains: []string{"other.example.com"}, CertificatePEM: string(otherCertPEM), PrivateKeyPEM: string(otherKeyPEM),
 	})
 	if err != nil { t.Fatal(err) }
-	if err := store.SaveRenewalPolicy(domain.RenewalPolicy{CertificateID: allowedCert.ID, Enabled: false, RenewBeforeDays: 30, UpdatedAt: now}); err != nil { t.Fatal(err) }
+	if err := store.SaveRenewalPolicy(domain.RenewalPolicy{
+		CertificateID: allowedCert.ID, Enabled: true, RenewBeforeDays: 30, AutoDeploy: true, UpdatedAt: now,
+		DeploymentTargets: []domain.DeploymentTarget{
+			{Kind: "nginx", AgentID: "agent-a", ServerName: "allowed.example.com", VerifyAddress: "127.0.0.1", VerifyPort: 443},
+			{Kind: "nginx", AgentID: "agent-b", ServerName: "allowed.example.com", VerifyAddress: "127.0.0.1", VerifyPort: 443},
+		},
+	}); err != nil { t.Fatal(err) }
 	if err := store.SaveRenewalPolicy(domain.RenewalPolicy{CertificateID: otherCert.ID, Enabled: false, RenewBeforeDays: 30, UpdatedAt: now}); err != nil { t.Fatal(err) }
 	for _, item := range []domain.AgentTask{
 		{ID: "task-allowed", AgentID: "agent-a", Kind: "nginx.deploy", Payload: json.RawMessage(`{"certificateId":"`+allowedCert.ID+`","serverName":"allowed.example.com"}`), Status: "queued", MaxAttempts: 2, CreatedAt: now, UpdatedAt: now},
@@ -567,6 +573,9 @@ func TestScopedOperatorReadsOnlyAssignedCertificatesAgentsAndDeploymentHistory(t
 	if res.Code != http.StatusOK { t.Fatalf("renewal policy list status=%d body=%s", res.Code, res.Body.String()) }
 	if err := json.Unmarshal(res.Body.Bytes(), &policies); err != nil { t.Fatal(err) }
 	if len(policies.Items) != 1 || policies.Items[0].CertificateID != allowedCert.ID { t.Fatalf("renewal policies leaked outside scope: %#v", policies.Items) }
+	if len(policies.Items[0].DeploymentTargets) != 1 || policies.Items[0].DeploymentTargets[0].AgentID != "agent-a" {
+		t.Fatalf("renewal policy leaked targets outside Agent scope: %#v", policies.Items[0].DeploymentTargets)
+	}
 	var deployments struct { Items []domain.AgentTask `json:"items"` }
 	res = request("/api/v1/deployments")
 	if res.Code != http.StatusOK { t.Fatalf("deployment list status=%d body=%s", res.Code, res.Body.String()) }
