@@ -104,22 +104,24 @@ export default function App() {
     try {
       const identity = await api<AccessSession>('/api/v1/session')
       setSession(identity)
-      const [d, c, m, a, t, p, events] = await Promise.all([
+      const [d, c, m, a, t, p] = await Promise.all([
         api<{ items: Domain[] }>('/api/v1/domains'),
         api<{ items: Certificate[] }>('/api/v1/certificates'),
         api<{ items: ManagedCertificate[] }>('/api/v1/managed-certificates'),
         api<{ items: Agent[] }>('/api/v1/agents'),
         api<{ items: AgentTask[] }>('/api/v1/agent-tasks'),
         api<{ items: RenewalPolicy[] }>('/api/v1/renewal-policies'),
-        api<{ items: NotificationEvent[] }>('/api/v1/notifications/events'),
       ])
       setDomains(d.items); setCertificates(c.items); setManagedCertificates(m.items); setAgents(a.items); setAgentTasks(t.items)
-      setRenewalPolicies(p.items); setNotificationEvents(events.items)
+      setRenewalPolicies(p.items)
       if (identity.role === 'viewer') {
-        setNotificationSettings(null)
+        setNotificationSettings(null); setNotificationEvents([])
       } else {
-        const settings = await api<NotificationSettings>('/api/v1/notifications/settings')
-        setNotificationSettings(settings)
+        const [settings, events] = await Promise.all([
+          api<NotificationSettings>('/api/v1/notifications/settings'),
+          api<{ items: NotificationEvent[] }>('/api/v1/notifications/events'),
+        ])
+        setNotificationSettings(settings); setNotificationEvents(events.items)
       }
       if (identity.role === 'admin') {
         const [tokens, logs] = await Promise.all([
@@ -480,6 +482,7 @@ export default function App() {
       <section className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">AGENT TASK QUEUE</p><h2>Agent 任务队列</h2></div><span className="muted">最近 {agentTasks.length} 项</span></div><div className="table-wrap"><table><thead><tr><th>Agent</th><th>任务类型</th><th>状态</th><th>尝试次数</th><th>更新时间</th><th>错误信息</th></tr></thead><tbody>{agentTasks.map(t => { const agent = agents.find(a => a.id === t.agentId); return <tr key={t.id}><td><strong>{agent?.name || t.agentId.slice(0, 8)}</strong></td><td>{t.kind}</td><td><Status value={t.status}/></td><td>{t.attempts}/{t.maxAttempts}</td><td>{date(t.updatedAt)}</td><td>{t.error || '—'}</td></tr> })}{agentTasks.length===0&&<tr><td colSpan={6} className="empty">暂无 Agent 任务。可在 Agent 节点中下发连通性测试。</td></tr>}</tbody></table></div></section>
       {historyCertificateId && <section className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">CERTIFICATE VERSION HISTORY</p><h2>证书历史版本</h2></div><button className="ghost" onClick={() => { setHistoryCertificateId(''); setCertificateVersions([]) }}>关闭</button></div>{historyLoading ? <div className="empty">正在读取历史版本…</div> : <div className="table-wrap"><table><thead><tr><th>版本</th><th>颁发者</th><th>SHA-256 指纹</th><th>原证书到期时间</th><th>归档时间</th></tr></thead><tbody>{certificateVersions.map(v => <tr key={v.id}><td><strong>V{v.version}</strong></td><td>{v.issuer}</td><td><code>{v.fingerprintSha256.slice(0,24)}…</code></td><td>{date(v.notAfter)}</td><td>{date(v.replacedAt)}</td></tr>)}{certificateVersions.length===0&&<tr><td colSpan={5} className="empty">该证书尚无历史版本；首次更新或 ACME 续期后会自动归档旧版本。</td></tr>}</tbody></table></div>}</section>}
       {canOperate && (
+{canOperate && (
 <section id="notification-settings" className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">NOTIFICATION CHANNELS</p><h2>邮件与 Webhook 告警</h2></div><span className="muted">SMTP 必须启用 STARTTLS</span></div><form onSubmit={saveNotificationSettings} className="acme-form">
         <label className="wide-field"><span><input type="checkbox" checked={notifyEnabled} onChange={e => setNotifyEnabled(e.target.checked)}/> 启用通知投递</span><small>通知配置和密码使用本地 Vault AES-256-GCM 加密保存。</small></label>
         <label>SMTP 主机<input value={smtpHost} onChange={e => setSmtpHost(e.target.value)} placeholder="smtp.example.com"/></label>
@@ -494,6 +497,7 @@ export default function App() {
       </form></section>
 )}
       <section id="notification-events" className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">NOTIFICATION DELIVERY LOG</p><h2>通知投递记录</h2></div><span className="muted">最近 {notificationEvents.length} 条</span></div><div className="table-wrap"><table><thead><tr><th>事件</th><th>状态</th><th>尝试次数</th><th>创建时间</th><th>错误信息</th></tr></thead><tbody>{notificationEvents.map(event => <tr key={event.id}><td><strong>{event.eventType}</strong><small>{event.certificateId.slice(0,12)}</small></td><td><Status value={event.status}/></td><td>{event.attempts}/10</td><td>{date(event.createdAt)}</td><td>{event.lastError || '—'}</td></tr>)}{notificationEvents.length===0&&<tr><td colSpan={5} className="empty">暂无通知投递记录。启用通知后，系统会在到期或续期事件发生时创建记录。</td></tr>}</tbody></table></div></section>
+)}
       {isAdmin && <>
       <section id="access-control" className="panel acme-panel">
         <div className="panel-head"><div><p className="eyebrow">ACCESS CONTROL</p><h2>访问令牌管理</h2></div><span className="muted">当前身份：{session ? session.name + ' · ' + roleLabel(session.role) : '—'}</span></div>
