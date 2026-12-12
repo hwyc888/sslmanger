@@ -63,7 +63,7 @@ func (s *Store) ReencryptVaultSecrets(oldVault, newVault *security.Vault) error 
 	}
 
 	type certificateRow struct {
-		id, purpose string
+		id string
 		privateKey  []byte
 		dnsToken    []byte
 	}
