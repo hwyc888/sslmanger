@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"os"
 	"runtime"
@@ -26,6 +27,11 @@ type enrollRequest struct {
 
 type heartbeatRequest struct {
 	Version string `json:"version"`
+}
+
+type createEnrollmentTokenResponse struct {
+	Token string `json:"token"`
+	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 func (s *Server) handleCACert(w http.ResponseWriter, r *http.Request) {
