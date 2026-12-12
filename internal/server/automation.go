@@ -93,6 +93,11 @@ func (s *Server) handleSaveRenewalPolicy(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "renewal_policy_save_failed", err.Error())
 		return
 	}
+	policyResult := "disabled"
+	if policy.Enabled {
+		policyResult = "enabled"
+	}
+	s.recordAudit(r, "renewal_policy.update", id, policyResult)
 	items, err := s.store.GetRenewalPolicies()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
@@ -135,6 +140,7 @@ func (s *Server) handleSaveNotificationSettings(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusBadRequest, "notification_settings_invalid", err.Error())
 		return
 	}
+	s.recordAudit(r, "notification.settings.update", "notification-settings", "success")
 	writeJSON(w, http.StatusOK, settings)
 }
 
@@ -146,9 +152,11 @@ func (s *Server) handleTestNotification(w http.ResponseWriter, r *http.Request) 
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	if err := s.notificationService.Test(ctx); err != nil {
+		s.recordAudit(r, "notification.test", "notification", "failed")
 		writeError(w, http.StatusBadGateway, "notification_test_failed", err.Error())
 		return
 	}
+	s.recordAudit(r, "notification.test", "notification", "sent")
 	writeJSON(w, http.StatusOK, map[string]any{"status": "sent"})
 }
 
