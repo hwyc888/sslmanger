@@ -31,7 +31,7 @@ func (s *Server) handleIssueACME(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "job_error", err.Error())
 		return
 	}
-	go s.runACMEIssueJob(job.ID, req)
+	go s.runACMEIssueJob(job.ID, req, s.auditActor(r))
 	s.recordAudit(r, "acme.issue", job.ID, "queued")
 	writeJSON(w, http.StatusAccepted, map[string]any{"jobId": job.ID, "status": job.Status})
 }
@@ -95,7 +95,7 @@ func (s *Server) handleRenewManagedCertificate(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusInternalServerError, "job_error", err.Error())
 		return
 	}
-	go s.runACMERenewJob(job.ID, id)
+	go s.runACMERenewJob(job.ID, id, s.auditActor(r))
 	s.recordAudit(r, "certificate.renew", id, "queued")
 	writeJSON(w, http.StatusAccepted, map[string]any{"jobId": job.ID, "status": job.Status})
 }
@@ -175,7 +175,7 @@ func (s *Server) newAsyncJob(kind string) (domain.Job, error) {
 	return job, nil
 }
 
-func (s *Server) runACMEIssueJob(jobID string, req acmesvc.IssueRequest) {
+func (s *Server) runACMEIssueJob(jobID string, req acmesvc.IssueRequest, actor string) {
 	job, err := s.store.GetJob(jobID)
 	if err != nil {
 		return
@@ -195,10 +195,10 @@ func (s *Server) runACMEIssueJob(jobID string, req acmesvc.IssueRequest) {
 	}
 	job.UpdatedAt = time.Now().UTC()
 	_ = s.store.UpdateJob(job)
-	s.recordAuditAs("system", "acme.issue.complete", jobID, job.Status)
+	s.recordAuditAs(actor, "acme.issue.complete", jobID, job.Status)
 }
 
-func (s *Server) runACMERenewJob(jobID, certificateID string) {
+func (s *Server) runACMERenewJob(jobID, certificateID, actor string) {
 	job, err := s.store.GetJob(jobID)
 	if err != nil {
 		return
@@ -218,7 +218,7 @@ func (s *Server) runACMERenewJob(jobID, certificateID string) {
 	}
 	job.UpdatedAt = time.Now().UTC()
 	_ = s.store.UpdateJob(job)
-	s.recordAuditAs("system", "certificate.renew.complete", certificateID, job.Status)
+	s.recordAuditAs(actor, "certificate.renew.complete", certificateID, job.Status)
 }
 
 func redactSecrets(message string, secrets ...string) string {
