@@ -217,3 +217,18 @@ cd ui && npm ci && npm run build
 ## License
 
 MIT. See `LICENSE`.
+
+
+## Scoped operator access tokens
+
+Bootstrap administrators can create Operator or Viewer tokens with optional resource scopes:
+
+- `agentIds`: limit deployment operations to selected registered Agents.
+- `certificateIds`: limit deployment operations to selected managed certificates.
+- When both lists are supplied, a deployment must match both the Agent and certificate.
+- When only one list is supplied, the other dimension remains unrestricted.
+- Omitting both lists preserves the legacy global role behavior.
+
+Scopes are stored in a separate SQLite table and never include the raw token. The deployment create and failed-deployment retry APIs enforce the scopes server-side; denied actions are written to the audit log. Private-key export and token/audit administration remain Bootstrap-Admin-only.
+
+The current scope enforcement covers Nginx/IIS deployment creation and deployment retry. It does not yet provide resource-scoped read access to certificate metadata, renewal policies, or audit records.
