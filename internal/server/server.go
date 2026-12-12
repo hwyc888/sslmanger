@@ -79,7 +79,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/audit-logs", s.requireAdmin(http.HandlerFunc(s.handleListAuditLogs)))
 	mux.Handle("POST /api/v1/managed-certificates/{id}/renew", s.requireAdmin(http.HandlerFunc(s.handleRenewManagedCertificate)))
 	mux.Handle("POST /api/v1/managed-certificates/import", s.requireAdmin(http.HandlerFunc(s.handleImportManagedCertificate)))
-	mux.Handle("GET /api/v1/managed-certificates/{id}/download", s.requireAdmin(http.HandlerFunc(s.handleDownloadManagedCertificate)))
+	mux.Handle("GET /api/v1/managed-certificates/{id}/download", s.requireOwner(http.HandlerFunc(s.handleDownloadManagedCertificate)))
 	mux.Handle("GET /", webui.Handler())
 	return securityHeaders(mux)
 }
@@ -126,15 +126,14 @@ func (s *Server) requireAdmin(next http.Handler) http.Handler {
 }
 
 func (s *Server) requireOwner(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		const prefix = "Bearer "
-		header := r.Header.Get("Authorization")
-		if len(header) <= len(prefix) || !security.ConstantTimeEqual(header[len(prefix):], s.adminToken) {
+	return s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		identity, ok := r.Context().Value(accessIdentityKey{}).(accessIdentity)
+		if !ok || identity.Role != "admin" {
 			writeError(w, http.StatusForbidden, "owner_required", "bootstrap administrator permission required")
 			return
 		}
-		next.ServeHTTP(w,r)
-	})
+		next.ServeHTTP(w, r)
+	}))
 }
 
 func (s *Server) requireAgent(next http.Handler) http.Handler {
