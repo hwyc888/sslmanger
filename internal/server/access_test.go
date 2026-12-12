@@ -445,3 +445,58 @@ func TestScopedDeploymentDenialIsAudited(t *testing.T) {
 		t.Fatalf("scope denial was not audited: %#v", logs)
 	}
 }
+
+func TestScopedOperatorCannotRetryDeploymentOutsideAgentScope(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "scoped-retry.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Now().UTC()
+	for _, item := range []domain.Agent{
+		{ID: "allowed-agent", Name: "Allowed", OS: "linux", Arch: "amd64", LastSeen: now, CreatedAt: now},
+		{ID: "other-agent", Name: "Other", OS: "linux", Arch: "amd64", LastSeen: now, CreatedAt: now},
+	} {
+		if err := store.CreateAgent(item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.CreateAccessToken(domain.AccessToken{
+		ID: "scoped-operator", Name: "Scoped Operator", Role: "operator",
+		AgentIDs: []string{"allowed-agent"}, CertificateIDs: []string{"cert-a"}, Scoped: true, CreatedAt: now,
+	}, security.TokenHash("scoped-operator-secret")); err != nil {
+		t.Fatal(err)
+	}
+	payload := json.RawMessage(`{"certificateId":"cert-a","serverName":"example.com","verifyAddress":"127.0.0.1","verifyPort":443}`)
+	if err := store.CreateAgentTask(domain.AgentTask{
+		ID: "outside-task", AgentID: "other-agent", Kind: "nginx.deploy",
+		Payload: payload, MaxAttempts: 2, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := store.ClaimAgentTasks("other-agent", now, time.Minute, 5)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim task: tasks=%#v err=%v", claimed, err)
+	}
+	ok, err := store.CompleteAgentTask("other-agent", "outside-task", claimed[0].LeaseToken,
+		"failed", nil, "deployment failed", now.Add(time.Second))
+	if err != nil || !ok {
+		t.Fatalf("mark task failed: ok=%v err=%v", ok, err)
+	}
+	app := New(store, "bootstrap-secret", "enroll-secret", filepath.Join(dir, "enrollment.token"), nil, false, "test")
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/deployments/outside-task/retry", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer scoped-operator-secret")
+	res := httptest.NewRecorder()
+	app.Handler().ServeHTTP(res, req)
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("out-of-scope retry status=%d body=%s", res.Code, res.Body.String())
+	}
+	logs, err := store.ListAuditLogs(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(logs) == 0 || logs[0].Action != "access.denied" || logs[0].Result != "deployment_scope_denied" {
+		t.Fatalf("scoped retry denial was not audited: %#v", logs)
+	}
+}
