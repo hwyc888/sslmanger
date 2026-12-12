@@ -35,6 +35,9 @@ func TestRenewalPolicyAcceptsMultipleNginxAndIISTargets(t *testing.T) {
 	service := acme.New(store, vault, 80)
 	cert, err := service.Import(context.Background(), acme.ImportRequest{Domains: []string{"example.com"}, CertificatePEM: string(certPEM), PrivateKeyPEM: string(keyPEM)})
 	if err != nil { t.Fatal(err) }
+	cert.CA = "letsencrypt"
+	cert.UpdatedAt = time.Now().UTC()
+	if err := store.SaveManagedCertificate(cert); err != nil { t.Fatal(err) }
 	app := New(store, "admin-secret", "enroll-secret", filepath.Join(dir, "enrollment.token"), nil, false, "test")
 	body := `{"enabled":true,"renewBeforeDays":30,"deploymentTargets":[
 		{"kind":"nginx","agentId":"linux-1","serverName":"example.com","verifyAddress":"127.0.0.1","verifyPort":443},
@@ -70,6 +73,9 @@ func TestRenewalDeploymentTargetsQueueIndependently(t *testing.T) {
 	service := acme.New(store, vault, 80)
 	cert, err := service.Import(context.Background(), acme.ImportRequest{Domains: []string{"example.com"}, CertificatePEM: string(certPEM), PrivateKeyPEM: string(keyPEM)})
 	if err != nil { t.Fatal(err) }
+	cert.CA = "letsencrypt"
+	cert.UpdatedAt = time.Now().UTC()
+	if err := store.SaveManagedCertificate(cert); err != nil { t.Fatal(err) }
 	app := New(store, "admin-secret", "enroll-secret", filepath.Join(dir, "enrollment.token"), nil, false, "test")
 	results := app.queueRenewalDeploymentTargets(cert.ID, []domain.DeploymentTarget{
 		{Kind: "nginx", AgentID: "linux-1", ServerName: "example.com", VerifyAddress: "127.0.0.1", VerifyPort: 443},
