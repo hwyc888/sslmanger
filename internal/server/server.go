@@ -98,7 +98,14 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-type accessIdentity struct { ID string; Name string; Role string }
+type accessIdentity struct {
+	ID string
+	Name string
+	Role string
+	AgentIDs []string
+	CertificateIDs []string
+	Scoped bool
+}
 type accessIdentityKey struct{}
 
 func (s *Server) requireAdmin(next http.Handler) http.Handler {
@@ -120,7 +127,10 @@ func (s *Server) requireAdmin(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "unauthorized", "valid active access token required")
 			return
 		}
-		ctx := context.WithValue(r.Context(), accessIdentityKey{}, accessIdentity{ID:item.ID,Name:item.Name,Role:item.Role})
+		ctx := context.WithValue(r.Context(), accessIdentityKey{}, accessIdentity{
+			ID: item.ID, Name: item.Name, Role: item.Role,
+			AgentIDs: item.AgentIDs, CertificateIDs: item.CertificateIDs, Scoped: item.Scoped,
+		})
 		authenticatedRequest := r.WithContext(ctx)
 		if item.Role == "viewer" && r.Method != http.MethodGet && r.Method != http.MethodHead {
 			s.recordAudit(authenticatedRequest, "access.denied", r.URL.Path, "viewer_read_only")
@@ -129,6 +139,31 @@ func (s *Server) requireAdmin(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, authenticatedRequest)
 	})
+}
+
+func accessScopeAllows(identity accessIdentity, agentID, certificateID string) bool {
+	if identity.Role == "admin" || !identity.Scoped {
+		return true
+	}
+	agentAllowed := len(identity.AgentIDs) == 0
+	for _, id := range identity.AgentIDs {
+		if id == agentID { agentAllowed = true; break }
+	}
+	certificateAllowed := len(identity.CertificateIDs) == 0
+	for _, id := range identity.CertificateIDs {
+		if id == certificateID { certificateAllowed = true; break }
+	}
+	return agentAllowed && certificateAllowed
+}
+
+func (s *Server) requireDeploymentScope(w http.ResponseWriter, r *http.Request, agentID, certificateID string) bool {
+	identity, ok := r.Context().Value(accessIdentityKey{}).(accessIdentity)
+	if !ok || !accessScopeAllows(identity, agentID, certificateID) {
+		s.recordAudit(r, "access.denied", r.URL.Path, "deployment_scope_denied")
+		writeError(w, http.StatusForbidden, "deployment_scope_denied", "access token is not scoped for this Agent and certificate")
+		return false
+	}
+	return true
 }
 
 func (s *Server) requireOwner(next http.Handler) http.Handler {

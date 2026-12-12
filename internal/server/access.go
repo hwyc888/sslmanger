@@ -12,6 +12,8 @@ type createAccessTokenRequest struct {
 	Name string `json:"name"`
 	Role string `json:"role"`
 	ExpiresInDays int `json:"expiresInDays"`
+	AgentIDs []string `json:"agentIds,omitempty"`
+	CertificateIDs []string `json:"certificateIds,omitempty"`
 }
 
 func (s *Server) handleListAccessTokens(w http.ResponseWriter,r *http.Request){
@@ -30,7 +32,7 @@ func (s *Server) handleCreateAccessToken(w http.ResponseWriter,r *http.Request){
 	token,err:=security.RandomToken();if err!=nil{writeError(w,http.StatusInternalServerError,"token_error",err.Error());return}
 	id,err:=security.NewID();if err!=nil{writeError(w,http.StatusInternalServerError,"id_error",err.Error());return}
 	now:=time.Now().UTC()
-	item:=domain.AccessToken{ID:id,Name:req.Name,Role:req.Role,CreatedAt:now}
+	item:=domain.AccessToken{ID:id,Name:req.Name,Role:req.Role,AgentIDs:req.AgentIDs,CertificateIDs:req.CertificateIDs,Scoped:len(req.AgentIDs)+len(req.CertificateIDs)>0,CreatedAt:now}
 	if req.ExpiresInDays>0{expires:=now.Add(time.Duration(req.ExpiresInDays)*24*time.Hour);item.ExpiresAt=&expires}
 	if err=s.store.CreateAccessToken(item,security.TokenHash(token));err!=nil{writeError(w,http.StatusInternalServerError,"token_store_failed",err.Error());return}
 	s.recordAudit(r, "access_token.create", id, req.Role)

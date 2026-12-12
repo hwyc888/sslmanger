@@ -97,6 +97,13 @@ CREATE TABLE IF NOT EXISTS access_tokens (
  revoked_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_access_tokens_active ON access_tokens(revoked_at,expires_at);
+CREATE TABLE IF NOT EXISTS access_token_scopes (
+ token_id TEXT NOT NULL REFERENCES access_tokens(id) ON DELETE CASCADE,
+ scope_type TEXT NOT NULL CHECK(scope_type IN ('agent','certificate')),
+ resource_id TEXT NOT NULL,
+ PRIMARY KEY(token_id,scope_type,resource_id)
+);
+CREATE INDEX IF NOT EXISTS idx_access_token_scopes_lookup ON access_token_scopes(token_id,scope_type,resource_id);
 
 CREATE TABLE IF NOT EXISTS enrollment_tokens (
  id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, expires_at TEXT NOT NULL,
