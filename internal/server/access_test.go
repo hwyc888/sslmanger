@@ -393,3 +393,55 @@ func TestAuditLogsCaptureAdminAndOperatorActionsWithoutSecrets(t *testing.T) {
 		}
 	}
 }
+
+func TestScopedOperatorDeploymentAuthorization(t *testing.T) {
+	tests := []struct {
+		name string
+		identity accessIdentity
+		agentID string
+		certificateID string
+		want bool
+	}{
+		{"matching resources", accessIdentity{Role: "operator", Scoped: true, AgentIDs: []string{"agent-a"}, CertificateIDs: []string{"cert-a"}}, "agent-a", "cert-a", true},
+		{"wrong agent", accessIdentity{Role: "operator", Scoped: true, AgentIDs: []string{"agent-a"}, CertificateIDs: []string{"cert-a"}}, "agent-b", "cert-a", false},
+		{"wrong certificate", accessIdentity{Role: "operator", Scoped: true, AgentIDs: []string{"agent-a"}, CertificateIDs: []string{"cert-a"}}, "agent-a", "cert-b", false},
+		{"both dimensions enforced", accessIdentity{Role: "operator", Scoped: true, AgentIDs: []string{"agent-a"}, CertificateIDs: []string{"cert-a"}}, "agent-b", "cert-b", false},
+		{"only Agent scoped", accessIdentity{Role: "operator", Scoped: true, AgentIDs: []string{"agent-a"}}, "agent-a", "cert-any", true},
+		{"only certificate scoped", accessIdentity{Role: "operator", Scoped: true, CertificateIDs: []string{"cert-a"}}, "agent-any", "cert-a", true},
+		{"legacy global operator", accessIdentity{Role: "operator"}, "agent-any", "cert-any", true},
+		{"bootstrap administrator", accessIdentity{Role: "admin", Scoped: true, AgentIDs: []string{"agent-a"}, CertificateIDs: []string{"cert-a"}}, "agent-any", "cert-any", true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := accessScopeAllows(test.identity, test.agentID, test.certificateID); got != test.want {
+				t.Fatalf("accessScopeAllows()=%v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestScopedDeploymentDenialIsAudited(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "scoped-denial.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	app := New(store, "bootstrap-secret", "enroll-secret", filepath.Join(dir, "enrollment.token"), nil, false, "test")
+	ctx := context.WithValue(context.Background(), accessIdentityKey{}, accessIdentity{
+		ID: "operator-1", Name: "Scoped Ops", Role: "operator", Scoped: true, AgentIDs: []string{"agent-a"}, CertificateIDs: []string{"cert-a"},
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/agent-b/deployments/nginx", nil).WithContext(ctx)
+	res := httptest.NewRecorder()
+	allowed := app.requireDeploymentScope(res, req, "agent-b", "cert-a")
+	if allowed || res.Code != http.StatusForbidden {
+		t.Fatalf("out-of-scope deployment allowed=%v status=%d", allowed, res.Code)
+	}
+	logs, err := store.ListAuditLogs(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(logs) != 1 || logs[0].Action != "access.denied" || logs[0].Result != "deployment_scope_denied" {
+		t.Fatalf("scope denial was not audited: %#v", logs)
+	}
+}
