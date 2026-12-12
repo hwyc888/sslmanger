@@ -32,6 +32,7 @@ func (s *Server) handleIssueACME(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	go s.runACMEIssueJob(job.ID, req)
+	s.recordAudit(r, "acme.issue", job.ID, "queued")
 	writeJSON(w, http.StatusAccepted, map[string]any{"jobId": job.ID, "status": job.Status})
 }
 
@@ -95,6 +96,7 @@ func (s *Server) handleRenewManagedCertificate(w http.ResponseWriter, r *http.Re
 		return
 	}
 	go s.runACMERenewJob(job.ID, id)
+	s.recordAudit(r, "certificate.renew", id, "queued")
 	writeJSON(w, http.StatusAccepted, map[string]any{"jobId": job.ID, "status": job.Status})
 }
 
@@ -110,9 +112,11 @@ func (s *Server) handleImportManagedCertificate(w http.ResponseWriter, r *http.R
 	}
 	item, err := s.acmeService.Import(r.Context(), req)
 	if err != nil {
+		s.recordAudit(r, "certificate.import", "certificate-import", "failed")
 		writeError(w, http.StatusBadRequest, "certificate_import_failed", err.Error())
 		return
 	}
+	s.recordAudit(r, "certificate.import", item.ID, "success")
 	writeJSON(w, http.StatusCreated, item)
 }
 
@@ -150,6 +154,7 @@ func (s *Server) handleDownloadManagedCertificate(w http.ResponseWriter, r *http
 		writeError(w, http.StatusInternalServerError, "archive_error", err.Error())
 		return
 	}
+	s.recordAudit(r, "certificate.private_key.export", id, "success")
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=sslguard-%s.zip", id))
 	w.Header().Set("Cache-Control", "no-store")
@@ -190,6 +195,7 @@ func (s *Server) runACMEIssueJob(jobID string, req acmesvc.IssueRequest) {
 	}
 	job.UpdatedAt = time.Now().UTC()
 	_ = s.store.UpdateJob(job)
+	s.recordAuditAs("system", "acme.issue.complete", jobID, job.Status)
 }
 
 func (s *Server) runACMERenewJob(jobID, certificateID string) {
@@ -212,6 +218,7 @@ func (s *Server) runACMERenewJob(jobID, certificateID string) {
 	}
 	job.UpdatedAt = time.Now().UTC()
 	_ = s.store.UpdateJob(job)
+	s.recordAuditAs("system", "certificate.renew.complete", certificateID, job.Status)
 }
 
 func redactSecrets(message string, secrets ...string) string {

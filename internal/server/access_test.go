@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -146,5 +147,99 @@ func TestSessionEndpointReportsAuthenticatedRole(t *testing.T) {
 		if body.Role != test.want {
 			t.Fatalf("session role=%q, want %q", body.Role, test.want)
 		}
+	}
+}
+
+
+func TestSensitiveReadRoutesRespectRoles(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "sensitive-reads.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	ca, err := security.EnsureAuthority(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	for _, item := range []struct {
+		id, name, role, token string
+	}{
+		{"operator-read", "Operations", "operator", "operator-read-secret"},
+		{"viewer-read", "Read only", "viewer", "viewer-read-secret"},
+	} {
+		if err := store.CreateAccessToken(domain.AccessToken{
+			ID: item.id, Name: item.name, Role: item.role, CreatedAt: now,
+		}, security.TokenHash(item.token)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	app := New(store, "bootstrap-read-secret", "enrollment-secret", filepath.Join(dir, "enrollment.token"), ca, false, "test")
+	request := func(path, token string) int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		res := httptest.NewRecorder()
+		app.Handler().ServeHTTP(res, req)
+		return res.Code
+	}
+
+	for _, test := range []struct {
+		token string
+		want  int
+	}{
+		{"viewer-read-secret", http.StatusForbidden},
+		{"operator-read-secret", http.StatusServiceUnavailable},
+		{"bootstrap-read-secret", http.StatusServiceUnavailable},
+	} {
+		if got := request("/api/v1/notifications/settings", test.token); got != test.want {
+			t.Errorf("notification settings read for %q status=%d, want %d", test.token, got, test.want)
+		}
+	}
+	for _, token := range []string{"viewer-read-secret", "operator-read-secret"} {
+		if got := request("/api/v1/audit-logs", token); got != http.StatusForbidden {
+			t.Errorf("audit log read for %q status=%d, want %d", token, got, http.StatusForbidden)
+		}
+	}
+	if got := request("/api/v1/audit-logs", "bootstrap-read-secret"); got != http.StatusOK {
+		t.Fatalf("bootstrap admin audit log read status=%d, want %d", got, http.StatusOK)
+	}
+}
+
+func TestRecordAuditAttributesAuthenticatedActor(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "audit-actor.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	ca, err := security.EnsureAuthority(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := New(store, "bootstrap-audit-secret", "enrollment-secret", filepath.Join(dir, "enrollment.token"), ca, false, "test")
+
+	ctx := context.WithValue(context.Background(), accessIdentityKey{}, accessIdentity{
+		ID: "operator-1", Name: "Night Shift", Role: "operator",
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/agent-1/tasks", nil).WithContext(ctx)
+	app.recordAudit(req, "agent.task.create", "agent-1/agent.ping", "queued")
+
+	logs, err := store.ListAuditLogs(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(logs) != 1 {
+		t.Fatalf("audit entry count=%d, want 1", len(logs))
+	}
+	if logs[0].Actor != "operator:Night Shift" {
+		t.Fatalf("audit actor=%q, want %q", logs[0].Actor, "operator:Night Shift")
+	}
+	if logs[0].Action != "agent.task.create" || logs[0].Resource != "agent-1/agent.ping" || logs[0].Result != "queued" {
+		t.Fatalf("unexpected audit entry: %+v", logs[0])
 	}
 }

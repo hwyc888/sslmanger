@@ -104,18 +104,23 @@ export default function App() {
     try {
       const identity = await api<AccessSession>('/api/v1/session')
       setSession(identity)
-      const [d, c, m, a, t, p, n, events] = await Promise.all([
+      const [d, c, m, a, t, p, events] = await Promise.all([
         api<{ items: Domain[] }>('/api/v1/domains'),
         api<{ items: Certificate[] }>('/api/v1/certificates'),
         api<{ items: ManagedCertificate[] }>('/api/v1/managed-certificates'),
         api<{ items: Agent[] }>('/api/v1/agents'),
         api<{ items: AgentTask[] }>('/api/v1/agent-tasks'),
         api<{ items: RenewalPolicy[] }>('/api/v1/renewal-policies'),
-        api<NotificationSettings>('/api/v1/notifications/settings'),
         api<{ items: NotificationEvent[] }>('/api/v1/notifications/events'),
       ])
       setDomains(d.items); setCertificates(c.items); setManagedCertificates(m.items); setAgents(a.items); setAgentTasks(t.items)
-      setRenewalPolicies(p.items); setNotificationSettings(n); setNotificationEvents(events.items)
+      setRenewalPolicies(p.items); setNotificationEvents(events.items)
+      if (identity.role === 'viewer') {
+        setNotificationSettings(null)
+      } else {
+        const settings = await api<NotificationSettings>('/api/v1/notifications/settings')
+        setNotificationSettings(settings)
+      }
       if (identity.role === 'admin') {
         const [tokens, logs] = await Promise.all([
           api<{ items: AccessToken[] }>('/api/v1/access-tokens'),
@@ -172,7 +177,7 @@ export default function App() {
   function logout() {
     sessionStorage.removeItem('sslguard-token')
     setAuthenticated(false); setSession(null); setAccessTokens([]); setAuditLogs([]); setCreatedAccessToken('')
-    setDomains([]); setCertificates([]); setManagedCertificates([]); setAgents([]); setAgentTasks([])
+    setDomains([]); setCertificates([]); setManagedCertificates([]); setAgents([]); setAgentTasks([]); setNotificationSettings(null)
   }
   async function addDomain(e: FormEvent) {
     e.preventDefault(); setLoading(true); setError(''); setNotice('')
@@ -505,7 +510,7 @@ export default function App() {
         </tbody></table></div>
       </section>
       <section id="audit-logs" className="panel cert-panel">
-        <div className="panel-head"><div><p className="eyebrow">AUDIT LOG</p><h2>审计记录</h2></div><span className="muted">最近 {auditLogs.length} 条 · 当前记录访问令牌创建与撤销操作</span></div>
+        <div className="panel-head"><div><p className="eyebrow">AUDIT LOG</p><h2>审计记录</h2></div><span className="muted">最近 {auditLogs.length} 条 · 记录证书、Agent、续期、通知和权限管理关键操作（不保存密钥内容）</span></div>
         <div className="table-wrap"><table><thead><tr><th>时间</th><th>操作者</th><th>操作</th><th>资源</th><th>结果</th></tr></thead><tbody>
           {auditLogs.map(item => <tr key={item.id}><td>{date(item.createdAt)}</td><td>{item.actor}</td><td>{item.action}</td><td><code>{item.resource}</code></td><td>{item.result}</td></tr>)}
           {auditLogs.length===0&&<tr><td colSpan={5} className="empty">暂无审计记录。</td></tr>}

@@ -33,7 +33,7 @@ func (s *Server) handleCreateAccessToken(w http.ResponseWriter,r *http.Request){
 	item:=domain.AccessToken{ID:id,Name:req.Name,Role:req.Role,CreatedAt:now}
 	if req.ExpiresInDays>0{expires:=now.Add(time.Duration(req.ExpiresInDays)*24*time.Hour);item.ExpiresAt=&expires}
 	if err=s.store.CreateAccessToken(item,security.TokenHash(token));err!=nil{writeError(w,http.StatusInternalServerError,"token_store_failed",err.Error());return}
-	_ = s.store.WriteAudit("bootstrap-admin","access_token.create",id,req.Role,now)
+	s.recordAudit(r, "access_token.create", id, req.Role)
 	writeJSON(w,http.StatusCreated,map[string]any{"item":item,"token":token})
 }
 
@@ -42,7 +42,7 @@ func (s *Server) handleRevokeAccessToken(w http.ResponseWriter,r *http.Request){
 	updated,err:=s.store.RevokeAccessToken(id,time.Now().UTC())
 	if err!=nil{writeError(w,http.StatusInternalServerError,"token_revoke_failed",err.Error());return}
 	if !updated{writeError(w,http.StatusNotFound,"token_not_found","active access token not found");return}
-	_ = s.store.WriteAudit("bootstrap-admin","access_token.revoke",id,"success",time.Now().UTC())
+	s.recordAudit(r, "access_token.revoke", id, "success")
 	writeJSON(w,http.StatusOK,map[string]string{"status":"revoked"})
 }
 
@@ -63,4 +63,26 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		"name": identity.Name,
 		"role": identity.Role,
 	})
+}
+
+
+func (s *Server) recordAudit(r *http.Request, action, resource, result string) {
+	actor := "system"
+	if identity, ok := r.Context().Value(accessIdentityKey{}).(accessIdentity); ok {
+		if identity.Role == "admin" {
+			actor = "bootstrap-admin"
+		} else if identity.Name != "" {
+			actor = identity.Role + ":" + identity.Name
+		} else {
+			actor = identity.Role + ":" + identity.ID
+		}
+	}
+	s.recordAuditAs(actor, action, resource, result)
+}
+
+func (s *Server) recordAuditAs(actor, action, resource, result string) {
+	if actor == "" {
+		actor = "system"
+	}
+	_ = s.store.WriteAudit(actor, action, resource, result, time.Now().UTC())
 }
