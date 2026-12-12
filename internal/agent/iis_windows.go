@@ -14,8 +14,8 @@ import (
 
 const iisPowerShellScript = `
 $ErrorActionPreference = 'Stop'
-[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
-[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $payload = [Console]::In.ReadToEnd() | ConvertFrom-Json
 $assembly = Join-Path $env:windir 'System32\inetsrv\Microsoft.Web.Administration.dll'
 if (-not (Test-Path -LiteralPath $assembly)) { throw 'IIS administration assembly was not found; install IIS Management Tools.' }
