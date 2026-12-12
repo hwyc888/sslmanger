@@ -53,3 +53,42 @@ func TestVaultPersistsKeyAcrossInstances(t *testing.T) {
 		t.Fatalf("unexpected decrypted value %q", plain)
 	}
 }
+
+func TestVaultCanBeInitializedFromGeneratedKey(t *testing.T) {
+	key, err := GenerateVaultKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zeroVaultKey(key)
+	first, err := NewVaultFromKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := NewVaultFromKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.KeyID() == "" || first.KeyID() != second.KeyID() {
+		t.Fatalf("same key should have the same stable key ID: %q != %q", first.KeyID(), second.KeyID())
+	}
+
+	otherKey, err := GenerateVaultKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zeroVaultKey(otherKey)
+	other, err := NewVaultFromKey(otherKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.KeyID() == other.KeyID() {
+		t.Fatal("independent generated keys must have different IDs")
+	}
+	ciphertext, err := first.Encrypt("rotation-test", []byte("secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.Decrypt("rotation-test", ciphertext); err == nil {
+		t.Fatal("new key must not decrypt ciphertext encrypted with the old key")
+	}
+}
