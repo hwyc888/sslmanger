@@ -152,6 +152,23 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
+	domains, err := s.store.ListDomains()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	allowedDomains, err := s.filterDomainByCertificateScope(r, domains)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	allowed := false
+	for _, domain := range allowedDomains { if domain.ID == item.DomainID { allowed = true; break } }
+	if !allowed {
+		s.recordAudit(r, "access.denied", r.URL.Path, "domain_scope_denied")
+		writeError(w, http.StatusForbidden, "domain_scope_denied", "access token is not scoped for this domain")
+		return
+	}
 	writeJSON(w, http.StatusOK, item)
 }
 

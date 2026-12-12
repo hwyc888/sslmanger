@@ -17,6 +17,7 @@ import (
 )
 
 func (s *Server) handleIssueACME(w http.ResponseWriter, r *http.Request) {
+	if !s.requireGlobalResourceScope(w, r) { return }
 	if s.acmeService == nil {
 		writeError(w, http.StatusServiceUnavailable, "acme_unavailable", "ACME service is not initialized")
 		return
@@ -106,6 +107,7 @@ func (s *Server) handleRenewManagedCertificate(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handleImportManagedCertificate(w http.ResponseWriter, r *http.Request) {
+	if !s.requireGlobalResourceScope(w, r) { return }
 	if s.acmeService == nil {
 		writeError(w, http.StatusServiceUnavailable, "certificate_service_unavailable", "certificate service is not initialized")
 		return

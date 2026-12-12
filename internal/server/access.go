@@ -90,7 +90,9 @@ func (s *Server) filterDomainByCertificateScope(r *http.Request, domains []domai
 func (s *Server) taskInAccessScope(r *http.Request, task domain.AgentTask) bool {
 	identity, ok := requestAccessIdentity(r)
 	if !ok { return false }
-	if task.Kind != "nginx.deploy" && task.Kind != "iis.deploy" { return identity.Role == "admin" || !identity.Scoped }
+	if task.Kind != "nginx.deploy" && task.Kind != "iis.deploy" {
+		return agentScopeAllows(identity, task.AgentID) && len(identity.CertificateIDs) == 0
+	}
 	var payload struct { CertificateID string `json:"certificateId"` }
 	if err := json.Unmarshal(task.Payload, &payload); err != nil { return false }
 	return agentScopeAllows(identity, task.AgentID) && certificateScopeAllows(identity, payload.CertificateID)

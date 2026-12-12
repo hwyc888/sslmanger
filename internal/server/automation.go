@@ -287,6 +287,12 @@ func (s *Server) handleListNotificationEvents(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusInternalServerError, "notification_events_read_failed", err.Error())
 		return
 	}
+	identity, _ := requestAccessIdentity(r)
+	if identity.Scoped && len(identity.CertificateIDs) > 0 {
+		filtered := make([]domain.NotificationEvent, 0, len(items))
+		for _, item := range items { if certificateScopeAllows(identity, item.CertificateID) { filtered = append(filtered, item) } }
+		items = filtered
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
