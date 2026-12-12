@@ -101,6 +101,21 @@ CREATE TABLE IF NOT EXISTS managed_certificates (
  dns_credential_encrypted BLOB NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_managed_certificates_expiry ON managed_certificates(not_after);
+
+CREATE TABLE IF NOT EXISTS managed_certificate_versions (
+ id TEXT PRIMARY KEY,
+ certificate_id TEXT NOT NULL REFERENCES managed_certificates(id) ON DELETE CASCADE,
+ version_number INTEGER NOT NULL,
+ snapshot_json TEXT NOT NULL,
+ certificate_pem BLOB NOT NULL,
+ issuer_pem BLOB NOT NULL,
+ private_key_encrypted BLOB NOT NULL,
+ dns_credential_encrypted BLOB NOT NULL,
+ replaced_at TEXT NOT NULL,
+ UNIQUE(certificate_id,version_number)
+);
+CREATE INDEX IF NOT EXISTS idx_managed_certificate_versions_certificate
+ ON managed_certificate_versions(certificate_id,version_number DESC);
 `)
 	return err
 }

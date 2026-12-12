@@ -57,6 +57,7 @@ type IssueRequest struct {
 
 type ImportRequest struct {
 	Domains        []string `json:"domains"`
+	ReplaceID      string   `json:"replaceId,omitempty"`
 	CertificatePEM string   `json:"certificatePem"`
 	PrivateKeyPEM  string   `json:"privateKeyPem"`
 	IssuerPEM      string   `json:"issuerPem,omitempty"`
@@ -141,6 +142,18 @@ func (s *Service) Import(ctx context.Context, req ImportRequest) (domain.Managed
 	if err != nil {
 		return domain.ManagedCertificate{}, err
 	}
+	createdAt := now
+	if req.ReplaceID != "" {
+		existing, getErr := s.store.GetManagedCertificate(req.ReplaceID)
+		if getErr != nil {
+			return domain.ManagedCertificate{}, fmt.Errorf("load certificate to replace: %w", getErr)
+		}
+		if !sameCertificateDomains(existing.Domains, domains) {
+			return domain.ManagedCertificate{}, errors.New("replacement certificate must cover exactly the same managed domains")
+		}
+		id = existing.ID
+		createdAt = existing.CreatedAt
+	}
 	keyEncrypted, err := s.vault.Encrypt(privateKeyPurpose(id), []byte(req.PrivateKeyPEM))
 	if err != nil {
 		return domain.ManagedCertificate{}, err
@@ -153,7 +166,7 @@ func (s *Service) Import(ctx context.Context, req ImportRequest) (domain.Managed
 		ID: id, Domains: domains, CA: "manual", Challenge: "manual", Subject: leaf.Subject.String(),
 		Issuer: leaf.Issuer.String(), SerialNumber: leaf.SerialNumber.Text(16),
 		FingerprintSHA256: fingerprint(leaf), NotBefore: leaf.NotBefore.UTC(), NotAfter: leaf.NotAfter.UTC(),
-		Status: "active", LastIssuedAt: now, CreatedAt: now, UpdatedAt: now,
+		Status: "active", LastIssuedAt: now, CreatedAt: createdAt, UpdatedAt: now,
 		CertificatePEM: []byte(req.CertificatePEM), IssuerPEM: issuer, PrivateKeyEncrypted: keyEncrypted, DNSCredentialEncrypted: []byte{},
 	}
 	if len(cert.IssuerPEM) == 0 {
@@ -163,6 +176,22 @@ func (s *Service) Import(ctx context.Context, req ImportRequest) (domain.Managed
 		return domain.ManagedCertificate{}, err
 	}
 	return cert, nil
+}
+
+func sameCertificateDomains(existing, replacement []string) bool {
+	if len(existing) != len(replacement) {
+		return false
+	}
+	left := append([]string(nil), existing...)
+	right := append([]string(nil), replacement...)
+	sort.Strings(left)
+	sort.Strings(right)
+	for i := range left {
+		if left[i] != right[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Service) GetBundle(id string) (Bundle, error) {

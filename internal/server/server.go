@@ -60,6 +60,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/acme/issue", s.requireAdmin(http.HandlerFunc(s.handleIssueACME)))
 	mux.Handle("GET /api/v1/managed-certificates", s.requireAdmin(http.HandlerFunc(s.handleListManagedCertificates)))
 	mux.Handle("GET /api/v1/managed-certificates/{id}", s.requireAdmin(http.HandlerFunc(s.handleGetManagedCertificate)))
+	mux.Handle("GET /api/v1/managed-certificates/{id}/versions", s.requireAdmin(http.HandlerFunc(s.handleListManagedCertificateVersions)))
 	mux.Handle("POST /api/v1/managed-certificates/{id}/renew", s.requireAdmin(http.HandlerFunc(s.handleRenewManagedCertificate)))
 	mux.Handle("POST /api/v1/managed-certificates/import", s.requireAdmin(http.HandlerFunc(s.handleImportManagedCertificate)))
 	mux.Handle("GET /api/v1/managed-certificates/{id}/download", s.requireAdmin(http.HandlerFunc(s.handleDownloadManagedCertificate)))

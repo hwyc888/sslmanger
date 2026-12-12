@@ -34,7 +34,38 @@ func (s *Store) SaveManagedCertificate(cert domain.ManagedCertificate) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`INSERT INTO managed_certificates(
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	current, currentErr := scanManagedCertificate(tx.QueryRow(`SELECT id,domains_json,ca,email,challenge,dns_provider,subject,issuer,serial_number,
+fingerprint_sha256,not_before,not_after,status,last_issued_at,created_at,updated_at,certificate_pem,issuer_pem,
+private_key_encrypted,dns_credential_encrypted FROM managed_certificates WHERE id=?`, cert.ID))
+	if currentErr == nil {
+		snapshot, marshalErr := json.Marshal(current)
+		if marshalErr != nil {
+			return marshalErr
+		}
+		var nextVersion int
+		if err = tx.QueryRow("SELECT COALESCE(MAX(version_number),0)+1 FROM managed_certificate_versions WHERE certificate_id=?", cert.ID).Scan(&nextVersion); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO managed_certificate_versions(
+ id,certificate_id,version_number,snapshot_json,certificate_pem,issuer_pem,
+ private_key_encrypted,dns_credential_encrypted,replaced_at)
+VALUES(lower(hex(randomblob(16))),?,?,?,?,?,?,?,?)`,
+			cert.ID, nextVersion, string(snapshot), current.CertificatePEM, current.IssuerPEM,
+			current.PrivateKeyEncrypted, current.DNSCredentialEncrypted, time.Now().UTC().Format(time.RFC3339Nano))
+		if err != nil {
+			return err
+		}
+	} else if currentErr != sql.ErrNoRows {
+		return currentErr
+	}
+
+	_, err = tx.Exec(`INSERT INTO managed_certificates(
  id,domains_json,ca,email,challenge,dns_provider,subject,issuer,serial_number,fingerprint_sha256,
  not_before,not_after,status,last_issued_at,created_at,updated_at,certificate_pem,issuer_pem,
  private_key_encrypted,dns_credential_encrypted)
@@ -50,15 +81,22 @@ ON CONFLICT(id) DO UPDATE SET domains_json=excluded.domains_json,ca=excluded.ca,
 		cert.NotAfter.UTC().Format(time.RFC3339Nano), cert.Status, cert.LastIssuedAt.UTC().Format(time.RFC3339Nano),
 		cert.CreatedAt.UTC().Format(time.RFC3339Nano), cert.UpdatedAt.UTC().Format(time.RFC3339Nano), cert.CertificatePEM,
 		cert.IssuerPEM, cert.PrivateKeyEncrypted, cert.DNSCredentialEncrypted)
-	return err
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) GetManagedCertificate(id string) (domain.ManagedCertificate, error) {
+	return scanManagedCertificate(s.db.QueryRow(`SELECT id,domains_json,ca,email,challenge,dns_provider,subject,issuer,serial_number,
+fingerprint_sha256,not_before,not_after,status,last_issued_at,created_at,updated_at,certificate_pem,issuer_pem,
+private_key_encrypted,dns_credential_encrypted FROM managed_certificates WHERE id=?`, id))
+}
+
+func scanManagedCertificate(row interface{ Scan(...any) error }) (domain.ManagedCertificate, error) {
 	var cert domain.ManagedCertificate
 	var domains, notBefore, notAfter, issued, created, updated string
-	err := s.db.QueryRow(`SELECT id,domains_json,ca,email,challenge,dns_provider,subject,issuer,serial_number,
-fingerprint_sha256,not_before,not_after,status,last_issued_at,created_at,updated_at,certificate_pem,issuer_pem,
-private_key_encrypted,dns_credential_encrypted FROM managed_certificates WHERE id=?`, id).Scan(
+	err := row.Scan(
 		&cert.ID, &domains, &cert.CA, &cert.Email, &cert.Challenge, &cert.DNSProvider, &cert.Subject, &cert.Issuer,
 		&cert.SerialNumber, &cert.FingerprintSHA256, &notBefore, &notAfter, &cert.Status, &issued, &created, &updated,
 		&cert.CertificatePEM, &cert.IssuerPEM, &cert.PrivateKeyEncrypted, &cert.DNSCredentialEncrypted)
@@ -74,6 +112,40 @@ private_key_encrypted,dns_credential_encrypted FROM managed_certificates WHERE i
 	cert.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
 	cert.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
 	return cert, nil
+}
+
+func (s *Store) ListManagedCertificateVersions(certificateID string) ([]domain.ManagedCertificateVersion, error) {
+	rows, err := s.db.Query(`SELECT id,version_number,snapshot_json,replaced_at
+FROM managed_certificate_versions WHERE certificate_id=? ORDER BY version_number DESC`, certificateID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]domain.ManagedCertificateVersion, 0)
+	for rows.Next() {
+		var id, snapshotJSON, replacedAt string
+		var version int
+		if err = rows.Scan(&id, &version, &snapshotJSON, &replacedAt); err != nil {
+			return nil, err
+		}
+		var cert domain.ManagedCertificate
+		if err = json.Unmarshal([]byte(snapshotJSON), &cert); err != nil {
+			return nil, err
+		}
+		replaced, parseErr := time.Parse(time.RFC3339Nano, replacedAt)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		items = append(items, domain.ManagedCertificateVersion{
+			ID: id, CertificateID: certificateID, Version: version, Domains: cert.Domains,
+			CA: cert.CA, Email: cert.Email, Challenge: cert.Challenge, DNSProvider: cert.DNSProvider,
+			Subject: cert.Subject, Issuer: cert.Issuer, SerialNumber: cert.SerialNumber,
+			FingerprintSHA256: cert.FingerprintSHA256, NotBefore: cert.NotBefore, NotAfter: cert.NotAfter,
+			Status: cert.Status, LastIssuedAt: cert.LastIssuedAt, CreatedAt: cert.CreatedAt,
+			UpdatedAt: cert.UpdatedAt, ReplacedAt: replaced,
+		})
+	}
+	return items, rows.Err()
 }
 
 func (s *Store) ListManagedCertificates() ([]domain.ManagedCertificate, error) {

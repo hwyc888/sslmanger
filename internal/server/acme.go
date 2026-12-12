@@ -57,6 +57,24 @@ func (s *Server) handleGetManagedCertificate(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, item)
 }
 
+func (s *Server) handleListManagedCertificateVersions(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, err := s.store.GetManagedCertificate(id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "not_found", "managed certificate not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	items, err := s.store.ListManagedCertificateVersions(id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
 func (s *Server) handleRenewManagedCertificate(w http.ResponseWriter, r *http.Request) {
 	if s.acmeService == nil {
 		writeError(w, http.StatusServiceUnavailable, "acme_unavailable", "ACME service is not initialized")
