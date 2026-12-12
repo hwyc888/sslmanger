@@ -12,6 +12,7 @@ Implemented:
 - Administrator bearer-token bootstrap and domain registration.
 - RBAC management console: current session identity, bootstrap-admin-only creation/revocation of expiring Operator/Viewer tokens, and audit-log viewing. Viewer controls are read-only; notification settings are Operator/Admin-only; audit logs, access-token administration and private-key ZIP export are Bootstrap-Admin-only.
 - Audit trail for domain registration/probes, ACME issuance and renewal, certificate import/export and Agent delivery, Agent enrollment/tasks, renewal policy changes, notification configuration/tests, and access-token lifecycle. Audit records contain identifiers and outcomes, never credentials or key material.
+- Encrypted backup/restore CLI: consistent SQLite snapshots, encrypted data-directory assets, authenticated archive integrity, and restore validation before installing into a new directory.
 - Asynchronous public TLS certificate discovery with SAN, issuer, serial number, SHA-256 fingerprint, validity and chain metadata.
 - SSRF protection: private, loopback, link-local and reserved IP ranges are blocked by default. Private probing requires `--allow-private-probes`.
 - Agent enrollment with one-time tokens, local ECDSA identity keys, server-issued client certificates, mTLS heartbeat and task-poll foundation.
@@ -36,7 +37,7 @@ Not yet implemented or not yet production-verified:
 - PFX import/export and automated Windows certificate-store/IIS deployment.
 - Apache/Caddy deployment and broader Nginx configuration automation (Nginx virtual-host configuration is still prepared manually).
 - Signed deployment task payloads and Agent upgrade.
-- Fine-grained per-resource authorization, full audit coverage for every administrative/background operation, key rotation workflow, encrypted backup/restore and the full security acceptance suite.
+- Fine-grained per-resource authorization, full audit coverage for every administrative/background operation, key rotation workflow and the full security acceptance suite.
 
 Do not treat 0.6.0 as a complete unattended production renewal/deployment system. The first Nginx flow has CI coverage but still requires acceptance on a real Linux host with Nginx installed, a configured virtual host and a production-trusted certificate. Live production ACME renewal and SMTP/Webhook delivery still require acceptance using the operator's real CA account, mail server or webhook endpoint. Commercial CA vendor-specific API purchase/renewal remains unimplemented. ACME integration has compile/unit-test coverage, but live issuance depends on a domain you control, DNS/API authorization, public reachability and the selected CA's account policies. No live certificate was issued during the CI build.
 
