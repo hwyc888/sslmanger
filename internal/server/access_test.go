@@ -530,8 +530,8 @@ func TestScopedOperatorReadsOnlyAssignedCertificatesAgentsAndDeploymentHistory(t
 	if err := store.SaveRenewalPolicy(domain.RenewalPolicy{
 		CertificateID: allowedCert.ID, Enabled: true, RenewBeforeDays: 30, AutoDeploy: true, UpdatedAt: now,
 		DeploymentTargets: []domain.DeploymentTarget{
-			{Kind: "nginx", AgentID: "agent-a", ServerName: "allowed.example.com", VerifyAddress: "127.0.0.1", VerifyPort: 443},
-			{Kind: "nginx", AgentID: "agent-b", ServerName: "allowed.example.com", VerifyAddress: "127.0.0.1", VerifyPort: 443},
+			{Kind: "nginx", AgentID: "agent-a", ServerName: "allowed.example.com", HTTPSPort: 443, VerifyAddress: "127.0.0.1", VerifyPort: 443},
+			{Kind: "nginx", AgentID: "agent-b", ServerName: "allowed.example.com", HTTPSPort: 443, VerifyAddress: "127.0.0.1", VerifyPort: 443},
 		},
 	}); err != nil { t.Fatal(err) }
 	if err := store.SaveRenewalPolicy(domain.RenewalPolicy{CertificateID: otherCert.ID, Enabled: false, RenewBeforeDays: 30, UpdatedAt: now}); err != nil { t.Fatal(err) }

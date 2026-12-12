@@ -458,6 +458,7 @@ func (s *Server) handleListDeployments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	summary := map[string]int{"total": len(items), "queued": 0, "leased": 0, "succeeded": 0, "failed": 0}
+	for _, item := range items { summary[item.Status]++ }
 	identity, _ := requestAccessIdentity(r)
 	if identity.Scoped {
 		filtered := make([]domain.AgentTask, 0, len(items))
