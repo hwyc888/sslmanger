@@ -195,6 +195,7 @@ func (s *Server) runACMEIssueJob(jobID string, req acmesvc.IssueRequest) {
 	}
 	job.UpdatedAt = time.Now().UTC()
 	_ = s.store.UpdateJob(job)
+	s.recordAuditAs("system", "acme.issue.complete", jobID, job.Status)
 }
 
 func (s *Server) runACMERenewJob(jobID, certificateID string) {
@@ -217,6 +218,7 @@ func (s *Server) runACMERenewJob(jobID, certificateID string) {
 	}
 	job.UpdatedAt = time.Now().UTC()
 	_ = s.store.UpdateJob(job)
+	s.recordAuditAs("system", "certificate.renew.complete", certificateID, job.Status)
 }
 
 func redactSecrets(message string, secrets ...string) string {
