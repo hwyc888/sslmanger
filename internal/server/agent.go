@@ -16,6 +16,7 @@ import (
 
 	"github.com/hwyc888/sslmanger/internal/domain"
 	"github.com/hwyc888/sslmanger/internal/security"
+	"github.com/hwyc888/sslmanger/internal/storage"
 )
 
 type enrollRequest struct {
@@ -433,6 +434,90 @@ func (s *Server) handleCreateAgentTask(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAudit(r, "agent.task.create", agentID+"/"+req.Kind, "queued")
 	writeJSON(w, http.StatusCreated, map[string]any{"task": task})
+}
+
+func (s *Server) handleListDeployments(w http.ResponseWriter, r *http.Request) {
+	limit := 100
+	if value := r.URL.Query().Get("limit"); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed < 1 || parsed > 200 {
+			writeError(w, http.StatusBadRequest, "invalid_limit", "limit must be between 1 and 200")
+			return
+		}
+		limit = parsed
+	}
+	items, err := s.store.ListDeploymentTasks(limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "deployment_history_read_failed", err.Error())
+		return
+	}
+	summary := map[string]int{"total": len(items), "queued": 0, "leased": 0, "succeeded": 0, "failed": 0}
+	for _, item := range items {
+		summary[item.Status]++
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "summary": summary})
+}
+
+func (s *Server) handleRetryDeployment(w http.ResponseWriter, r *http.Request) {
+	original, err := s.store.GetAgentTaskByID(r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "deployment_not_found", "deployment task not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "deployment_read_failed", err.Error())
+		return
+	}
+	if original.Status != "failed" {
+		writeError(w, http.StatusConflict, "deployment_not_failed", "only failed deployment tasks can be retried")
+		return
+	}
+	switch original.Kind {
+	case "nginx.deploy":
+		var payload nginxDeploymentRequest
+		if err = json.Unmarshal(original.Payload, &payload); err != nil {
+			writeError(w, http.StatusBadRequest, "deployment_payload_invalid", "stored Nginx deployment payload is invalid")
+			return
+		}
+		if _, err = s.validateNginxDeployment(original.AgentID, payload); err != nil {
+			writeError(w, http.StatusBadRequest, "deployment_target_invalid", err.Error())
+			return
+		}
+	case "iis.deploy":
+		var payload iisDeploymentRequest
+		if err = json.Unmarshal(original.Payload, &payload); err != nil {
+			writeError(w, http.StatusBadRequest, "deployment_payload_invalid", "stored IIS deployment payload is invalid")
+			return
+		}
+		if _, err = s.validateIISDeployment(original.AgentID, payload); err != nil {
+			writeError(w, http.StatusBadRequest, "deployment_target_invalid", err.Error())
+			return
+		}
+	default:
+		writeError(w, http.StatusBadRequest, "unsupported_deployment_kind", "only Nginx and IIS deployment tasks can be retried")
+		return
+	}
+	retryID, err := security.NewID()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "id_error", err.Error())
+		return
+	}
+	retry, err := s.store.CreateAgentTaskRetry(original.ID, retryID, time.Now().UTC())
+	if err != nil {
+		switch {
+		case errors.Is(err, storage.ErrAgentTaskAlreadyRetried):
+			writeError(w, http.StatusConflict, "deployment_already_retried", "this deployment task already has a retry; retry the latest failed task instead")
+		case errors.Is(err, storage.ErrAgentTaskNotRetryable):
+			writeError(w, http.StatusConflict, "deployment_not_retryable", "only failed Nginx/IIS deployment tasks can be retried")
+		case errors.Is(err, sql.ErrNoRows):
+			writeError(w, http.StatusNotFound, "deployment_not_found", "deployment task no longer exists")
+		default:
+			writeError(w, http.StatusInternalServerError, "deployment_retry_failed", err.Error())
+		}
+		return
+	}
+	s.recordAudit(r, "deployment.retry", original.ID, "queued")
+	writeJSON(w, http.StatusAccepted, map[string]any{"task": retry})
 }
 
 func (s *Server) handleListAgentTasks(w http.ResponseWriter, r *http.Request) {

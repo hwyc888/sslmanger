@@ -6,6 +6,7 @@ type ManagedCertificate = { id: string; domains: string[]; ca: string; email: st
 type ManagedCertificateVersion = { id: string; certificateId: string; version: number; domains: string[]; ca: string; issuer: string; subject: string; serialNumber: string; fingerprintSha256: string; notBefore: string; notAfter: string; status: string; replacedAt: string }
 type Agent = { id: string; name: string; os: string; arch: string; status: string; lastSeen: string; version: string }
 type AgentTask = { id: string; agentId: string; kind: string; status: string; attempts: number; maxAttempts: number; error?: string; createdAt: string; updatedAt: string; completedAt?: string }
+type DeploymentTask = AgentTask & { payload: { certificateId: string; serverName?: string; siteName?: string; httpsPort?: number }; result?: Record<string, unknown>; retryOf?: string; retriedBy?: string }
 type DeploymentTarget = { kind: 'nginx' | 'iis'; agentId: string; siteName: string; serverName: string; httpsPort: number; verifyAddress: string; verifyPort: number }
 type RenewalPolicy = { certificateId: string; enabled: boolean; renewBeforeDays: number; autoDeploy: boolean; deploymentTargets?: DeploymentTarget[]; agentId?: string; serverName?: string; verifyAddress?: string; verifyPort?: number; consecutiveFailures: number; nextAttemptAt?: string; lastAttemptAt?: string; lastSuccessAt?: string; lastError?: string }
 type NotificationSettings = { enabled: boolean; smtpHost: string; smtpPort: number; smtpUsername: string; smtpFrom: string; smtpRecipients: string[]; smtpPasswordConfigured: boolean; webhookUrl: string; webhookTokenConfigured: boolean; updatedAt: string }
@@ -44,6 +45,8 @@ export default function App() {
   const [managedCertificates, setManagedCertificates] = useState<ManagedCertificate[]>([])
   const [agents, setAgents] = useState<Agent[]>([])
   const [agentTasks, setAgentTasks] = useState<AgentTask[]>([])
+  const [deploymentTasks, setDeploymentTasks] = useState<DeploymentTask[]>([])
+  const [retryingDeploymentTaskId, setRetryingDeploymentTaskId] = useState('')
   const [nginxAgentId, setNginxAgentId] = useState('')
   const [nginxCertificateId, setNginxCertificateId] = useState('')
   const [nginxServerName, setNginxServerName] = useState('')
@@ -109,15 +112,16 @@ export default function App() {
     try {
       const identity = await api<AccessSession>('/api/v1/session')
       setSession(identity)
-      const [d, c, m, a, t, p] = await Promise.all([
+      const [d, c, m, a, t, p, deployments] = await Promise.all([
         api<{ items: Domain[] }>('/api/v1/domains'),
         api<{ items: Certificate[] }>('/api/v1/certificates'),
         api<{ items: ManagedCertificate[] }>('/api/v1/managed-certificates'),
         api<{ items: Agent[] }>('/api/v1/agents'),
         api<{ items: AgentTask[] }>('/api/v1/agent-tasks'),
         api<{ items: RenewalPolicy[] }>('/api/v1/renewal-policies'),
+        api<{ items: DeploymentTask[] }>('/api/v1/deployments?limit=100'),
       ])
-      setDomains(d.items); setCertificates(c.items); setManagedCertificates(m.items); setAgents(a.items); setAgentTasks(t.items)
+      setDomains(d.items); setCertificates(c.items); setManagedCertificates(m.items); setAgents(a.items); setAgentTasks(t.items); setDeploymentTasks(deployments.items)
       setRenewalPolicies(p.items)
       if (identity.role === 'viewer') {
         setNotificationSettings(null); setNotificationEvents([])
@@ -168,6 +172,35 @@ export default function App() {
     .sort((a, b) => a.days - b.days)
   const isAdmin = session?.role === 'admin'
   const canOperate = isAdmin || session?.role === 'operator'
+  const deploymentSummary = useMemo(() => {
+    const latestTargets = new Map<string, DeploymentTask>()
+    for (const task of deploymentTasks) {
+      const payload = task.payload || { certificateId: 'unknown' }
+      const key = [payload.certificateId, task.agentId, task.kind, payload.siteName || '', payload.serverName || '', payload.httpsPort || 443].join('|')
+      if (!latestTargets.has(key)) latestTargets.set(key, task)
+    }
+    const groups = new Map<string, { total: number; queued: number; leased: number; succeeded: number; failed: number }>()
+    for (const task of latestTargets.values()) {
+      const id = task.payload?.certificateId || 'unknown'
+      const item = groups.get(id) || { total: 0, queued: 0, leased: 0, succeeded: 0, failed: 0 }
+      item.total++
+      if (task.status in item && task.status !== 'total') item[task.status as 'queued' | 'leased' | 'succeeded' | 'failed']++
+      groups.set(id, item)
+    }
+    return [...groups.entries()].map(([certificateId, counts]) => ({ certificateId, ...counts }))
+  }, [deploymentTasks])
+
+  async function retryDeploymentTask(taskId: string) {
+    setRetryingDeploymentTaskId(taskId); setError(''); setNotice('')
+    try {
+      const result = await api<{ task: DeploymentTask }>('/api/v1/deployments/' + taskId + '/retry', {
+        method: 'POST', body: '{}',
+      })
+      setNotice('已创建新的部署任务 ' + result.task.id + '。原失败记录保留，可在部署历史中追踪。')
+      await refresh()
+    } catch (e) { setError(e instanceof Error ? e.message : '重新部署失败') }
+    finally { setRetryingDeploymentTaskId('') }
+  }
 
   async function login() {
     const value = token.trim()
@@ -546,6 +579,33 @@ export default function App() {
             <section className="content-grid"><div className="panel"><div className="panel-head"><div><p className="eyebrow">DOMAINS</p><h2>域名巡检</h2></div><button className="ghost" onClick={() => void refresh()}>刷新</button></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>状态</th><th>证书有效期</th><th>操作</th></tr></thead><tbody>{domains.map(d => { const c=latestByDomain.get(d.id); const days=c?daysLeft(c.notAfter):null; return <tr key={d.id}><td><strong>{d.hostname}</strong><small>:{d.port}</small></td><td><Status value={d.status}/></td><td>{c ? <span className={days!==null&&days<=30?'warning-text':''}>{days!==null&&days<=0?'已过期':`剩余 ${days} 天`}</span> : '等待探测'}</td><td>{canOperate && <button className="link-button" onClick={() => void probe(d.id)}>重新检测</button>}</td></tr> })}{domains.length===0&&<tr><td colSpan={4} className="empty">尚未添加域名</td></tr>}</tbody></table></div></div>
         <div className="panel"><div className="panel-head"><div><p className="eyebrow">AGENTS</p><h2>Agent 节点</h2></div>{canOperate && <button className="ghost" onClick={() => void createEnrollmentToken()}>生成注册令牌</button>}</div><div className="agent-list">{agents.map(a=><div className="agent-row" key={a.id}><div className="agent-icon">{a.os.toLowerCase().includes('win')?'W':'L'}</div><div className="agent-info"><strong>{a.name}</strong><small>{a.os} · {a.arch}</small></div><Status value={a.status}/>{canOperate && <button className="link-button" onClick={() => void queueAgentPing(a.id)}>连通性测试</button>}</div>)}{agents.length===0&&<div className="empty">暂无 Agent 注册。可在服务器安装 Agent 后进行注册。</div>}</div></div></section>
       <section className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">AGENT TASK QUEUE</p><h2>Agent 任务队列</h2></div><span className="muted">最近 {agentTasks.length} 项</span></div><div className="table-wrap"><table><thead><tr><th>Agent</th><th>任务类型</th><th>状态</th><th>尝试次数</th><th>更新时间</th><th>错误信息</th></tr></thead><tbody>{agentTasks.map(t => { const agent = agents.find(a => a.id === t.agentId); return <tr key={t.id}><td><strong>{agent?.name || t.agentId.slice(0, 8)}</strong></td><td>{t.kind}</td><td><Status value={t.status}/></td><td>{t.attempts}/{t.maxAttempts}</td><td>{date(t.updatedAt)}</td><td>{t.error || '—'}</td></tr> })}{agentTasks.length===0&&<tr><td colSpan={6} className="empty">暂无 Agent 任务。可在 Agent 节点中下发连通性测试。</td></tr>}</tbody></table></div></section>
+      <section className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">DEPLOYMENT LIFECYCLE</p><h2>部署历史与执行状态</h2></div><span className="muted">最近 {deploymentTasks.length} 项</span></div>
+        <div className="stats-grid">
+          <Stat label="排队中" value={deploymentTasks.filter(t => t.status === 'queued').length} hint="等待 Agent 领取"/>
+          <Stat label="执行中" value={deploymentTasks.filter(t => t.status === 'leased').length} hint="Agent 正在部署"/>
+          <Stat label="已成功" value={deploymentTasks.filter(t => t.status === 'succeeded').length} hint="任务完成"/>
+          <Stat label="失败" value={deploymentTasks.filter(t => t.status === 'failed').length} hint="可单独重试"/>
+        </div>
+        {deploymentSummary.length > 0 && <div className="table-wrap"><table><thead><tr><th>证书</th><th>部署目标数</th><th>成功</th><th>执行中 / 排队</th><th>失败</th></tr></thead><tbody>{deploymentSummary.map(group => {
+          const cert = managedCertificates.find(item => item.id === group.certificateId)
+          return <tr key={group.certificateId}><td><strong>{cert?.domains.join(', ') || group.certificateId.slice(0, 12)}</strong></td><td>{group.total}</td><td>{group.succeeded}</td><td>{group.leased} / {group.queued}</td><td>{group.failed}</td></tr>
+        })}</tbody></table></div>}
+        <div className="table-wrap"><table><thead><tr><th>证书 / 目标</th><th>Agent</th><th>状态</th><th>尝试</th><th>TLS 验证</th><th>更新时间</th><th>错误 / 操作</th></tr></thead><tbody>{deploymentTasks.map(task => {
+          const agent = agents.find(item => item.id === task.agentId)
+          const cert = managedCertificates.find(item => item.id === task.payload?.certificateId)
+          const target = task.kind === 'iis.deploy' ? 'IIS · ' + (task.payload?.siteName || '站点') : 'Nginx'
+          const tlsVerified = task.result?.tlsVerified === true
+          return <tr key={task.id}>
+            <td><strong>{cert?.domains.join(', ') || task.payload?.certificateId?.slice(0, 12) || '—'}</strong><small>{target} · {task.payload?.serverName || '—'}{task.payload?.httpsPort ? ':' + task.payload.httpsPort : ''}</small>{task.retryOf && <small>重试自 {task.retryOf.slice(0, 8)}</small>}</td>
+            <td>{agent?.name || task.agentId.slice(0, 8)}</td>
+            <td><Status value={task.status}/></td>
+            <td>{task.attempts}/{task.maxAttempts}</td>
+            <td>{task.status === 'succeeded' ? (tlsVerified ? '指纹匹配' : '已完成') : '—'}</td>
+            <td>{date(task.updatedAt)}</td>
+            <td>{task.error || '—'}{isAdmin && task.status === 'failed' && !task.retriedBy && <button type="button" className="link-button" disabled={retryingDeploymentTaskId === task.id} onClick={() => void retryDeploymentTask(task.id)}>{retryingDeploymentTaskId === task.id ? '创建中…' : '重新部署'}</button>}</td>
+          </tr>
+        })}{deploymentTasks.length === 0 && <tr><td colSpan={7} className="empty">暂无部署历史。自动续期或手动部署创建任务后，将在这里显示各目标的执行和验证结果。</td></tr>}</tbody></table></div>
+      </section>
       {historyCertificateId && <section className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">CERTIFICATE VERSION HISTORY</p><h2>证书历史版本</h2></div><button className="ghost" onClick={() => { setHistoryCertificateId(''); setCertificateVersions([]) }}>关闭</button></div>{historyLoading ? <div className="empty">正在读取历史版本…</div> : <div className="table-wrap"><table><thead><tr><th>版本</th><th>颁发者</th><th>SHA-256 指纹</th><th>原证书到期时间</th><th>归档时间</th></tr></thead><tbody>{certificateVersions.map(v => <tr key={v.id}><td><strong>V{v.version}</strong></td><td>{v.issuer}</td><td><code>{v.fingerprintSha256.slice(0,24)}…</code></td><td>{date(v.notAfter)}</td><td>{date(v.replacedAt)}</td></tr>)}{certificateVersions.length===0&&<tr><td colSpan={5} className="empty">该证书尚无历史版本；首次更新或 ACME 续期后会自动归档旧版本。</td></tr>}</tbody></table></div>}</section>}
       {canOperate && <>
 <section id="notification-settings" className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">NOTIFICATION CHANNELS</p><h2>邮件与 Webhook 告警</h2></div><span className="muted">SMTP 必须启用 STARTTLS</span></div><form onSubmit={saveNotificationSettings} className="acme-form">

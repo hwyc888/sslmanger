@@ -12,7 +12,7 @@ import (
 	"github.com/hwyc888/sslmanger/internal/domain"
 )
 
-const agentTaskColumns = "id,agent_id,kind,payload_json,status,attempts,max_attempts,lease_token,lease_expires_at_ns,result_json,error,created_at,updated_at,completed_at"
+const agentTaskColumns = "id,agent_id,kind,payload_json,status,attempts,max_attempts,lease_token,lease_expires_at_ns,result_json,error,created_at,updated_at,completed_at,(SELECT original_task_id FROM agent_task_retries WHERE retry_task_id=agent_tasks.id),(SELECT retry_task_id FROM agent_task_retries WHERE original_task_id=agent_tasks.id)"
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -76,6 +76,108 @@ func (s *Store) ListAgentTasks(limit int) ([]domain.AgentTask, error) {
 		items = append(items, item)
 	}
 	return items, rows.Err()
+}
+
+
+var (
+	ErrAgentTaskNotRetryable = errors.New("only failed deployment tasks can be retried")
+	ErrAgentTaskAlreadyRetried = errors.New("deployment task has already been retried")
+)
+
+func (s *Store) GetAgentTaskByID(taskID string) (domain.AgentTask, error) {
+	if taskID == "" {
+		return domain.AgentTask{}, errors.New("task ID is required")
+	}
+	return scanAgentTask(s.db.QueryRow("SELECT "+agentTaskColumns+" FROM agent_tasks WHERE id=?", taskID))
+}
+
+func (s *Store) ListDeploymentTasks(limit int) ([]domain.AgentTask, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	rows, err := s.db.Query("SELECT "+agentTaskColumns+" FROM agent_tasks WHERE kind IN ('nginx.deploy','iis.deploy') ORDER BY created_at DESC LIMIT ?", limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]domain.AgentTask, 0)
+	for rows.Next() {
+		item, scanErr := scanAgentTask(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+// CreateAgentTaskRetry atomically creates one fresh task for a failed deployment.
+// The original task remains immutable and the retry relationship is recorded.
+func (s *Store) CreateAgentTaskRetry(originalTaskID, retryTaskID string, now time.Time) (domain.AgentTask, error) {
+	if originalTaskID == "" || retryTaskID == "" {
+		return domain.AgentTask{}, errors.New("original and retry task IDs are required")
+	}
+	now = now.UTC()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return domain.AgentTask{}, err
+	}
+	defer tx.Rollback()
+
+	var original domain.AgentTask
+	var payload, status string
+	err = tx.QueryRow("SELECT agent_id,kind,payload_json,status,max_attempts FROM agent_tasks WHERE id=?", originalTaskID).
+		Scan(&original.AgentID, &original.Kind, &payload, &status, &original.MaxAttempts)
+	if err != nil {
+		return domain.AgentTask{}, err
+	}
+	if status != "failed" || (original.Kind != "nginx.deploy" && original.Kind != "iis.deploy") {
+		return domain.AgentTask{}, ErrAgentTaskNotRetryable
+	}
+	var exists int
+	err = tx.QueryRow("SELECT 1 FROM agent_task_retries WHERE original_task_id=?", originalTaskID).Scan(&exists)
+	if err == nil {
+		return domain.AgentTask{}, ErrAgentTaskAlreadyRetried
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return domain.AgentTask{}, err
+	}
+
+	original.ID = retryTaskID
+	original.Payload = json.RawMessage(payload)
+	original.Status = "queued"
+	original.Attempts = 0
+	original.LeaseToken = ""
+	original.LeaseExpiresAt = nil
+	original.Result = nil
+	original.Error = ""
+	original.CreatedAt = now
+	original.UpdatedAt = now
+	original.CompletedAt = nil
+	original.RetryOf = originalTaskID
+	if original.MaxAttempts <= 0 {
+		original.MaxAttempts = 2
+	}
+	_, err = tx.Exec(
+		"INSERT INTO agent_tasks(id,agent_id,kind,payload_json,status,attempts,max_attempts,created_at,updated_at) VALUES(?,?,?,?,?,0,?,?,?)",
+		original.ID, original.AgentID, original.Kind, string(original.Payload), original.Status,
+		original.MaxAttempts, now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano),
+	)
+	if err != nil {
+		return domain.AgentTask{}, err
+	}
+	_, err = tx.Exec("INSERT INTO agent_task_retries(original_task_id,retry_task_id,created_at) VALUES(?,?,?)",
+		originalTaskID, retryTaskID, now.Format(time.RFC3339Nano))
+	if err != nil {
+		return domain.AgentTask{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return domain.AgentTask{}, err
+	}
+	return original, nil
 }
 
 func (s *Store) ClaimAgentTasks(agentID string, now time.Time, leaseDuration time.Duration, limit int) ([]domain.AgentTask, error) {
@@ -212,12 +314,18 @@ func scanAgentTask(row rowScanner) (domain.AgentTask, error) {
 	var task domain.AgentTask
 	var payload, result, created, updated string
 	var leaseExpires int64
-	var completed sql.NullString
+	var completed, retryOf, retriedBy sql.NullString
 	if err := row.Scan(
 		&task.ID, &task.AgentID, &task.Kind, &payload, &task.Status, &task.Attempts, &task.MaxAttempts,
-		&task.LeaseToken, &leaseExpires, &result, &task.Error, &created, &updated, &completed,
+		&task.LeaseToken, &leaseExpires, &result, &task.Error, &created, &updated, &completed, &retryOf, &retriedBy,
 	); err != nil {
 		return task, err
+	}
+	if retryOf.Valid {
+		task.RetryOf = retryOf.String
+	}
+	if retriedBy.Valid {
+		task.RetriedBy = retriedBy.String
 	}
 	if payload != "" {
 		task.Payload = json.RawMessage(payload)
