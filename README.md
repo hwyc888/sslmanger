@@ -27,7 +27,7 @@ Not yet implemented or not yet production-verified:
 - DNS providers beyond Cloudflare and provider-specific commercial CA APIs.
 - PFX import/export and automated Windows certificate-store/IIS deployment.
 - Linux Nginx/Apache/Caddy deployment, post-deployment TLS verification and automatic rollback.
-- Persistent Agent task execution, signed deployment task payloads, local backup/rollback and Agent upgrade.
+- Certificate deployment task execution, signed deployment task payloads, local backup/rollback and Agent upgrade.
 - Full RBAC, key rotation workflow, encrypted backup/restore and security acceptance suite.
 
 Do not treat 0.3.0 as a complete unattended production renewal/deployment system. The Agent task queue currently supports only the safe `agent.ping` connectivity task; certificate deployment tasks are not yet enabled. ACME integration has compile/unit-test coverage, but live issuance depends on a domain you control, DNS/API authorization, public reachability and the selected CA's account policies. No live certificate was issued during the CI build.
