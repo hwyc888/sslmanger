@@ -54,7 +54,7 @@ jobs:
       - name: Validate installer scripts
         run: |
           sh -n scripts/install-agent-linux.sh scripts/uninstall-agent-linux.sh scripts/install-server-linux.sh scripts/uninstall-server-linux.sh scripts/test-server-systemd-linux.sh scripts/test-nginx-sudoers-linux.sh
-          pwsh -NoProfile -Command '$files = @("scripts/install-agent-windows.ps1", "scripts/uninstall-agent-windows.ps1", "scripts/install-server-windows.ps1", "scripts/uninstall-server-windows.ps1", "scripts/test-server-service-windows.ps1"); foreach ($file in $files) { $tokens = $null; $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$tokens, [ref]$errors) | Out-Null; if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 } }'
+          pwsh -NoProfile -Command '$files = @("scripts/install-agent-windows.ps1", "scripts/uninstall-agent-windows.ps1", "scripts/install-server-windows.ps1", "scripts/uninstall-server-windows.ps1", "scripts/test-server-service-windows.ps1", "scripts/test-agent-updater-windows.ps1"); foreach ($file in $files) { $tokens = $null; $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$tokens, [ref]$errors) | Out-Null; if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 } }'
 
       - name: Embed UI assets
         run: |
@@ -276,6 +276,17 @@ jobs:
         shell: pwsh
         run: .\scripts\test-server-service-windows.ps1 -BinaryPath .\dist\windows-service-smoke\sslguard-server.exe
 
+      - name: Build Windows Agent updater rollback fixtures
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/windows-agent-updater-smoke | Out-Null
+          go build -trimpath -o dist/windows-agent-updater-smoke/sslguard-agent.exe ./cmd/agent
+          go build -trimpath -ldflags "-X main.version=0.6.0 -X github.com/hwyc888/sslmanger/internal/agent.Version=0.6.0" -o dist/windows-agent-updater-smoke/sslguard-agent-previous.exe ./cmd/agent
+          go build -trimpath -o dist/windows-agent-updater-smoke/sslguard-agent-updater.exe ./cmd/agent-updater
+
+      - name: Exercise Windows Agent updater SCM rollback
+        shell: pwsh
+        run: .\scripts\test-agent-updater-windows.ps1 -AgentBinaryPath .\dist\windows-agent-updater-smoke\sslguard-agent.exe -PreviousAgentBinaryPath .\dist\windows-agent-updater-smoke\sslguard-agent-previous.exe -UpdaterBinaryPath .\dist\windows-agent-updater-smoke\sslguard-agent-updater.exe
 
 
   iis-integration-smoke:
