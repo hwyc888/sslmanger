@@ -87,10 +87,12 @@ $tempBinary = Join-Path $installDir 'sslguard-server.exe.new'
 Copy-Item -LiteralPath $BinaryPath -Destination $tempBinary -Force
 Move-Item -LiteralPath $tempBinary -Destination $targetBinary -Force
 
-# The service runs as LocalSystem. Restrict the Vault, Agent CA, database,
-# bootstrap tokens, and generated TLS identity to SYSTEM and local Administrators.
-& icacls.exe $effectiveDataDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /C | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'Failed to protect the server data directory ACL.' }
+# Apply the restrictive ACL on first installation only. Upgrades must preserve
+# existing data-file ACLs and ownership instead of recursively rewriting them.
+if ($null -eq $existingService) {
+  & icacls.exe $effectiveDataDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /C | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Failed to protect the server data directory ACL.' }
+}
 
 $binPath = '"{0}" {1}' -f $targetBinary, $serviceArguments
 if ($null -eq $existingService) {
