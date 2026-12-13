@@ -94,8 +94,13 @@ try {
 param([string]$UpdaterPath, [string]$ProgramDataPath)
 $ErrorActionPreference = 'Stop'
 $env:PROGRAMDATA = $ProgramDataPath
-& $UpdaterPath rollback
-exit $LASTEXITCODE
+$logPath = Join-Path $ProgramDataPath 'scm-rollback.log'
+"SCM rollback command started: $(Get-Date -Format o)" | Set-Content -LiteralPath $logPath
+$output = & $UpdaterPath rollback 2>&1
+$exitCode = $LASTEXITCODE
+$output | Add-Content -LiteralPath $logPath
+"SCM rollback exit code: $exitCode" | Add-Content -LiteralPath $logPath
+exit $exitCode
 '@ | Set-Content -LiteralPath $rollbackScript -Encoding UTF8
   $failureCommand = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" -UpdaterPath "{1}" -ProgramDataPath "{2}"' -f $rollbackScript, $updaterPath, $testRoot
   & sc.exe failure $serviceName reset= 60 command= $failureCommand actions= run/1000 | Out-Null
@@ -103,6 +108,7 @@ exit $LASTEXITCODE
   & sc.exe failureflag $serviceName 1 | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'Failed to enable Agent SCM failure recovery for service exits.' }
   $configuredFailureActions = (& sc.exe qfailure $serviceName | Out-String)
+  Write-Host $configuredFailureActions
   if ($configuredFailureActions -notmatch [regex]::Escape($rollbackScript)) {
     throw "SCM rollback command was not configured as expected: $configuredFailureActions"
   }
@@ -113,6 +119,13 @@ exit $LASTEXITCODE
   }
   Stop-Process -Id $serviceProcess.ProcessId -Force
   Wait-ServiceState $serviceName 'Running' 60
+  $rollbackLog = Join-Path $testRoot 'scm-rollback.log'
+  if (-not (Test-Path -LiteralPath $rollbackLog)) {
+    & sc.exe queryex $serviceName
+    Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = (Get-Date).AddMinutes(-5) } -MaxEvents 20 -ErrorAction SilentlyContinue | Format-List TimeCreated,Id,LevelDisplayName,Message
+    throw 'SCM did not execute the configured Agent rollback command.'
+  }
+  Get-Content -LiteralPath $rollbackLog | ForEach-Object { Write-Host $_ }
 
   $versionOutput = (& $agentPath version | Out-String).Trim()
   if ($versionOutput -notmatch "SSLGuard Agent $oldVersion") {
