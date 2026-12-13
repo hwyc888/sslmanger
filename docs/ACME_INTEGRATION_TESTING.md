@@ -36,3 +36,9 @@ The Pebble root is trusted only by the test process through `SSL_CERT_FILE`; it 
 ## What this does not prove
 
 Pebble verifies RFC 8555 client behavior and the local HTTP-01 challenge path, but it is not Let's Encrypt production. It does not validate a user-owned public domain, public DNS propagation, inbound firewall/NAT, CA rate limits, production chain policy, or commercial CA account integration. Those require a controlled staging or production acceptance using an authorized domain and CA account.
+
+## External Account Binding (EAB)
+
+A second CI profile starts Pebble with mandatory External Account Binding and a known test Key ID/HMAC pair. It runs the same HTTP-01 issuance and renewal flow, proving that SSLGuard can register an ACME account with EAB credentials and then reuse the persisted account for renewal without resubmitting the EAB secret.
+
+The EAB values are public test fixtures from Pebble's test configuration. Never use them with a production CA. Real commercial CA account onboarding still requires provider-issued EAB credentials and an authorized account.
