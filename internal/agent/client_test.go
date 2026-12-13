@@ -27,6 +27,9 @@ func TestPollExecutesAndAcknowledgesSignedPingTask(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/agent/tasks/poll":
+			if got := r.Header.Get(security.AgentTaskSigningProtocolHeader); got != security.AgentTaskSigningProtocolVersion {
+				t.Errorf("task poll signing protocol=%q, want %q", got, security.AgentTaskSigningProtocolVersion)
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"taskSigningPublicKey": publicKey,
 				"tasks": []any{map[string]any{
