@@ -572,6 +572,11 @@ func parseAgentReleaseVersion(value string) ([3]uint64, bool) {
 		if part == "" || (len(part) > 1 && part[0] == '0') {
 			return version, false
 		}
+		for _, char := range part {
+			if char < '0' || char > '9' {
+				return version, false
+			}
+		}
 		number, err := strconv.ParseUint(part, 10, 32)
 		if err != nil {
 			return version, false
