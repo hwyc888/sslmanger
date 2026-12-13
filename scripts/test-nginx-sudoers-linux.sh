@@ -26,7 +26,6 @@ if ! command -v systemctl >/dev/null 2>&1 ||
   echo "systemd, Nginx, OpenSSL, and visudo are required." >&2
   exit 1
 fi
-TMP_DIR=$(mktemp -d /tmp/sslguard-nginx-sudoers.XXXXXX)
 if [ -e /etc/sudoers.d/sslguard-nginx ] ||
   [ -e /etc/systemd/system/sslguard-agent.service ] ||
   [ -e /var/lib/sslguard-agent ] ||
@@ -36,6 +35,7 @@ if [ -e /etc/sudoers.d/sslguard-nginx ] ||
   echo "Existing SSLGuard Agent or Nginx integration state detected; refusing to alter it." >&2
   exit 1
 fi
+TMP_DIR=$(mktemp -d /tmp/sslguard-nginx-sudoers.XXXXXX)
 
 cleanup() {
   rm -f "$SITE_CONF"
