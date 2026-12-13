@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $serviceName = 'SSLGuardAgent'
 $runId = if ($env:GITHUB_RUN_ID) { $env:GITHUB_RUN_ID } else { [Guid]::NewGuid().ToString('N') }
-$testRoot = Join-Path $env:TEMP ("sslguard-agent-updater-" + $runId)
+$testRoot = Join-Path $env:ProgramData ("SSLGuard\Agent-Updater-CI-" + $runId)
 $dataDir = Join-Path $testRoot 'SSLGuard\Agent'
 $updatesDir = Join-Path $dataDir 'updates'
 $installDir = Join-Path $testRoot 'ProgramFiles\SSLGuard'
