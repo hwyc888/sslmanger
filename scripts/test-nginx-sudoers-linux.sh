@@ -75,6 +75,10 @@ chmod 0640 "$TMP_DIR/test-ca.key"
 chmod 0644 "$TMP_DIR/test-ca.crt"
 install -o root -g root -m 0644 "$TMP_DIR/test-ca.crt" /usr/local/share/ca-certificates/sslguard-sudoers-smoke-ca.crt
 update-ca-certificates
+if ! grep -q "SSLGuard Integration Test CA" /etc/ssl/certs/ca-certificates.crt; then
+  echo "Integration CA was not added to the system trust store." >&2
+  exit 1
+fi
 install -o root -g sslguard -m 0644 "$TMP_DIR/initial.crt" "$CERT_DIR/fullchain.pem"
 install -o root -g sslguard -m 0640 "$TMP_DIR/initial.key" "$CERT_DIR/privkey.pem"
 
