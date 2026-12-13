@@ -809,6 +809,7 @@ func (s *Server) handleCompleteAgentTask(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if !updated {
+		s.recordAuditAs("agent:"+agentID, "agent.task.complete", taskID, "lease_denied")
 		writeError(w, http.StatusConflict, "task_lease_invalid", "task lease is expired, invalid, or belongs to another agent")
 		return
 	}
