@@ -1,0 +1,28 @@
+# Security acceptance matrix
+
+This document records the automated security checks required before treating the RBAC and recovery foundation as production-ready. These tests validate API boundaries; UI visibility is not considered an authorization control.
+
+| Security area | Acceptance condition | Automated coverage |
+|---|---|---|
+| Authentication lifecycle | Invalid, expired, and revoked access tokens are rejected; active tokens and Bootstrap Admin authenticate. | server token-lifecycle acceptance test; storage token lifecycle tests |
+| Role boundaries | Viewer is read-only; Operator and Viewer cannot access Bootstrap-Admin-only token, audit, or private-key control-plane routes. | server role and control-plane acceptance tests |
+| Token confidentiality | Raw tokens are returned only at creation; token lists and audit records do not expose raw tokens or hashes. | server control-plane and audit-redaction tests |
+| Resource authorization | Agent, managed-certificate, and domain scopes filter their respective resources; combined scopes are enforced at API boundaries. | server scoped deployment/read/domain tests |
+| Domain probing | A scoped Operator can probe only an explicitly assigned domain; out-of-scope and unknown IDs are denied without disclosing domain existence. | server domain-scope acceptance test |
+| Agent identity and task delivery | Agent task delivery requires verified mTLS identity and a valid lease-bound delivery token. | server Agent task and Agent client tests |
+| Audit integrity | Sensitive actions and authorization denials are attributed to the authenticated actor; audit records contain outcomes and identifiers, not credentials or key material. | server audit acceptance tests |
+| Transport/browser hardening | Security headers are present on successful, health, and unauthorized responses. | server security-header acceptance test |
+| Recovery | Backup/restore preserves data and validates integrity; Vault rotation re-encrypts protected secrets and validates the new key without changing logical contents. | backup and rotation package tests |
+| Input/network hardening | Domain probing validates host/port targets and blocks disallowed private-network destinations; large certificate imports remain bounded. | certprobe and handler payload tests |
+
+## Required CI checks
+
+Run from the repository root:
+
+~~~sh
+go test ./...
+go vet ./...
+cd ui && npm ci && npm run build
+~~~
+
+The GitHub Actions workflow also cross-builds Windows AMD64 and Linux AMD64 artifacts. Passing automated tests does not replace live acceptance on a real Windows/IIS host, Linux/Nginx host, user-owned ACME domain, SMTP server, or webhook endpoint.

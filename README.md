@@ -244,3 +244,5 @@ Resource-scoped tokens are filtered server-side on read APIs:
 - Notification events by certificate scope.
 
 Certificate renewal and renewal-policy changes require the certificate scope. Renewal-policy deployment targets must also match the token's Agent scope. Domain probing requires an explicit domain-ID assignment; scoped tokens cannot create domains or perform unrestricted ACME issuance/certificate import. Bootstrap Admin and legacy unscoped roles preserve their existing behavior.
+
+See [Security acceptance matrix](docs/SECURITY_ACCEPTANCE.md) for the automated role, token, scope, mTLS, audit, transport-hardening, and recovery checks.
