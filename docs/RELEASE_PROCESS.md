@@ -25,9 +25,10 @@ Only `vMAJOR.MINOR.PATCH` tags trigger a published release. The tag value is emb
 
 Each release contains:
 
-- `sslguard-VERSION-windows-amd64.zip`: Windows Server, Agent, backup utility, PowerShell install/uninstall scripts, and Windows deployment/service guides.
-- `sslguard-VERSION-linux-amd64.tar.gz`: Linux Server, Agent, backup utility, systemd units, environment template, shell install/uninstall scripts, and Linux deployment/service guides.
-- `SHA256SUMS`: SHA-256 digests of both platform archives.
+- `sslguard-VERSION-windows-amd64.zip`: Windows Server, Agent, updater helper, backup utility, PowerShell install/uninstall scripts, and Windows deployment/service guides.
+- `sslguard-VERSION-linux-amd64.tar.gz`: Linux Server, Agent, updater helper, backup utility, systemd units, environment template, shell install/uninstall scripts, and Linux deployment/service guides.
+- `sslguard-agent-VERSION-linux-amd64` and `sslguard-agent-VERSION-windows-amd64.exe`: standalone Agent executables used by the signed Agent upgrade task.
+- `SHA256SUMS`: SHA-256 digests of both platform archives and both standalone Agent executables.
 - `SHA256SUMS.sigstore.json`: Sigstore keyless signature bundle for the checksum manifest.
 
 GitHub Artifact Attestations are generated for the release files and linked to the repository workflow/tag identity.
@@ -44,7 +45,7 @@ cosign verify-blob \
   SHA256SUMS
 ~~~
 
-After the signature is verified, check the downloaded archive digests:
+After the signature is verified, check the downloaded archive and standalone Agent executable digests:
 
 ~~~bash
 sha256sum -c SHA256SUMS
@@ -55,6 +56,8 @@ Verify the GitHub build provenance for each archive with GitHub CLI:
 ~~~bash
 gh attestation verify sslguard-VERSION-linux-amd64.tar.gz --owner hwyc888
 gh attestation verify sslguard-VERSION-windows-amd64.zip --owner hwyc888
+gh attestation verify sslguard-agent-VERSION-linux-amd64 --owner hwyc888
+gh attestation verify sslguard-agent-VERSION-windows-amd64.exe --owner hwyc888
 ~~~
 
 On Windows, `Get-FileHash .\sslguard-VERSION-windows-amd64.zip -Algorithm SHA256` can be compared with the corresponding entry in `SHA256SUMS` after the signature bundle has been verified with Cosign.
@@ -66,3 +69,6 @@ Do not install a package if the signature, attestation, or checksum verification
 - The workflow currently builds AMD64 only.
 - The workflow signs the checksum manifest using Sigstore keyless signing and creates GitHub build-provenance attestations; it does not sign Windows PE files with an Authenticode certificate.
 - A successful release workflow is not a substitute for live acceptance on supported Windows Server/IIS and Linux/Nginx hosts or a real CA account.
+## Authorize a remote Agent upgrade
+
+Before queuing an upgrade, verify the Sigstore signature on `SHA256SUMS` and the GitHub build provenance for the target standalone Agent executable. Copy its digest from the verified manifest into the Bootstrap-Admin-only `POST /api/v1/agents/{id}/upgrade` request. The Agent accepts only the official HTTPS GitHub release asset URL constructed from the version and its own OS/architecture; the signed task binds the expected digest to the target Agent. See [Secure Agent updates](AGENT_UPDATES.md).
