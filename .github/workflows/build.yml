@@ -181,6 +181,32 @@ jobs:
 
 
 
+  iis-integration-smoke:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.14'
+          cache: true
+
+      - name: Install IIS and management tools
+        shell: pwsh
+        run: |
+          $result = Install-WindowsFeature -Name Web-Server -IncludeManagementTools
+          if (-not $result.Success) { throw 'Failed to install IIS Web Server role.' }
+          Import-Module WebAdministration
+          Start-Service W3SVC
+          if ((Get-Service W3SVC).Status -ne 'Running') { throw 'IIS World Wide Web Publishing Service did not start.' }
+
+      - name: Exercise real IIS PFX import, SNI binding, TLS verification, and rollback
+        shell: pwsh
+        run: go test -tags iis_integration ./internal/agent -run TestDeployIISOnRealServer -count=1 -v
+
   linux-server-systemd-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -252,7 +278,7 @@ jobs:
 
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test-and-build, windows-service-smoke, linux-server-systemd-smoke, nginx-integration-smoke, nginx-sudoers-integration-smoke]
+    needs: [test-and-build, windows-service-smoke, iis-integration-smoke, linux-server-systemd-smoke, nginx-integration-smoke, nginx-sudoers-integration-smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write
