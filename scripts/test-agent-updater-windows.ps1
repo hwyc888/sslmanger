@@ -88,22 +88,35 @@ try {
     '{"version":"0.8.0","attempts":1}',
     $utf8
   )
-  Stop-Service -Name $serviceName -Force
-  Wait-ServiceState $serviceName 'Stopped'
 
-  $rollbackOutput = & $updaterPath rollback 2>&1
-  $rollbackExitCode = $LASTEXITCODE
-  $rollbackOutput | ForEach-Object { Write-Host $_ }
-  if ($rollbackExitCode -ne 0) {
-    Get-Service -Name $serviceName -ErrorAction SilentlyContinue | Format-List *
-    Get-CimInstance Win32_Service -Filter "Name='$serviceName'" | Format-List State,StartMode,ExitCode,ServiceSpecificExitCode,PathName
-    & sc.exe queryex $serviceName
-    Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = (Get-Date).AddMinutes(-5) } -MaxEvents 20 -ErrorAction SilentlyContinue | Format-List TimeCreated,Id,LevelDisplayName,Message
-    if (Test-Path $probeStdout) { Get-Content $probeStdout }
-    if (Test-Path $probeStderr) { Get-Content $probeStderr }
-    throw 'Windows Agent updater rollback command failed.'
+  $rollbackScript = Join-Path $testRoot 'scm-rollback.ps1'
+  @'
+param([string]$UpdaterPath, [string]$ProgramDataPath)
+$ErrorActionPreference = 'Stop'
+$env:PROGRAMDATA = $ProgramDataPath
+& $UpdaterPath rollback
+exit $LASTEXITCODE
+'@ | Set-Content -LiteralPath $rollbackScript -Encoding UTF8
+  $failureCommand = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" -UpdaterPath "{1}" -ProgramDataPath "{2}"' -f $rollbackScript, $updaterPath, $testRoot
+  & sc.exe failure $serviceName reset= 60 actions= run/1000 | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Failed to configure Agent SCM failure actions.' }
+  & sc.exe failureflag $serviceName 1 | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Failed to enable Agent SCM failure recovery for service exits.' }
+  & sc.exe failurecommand $serviceName $failureCommand | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Failed to configure Agent SCM rollback command.' }
+  $configuredFailureCommand = (& sc.exe qfailurecommand $serviceName | Out-String)
+  if ($configuredFailureCommand -notmatch [regex]::Escape($rollbackScript)) {
+    throw "SCM rollback command was not configured as expected: $configuredFailureCommand"
   }
-  Wait-ServiceState $serviceName 'Running'
+
+  $serviceProcess = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
+  if ($null -eq $serviceProcess -or $serviceProcess.ProcessId -eq 0) {
+    throw 'Agent service has no running process to exercise SCM failure recovery.'
+  }
+  Stop-Process -Id $serviceProcess.ProcessId -Force
+  Wait-ServiceState $serviceName 'Running' 60
+
+  $versionOutput = (& $agentPath version | Out-String).Trim()
 
   $versionOutput = (& $agentPath version | Out-String).Trim()
   if ($versionOutput -notmatch "SSLGuard Agent $oldVersion") {
