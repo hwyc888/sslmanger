@@ -65,6 +65,7 @@ type AccessToken struct {
 	Role string `json:"role"`
 	AgentIDs []string `json:"agentIds,omitempty"`
 	CertificateIDs []string `json:"certificateIds,omitempty"`
+	DomainIDs []string `json:"domainIds,omitempty"`
 	Scoped bool `json:"scoped"`
 	CreatedAt time.Time `json:"createdAt"`
 	ExpiresAt *time.Time `json:"expiresAt,omitempty"`

@@ -104,6 +104,7 @@ type accessIdentity struct {
 	Role string
 	AgentIDs []string
 	CertificateIDs []string
+	DomainIDs []string
 	Scoped bool
 }
 type accessIdentityKey struct{}
@@ -129,7 +130,7 @@ func (s *Server) requireAdmin(next http.Handler) http.Handler {
 		}
 		ctx := context.WithValue(r.Context(), accessIdentityKey{}, accessIdentity{
 			ID: item.ID, Name: item.Name, Role: item.Role,
-			AgentIDs: item.AgentIDs, CertificateIDs: item.CertificateIDs, Scoped: item.Scoped,
+			AgentIDs: item.AgentIDs, CertificateIDs: item.CertificateIDs, DomainIDs: item.DomainIDs, Scoped: item.Scoped,
 		})
 		authenticatedRequest := r.WithContext(ctx)
 		if item.Role == "viewer" && r.Method != http.MethodGet && r.Method != http.MethodHead {

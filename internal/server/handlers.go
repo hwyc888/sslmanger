@@ -25,7 +25,7 @@ func (s *Server) handleListDomains(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
-	items, err = s.filterDomainByCertificateScope(r, items)
+	items, err = s.filterDomainsByAccessScope(r, items)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
@@ -86,7 +86,7 @@ func (s *Server) handleCreateDomain(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleProbeDomain(w http.ResponseWriter, r *http.Request) {
-	if !s.requireGlobalResourceScope(w, r) { return }
+	if !s.requireDomainIDScope(w, r, r.PathValue("id")) { return }
 	d, err := s.store.GetDomain(r.PathValue("id"))
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -96,6 +96,7 @@ func (s *Server) handleProbeDomain(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
+	if !s.requireDomainScope(w, r, d) { return }
 	job, err := s.newProbeJob(d, s.auditActor(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "job_error", err.Error())
@@ -130,7 +131,7 @@ func (s *Server) handleListCertificates(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
-	domains, err = s.filterDomainByCertificateScope(r, domains)
+	domains, err = s.filterDomainsByAccessScope(r, domains)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
@@ -157,7 +158,7 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
-	allowedDomains, err := s.filterDomainByCertificateScope(r, domains)
+	allowedDomains, err := s.filterDomainsByAccessScope(r, domains)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return

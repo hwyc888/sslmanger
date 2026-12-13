@@ -16,6 +16,7 @@ type createAccessTokenRequest struct {
 	ExpiresInDays int `json:"expiresInDays"`
 	AgentIDs []string `json:"agentIds,omitempty"`
 	CertificateIDs []string `json:"certificateIds,omitempty"`
+	DomainIDs []string `json:"domainIds,omitempty"`
 }
 
 
@@ -33,6 +34,12 @@ func certificateScopeAllows(identity accessIdentity, certificateID string) bool 
 func agentScopeAllows(identity accessIdentity, agentID string) bool {
 	if identity.Role == "admin" || !identity.Scoped || len(identity.AgentIDs) == 0 { return true }
 	for _, id := range identity.AgentIDs { if id == agentID { return true } }
+	return false
+}
+
+func domainScopeAllows(identity accessIdentity, domainID string) bool {
+	if identity.Role == "admin" || !identity.Scoped || len(identity.DomainIDs) == 0 { return true }
+	for _, id := range identity.DomainIDs { if id == domainID { return true } }
 	return false
 }
 
@@ -85,17 +92,54 @@ func hostMatchesCertificateScope(host string, certificates []domain.ManagedCerti
 	return false
 }
 
-func (s *Server) filterDomainByCertificateScope(r *http.Request, domains []domain.Domain) ([]domain.Domain, error) {
+func (s *Server) filterDomainsByAccessScope(r *http.Request, domains []domain.Domain) ([]domain.Domain, error) {
 	identity, ok := requestAccessIdentity(r)
-	if !ok || identity.Role == "admin" || !identity.Scoped || len(identity.CertificateIDs) == 0 { return domains, nil }
-	certificates, err := s.store.ListManagedCertificates()
-	if err != nil { return nil, err }
-	certificates = s.filterManagedCertificates(r, certificates)
+	if !ok || identity.Role == "admin" || !identity.Scoped || (len(identity.DomainIDs) == 0 && len(identity.CertificateIDs) == 0) { return domains, nil }
+	var certificates []domain.ManagedCertificate
+	if len(identity.CertificateIDs) > 0 {
+		var err error
+		certificates, err = s.store.ListManagedCertificates()
+		if err != nil { return nil, err }
+		certificates = s.filterManagedCertificates(r, certificates)
+	}
 	filtered := make([]domain.Domain, 0, len(domains))
 	for _, item := range domains {
-		if hostMatchesCertificateScope(item.Hostname, certificates) || hostMatchesCertificateScope(item.SNI, certificates) { filtered = append(filtered, item) }
+		if len(identity.DomainIDs) > 0 && !domainScopeAllows(identity, item.ID) { continue }
+		if len(identity.CertificateIDs) > 0 && !hostMatchesCertificateScope(item.Hostname, certificates) && !hostMatchesCertificateScope(item.SNI, certificates) { continue }
+		filtered = append(filtered, item)
 	}
 	return filtered, nil
+}
+
+func (s *Server) requireDomainIDScope(w http.ResponseWriter, r *http.Request, domainID string) bool {
+	identity, ok := requestAccessIdentity(r)
+	if !ok || (identity.Role != "admin" && identity.Scoped && (len(identity.DomainIDs) == 0 || !domainScopeAllows(identity, domainID))) {
+		s.recordAudit(r, "access.denied", r.URL.Path, "domain_scope_denied")
+		writeError(w, http.StatusForbidden, "domain_scope_denied", "access token is not scoped for this domain")
+		return false
+	}
+	return true
+}
+
+func (s *Server) requireDomainScope(w http.ResponseWriter, r *http.Request, item domain.Domain) bool {
+	if !s.requireDomainIDScope(w, r, item.ID) {
+		return false
+	}
+	identity, _ := requestAccessIdentity(r)
+	if identity.Role == "admin" || !identity.Scoped || len(identity.CertificateIDs) == 0 {
+		return true
+	}
+	allowed, err := s.filterDomainsByAccessScope(r, []domain.Domain{item})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return false
+	}
+	if len(allowed) == 0 {
+		s.recordAudit(r, "access.denied", r.URL.Path, "domain_scope_denied")
+		writeError(w, http.StatusForbidden, "domain_scope_denied", "access token is not scoped for this domain")
+		return false
+	}
+	return true
 }
 
 func (s *Server) taskInAccessScope(r *http.Request, task domain.AgentTask) bool {
@@ -122,7 +166,7 @@ func (s *Server) handleCreateAccessToken(w http.ResponseWriter,r *http.Request){
 		writeError(w,http.StatusBadRequest,"invalid_access_token","name (1-80 chars) and role operator/viewer are required");return
 	}
 	if req.ExpiresInDays<0||req.ExpiresInDays>3650{writeError(w,http.StatusBadRequest,"invalid_expiry","expiresInDays must be between 0 and 3650");return}
-	if len(req.AgentIDs)+len(req.CertificateIDs) > 100 {
+	if len(req.AgentIDs)+len(req.CertificateIDs)+len(req.DomainIDs) > 100 {
 		writeError(w, http.StatusBadRequest, "scope_too_large", "access token scope cannot exceed 100 resources")
 		return
 	}
@@ -138,10 +182,16 @@ func (s *Server) handleCreateAccessToken(w http.ResponseWriter,r *http.Request){
 			return
 		}
 	}
+	for _, domainID := range req.DomainIDs {
+		if _, err := s.store.GetDomain(domainID); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_domain_scope", "one or more scoped domains do not exist")
+			return
+		}
+	}
 	token,err:=security.RandomToken();if err!=nil{writeError(w,http.StatusInternalServerError,"token_error",err.Error());return}
 	id,err:=security.NewID();if err!=nil{writeError(w,http.StatusInternalServerError,"id_error",err.Error());return}
 	now:=time.Now().UTC()
-	item:=domain.AccessToken{ID:id,Name:req.Name,Role:req.Role,AgentIDs:req.AgentIDs,CertificateIDs:req.CertificateIDs,Scoped:len(req.AgentIDs)+len(req.CertificateIDs)>0,CreatedAt:now}
+	item:=domain.AccessToken{ID:id,Name:req.Name,Role:req.Role,AgentIDs:req.AgentIDs,CertificateIDs:req.CertificateIDs,DomainIDs:req.DomainIDs,Scoped:len(req.AgentIDs)+len(req.CertificateIDs)+len(req.DomainIDs)>0,CreatedAt:now}
 	if req.ExpiresInDays>0{expires:=now.Add(time.Duration(req.ExpiresInDays)*24*time.Hour);item.ExpiresAt=&expires}
 	if err=s.store.CreateAccessToken(item,security.TokenHash(token));err!=nil{writeError(w,http.StatusInternalServerError,"token_store_failed",err.Error());return}
 	s.recordAudit(r, "access_token.create", id, req.Role)
