@@ -113,6 +113,38 @@ func TestSignUnsignedAgentTasksBackfillsOnlyMissingSignatures(t *testing.T) {
 	}
 }
 
+func TestHasActiveAgentUpgradeTracksQueuedAndLeasedTasks(t *testing.T) {
+	store, now := newTaskTestStore(t)
+	defer store.Close()
+	if active, err := store.HasActiveAgentUpgrade("agent-1"); err != nil || active {
+		t.Fatalf("initial HasActiveAgentUpgrade = %v, err=%v", active, err)
+	}
+	if err := store.CreateAgentTask(domain.AgentTask{
+		ID: "upgrade-task", AgentID: "agent-1", Kind: "agent.upgrade",
+		Payload: json.RawMessage(`{"version":"0.7.0","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`),
+		Signature: "test-signature", MaxAttempts: 2, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if active, err := store.HasActiveAgentUpgrade("agent-1"); err != nil || !active {
+		t.Fatalf("queued HasActiveAgentUpgrade = %v, err=%v", active, err)
+	}
+	claimed, err := store.ClaimAgentTasks("agent-1", now, time.Minute, 5)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim upgrade task: tasks=%#v err=%v", claimed, err)
+	}
+	if active, err := store.HasActiveAgentUpgrade("agent-1"); err != nil || !active {
+		t.Fatalf("leased HasActiveAgentUpgrade = %v, err=%v", active, err)
+	}
+	ok, err := store.CompleteAgentTask("agent-1", "upgrade-task", claimed[0].LeaseToken, "succeeded", json.RawMessage(`{}`), "", now.Add(time.Second))
+	if err != nil || !ok {
+		t.Fatalf("complete upgrade task: ok=%v err=%v", ok, err)
+	}
+	if active, err := store.HasActiveAgentUpgrade("agent-1"); err != nil || active {
+		t.Fatalf("completed HasActiveAgentUpgrade = %v, err=%v", active, err)
+	}
+}
+
 func TestAgentTaskLeaseExpiryRetriesAndStopsAtMaxAttempts(t *testing.T) {
 	store, now := newTaskTestStore(t)
 	defer store.Close()
