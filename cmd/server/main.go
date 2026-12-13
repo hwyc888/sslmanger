@@ -18,8 +18,8 @@ import (
 	"time"
 
 	"github.com/hwyc888/sslmanger/internal/acme"
-	"github.com/hwyc888/sslmanger/internal/domain"
 	"github.com/hwyc888/sslmanger/internal/agent"
+	"github.com/hwyc888/sslmanger/internal/domain"
 	"github.com/hwyc888/sslmanger/internal/notifications"
 	"github.com/hwyc888/sslmanger/internal/security"
 	"github.com/hwyc888/sslmanger/internal/server"
@@ -64,7 +64,7 @@ func runServer(ctx context.Context, args []string) error {
 	}
 	if *checkConfig {
 		for _, warning := range warnings {
-			fmt.Fprintf(os.Stderr, "WARNING: %s\\n", warning)
+			fmt.Fprintf(os.Stderr, "WARNING: %s\n", warning)
 		}
 		fmt.Println("SSLGuard Server configuration is valid")
 		return nil
@@ -249,7 +249,8 @@ func isLoopbackListenHost(host string) bool {
 	if strings.EqualFold(host, "localhost") {
 		return true
 	}
-	return net.ParseIP(host) != nil && net.ParseIP(host).IsLoopback()
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func portOf(addr string) string {
