@@ -149,6 +149,60 @@ exit /b %ERRORLEVEL%
     }
   }
   Write-Host 'Windows Agent updater SCM rollback, previous binary restoration, and identity preservation passed.'
+
+  # Exercise the detached watchdog fallback after an interrupted replacement.
+  Stop-Service -Name $serviceName -Force
+  Wait-ServiceState $serviceName 'Stopped'
+  Copy-Item -LiteralPath $AgentBinaryPath -Destination $agentPath -Force
+  Copy-Item -LiteralPath $PreviousAgentBinaryPath -Destination (Join-Path $updatesDir 'previous-agent.exe') -Force
+  [System.IO.File]::WriteAllText(
+    (Join-Path $updatesDir 'state.json'),
+    '{"version":"0.8.0","attempts":1}',
+    $utf8
+  )
+  [System.IO.File]::WriteAllText(
+    (Join-Path $updatesDir 'pending.json'),
+    '{}',
+    $utf8
+  )
+
+  $watchdogStdout = Join-Path $testRoot 'watchdog.stdout.log'
+  $watchdogStderr = Join-Path $testRoot 'watchdog.stderr.log'
+  $watchdog = Start-Process -FilePath $updaterPath -ArgumentList @('watchdog', '--data-dir', $dataDir) -PassThru -RedirectStandardOutput $watchdogStdout -RedirectStandardError $watchdogStderr
+  try {
+    Wait-Process -Id $watchdog.Id -Timeout 240
+  } catch {
+    Stop-Process -Id $watchdog.Id -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $watchdogStdout) { Get-Content -LiteralPath $watchdogStdout }
+    if (Test-Path -LiteralPath $watchdogStderr) { Get-Content -LiteralPath $watchdogStderr }
+    throw 'Agent updater watchdog did not complete its rollback within 240 seconds.'
+  }
+  $watchdog.Refresh()
+  if ($watchdog.ExitCode -ne 0) {
+    if (Test-Path -LiteralPath $watchdogStdout) { Get-Content -LiteralPath $watchdogStdout }
+    if (Test-Path -LiteralPath $watchdogStderr) { Get-Content -LiteralPath $watchdogStderr }
+    throw "Agent updater watchdog exited with code $($watchdog.ExitCode)."
+  }
+
+  Wait-ServiceState $serviceName 'Running' 60
+  $watchdogVersionOutput = (& $agentPath version | Out-String).Trim()
+  if ($watchdogVersionOutput -notmatch "SSLGuard Agent $oldVersion") {
+    throw "Watchdog did not restore Agent $oldVersion. Actual output: $watchdogVersionOutput"
+  }
+  if (-not (Test-Path -LiteralPath $configPath)) {
+    throw 'Watchdog rollback did not preserve Agent identity/configuration data.'
+  }
+  foreach ($stalePath in @(
+    (Join-Path $updatesDir 'state.json'),
+    (Join-Path $updatesDir 'previous-agent.exe'),
+    (Join-Path $updatesDir 'pending.json'),
+    (Join-Path $updatesDir 'sslguard-agent.new.exe')
+  )) {
+    if (Test-Path -LiteralPath $stalePath) {
+      throw "Watchdog rollback left stale update state: $stalePath"
+    }
+  }
+  Write-Host 'Windows Agent updater watchdog timeout rollback, previous binary restoration, and identity preservation passed.'
 } finally {
   $service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
   if ($null -ne $service) {
