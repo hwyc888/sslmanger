@@ -292,7 +292,9 @@ func verifyAgentBinary(path, version, expectedSHA256 string) error {
 	if hex.EncodeToString(hash.Sum(nil)) != expectedSHA256 {
 		return errors.New("downloaded Agent binary SHA-256 does not match the signed upgrade task")
 	}
-	command := exec.Command(path, "version")
+	versionContext, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	command := exec.CommandContext(versionContext, path, "version")
 	output, err := command.Output()
 	if err != nil {
 		return fmt.Errorf("run downloaded Agent version check: %w", err)
@@ -556,7 +558,9 @@ func copyFileAtomic(source, destination string, mode os.FileMode) error {
 }
 
 func currentBinaryVersion(path string) (string, error) {
-	output, err := exec.Command(path, "version").Output()
+	versionContext, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(versionContext, path, "version").Output()
 	if err != nil {
 		return "", err
 	}
