@@ -132,18 +132,46 @@ func deployIISWithOps(ctx context.Context, payload iisDeployPayload, bundle cert
 
 func verifyIISTLS(ctx context.Context, address, serverName string, port int, expectedFingerprint string) error {
 	target := net.JoinHostPort(address, strconv.Itoa(port))
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	conn, err := (&tls.Dialer{NetDialer: dialer, Config: &tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverName}}).DialContext(ctx, "tcp", target)
-	if err != nil { return err }
-	defer conn.Close()
-	tlsConn, ok := conn.(*tls.Conn)
-	if !ok { return errors.New("TLS verification did not return a TLS connection") }
-	state := tlsConn.ConnectionState()
-	if len(state.PeerCertificates) == 0 { return errors.New("IIS HTTPS endpoint did not present a certificate") }
-	sum := sha256.Sum256(state.PeerCertificates[0].Raw)
-	actual := strings.ToUpper(hex.EncodeToString(sum[:]))
-	if actual != expectedFingerprint { return fmt.Errorf("served certificate fingerprint mismatch: expected %s, got %s", expectedFingerprint, actual) }
-	return nil
+	verifyCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	var lastErr error
+	for {
+		dialCtx, dialCancel := context.WithTimeout(verifyCtx, time.Second)
+		conn, err := (&tls.Dialer{
+			NetDialer: &net.Dialer{Timeout: time.Second},
+			Config: &tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverName},
+		}).DialContext(dialCtx, "tcp", target)
+		dialCancel()
+		if err == nil {
+			tlsConn, ok := conn.(*tls.Conn)
+			if !ok {
+				_ = conn.Close()
+				return errors.New("TLS verification did not return a TLS connection")
+			}
+			state := tlsConn.ConnectionState()
+			if len(state.PeerCertificates) == 0 {
+				lastErr = errors.New("IIS HTTPS endpoint did not present a certificate")
+			} else {
+				sum := sha256.Sum256(state.PeerCertificates[0].Raw)
+				actual := strings.ToUpper(hex.EncodeToString(sum[:]))
+				if actual == expectedFingerprint {
+					_ = conn.Close()
+					return nil
+				}
+				lastErr = fmt.Errorf("served certificate fingerprint mismatch: expected %s, got %s", expectedFingerprint, actual)
+			}
+			_ = conn.Close()
+		} else {
+			lastErr = err
+		}
+
+		select {
+		case <-verifyCtx.Done():
+			return fmt.Errorf("IIS TLS verification did not observe the expected certificate within 10 seconds: %w", lastErr)
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 }
 
 func zeroIISBytes(value []byte) { for i := range value { value[i] = 0 } }
