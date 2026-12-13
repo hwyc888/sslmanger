@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/hwyc888/sslmanger/internal/domain"
@@ -52,6 +53,9 @@ func (s *Store) CreateAgentTask(task domain.AgentTask) error {
 		task.ID, task.AgentID, task.Kind, string(task.Payload), task.Signature, task.Status, task.MaxAttempts,
 		task.CreatedAt.UTC().Format(time.RFC3339Nano), task.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	)
+	if task.Kind == "agent.upgrade" && err != nil && strings.Contains(err.Error(), "idx_agent_tasks_one_active_upgrade") {
+		return ErrAgentUpgradeAlreadyQueued
+	}
 	return err
 }
 
@@ -82,6 +86,7 @@ func (s *Store) ListAgentTasks(limit int) ([]domain.AgentTask, error) {
 var (
 	ErrAgentTaskNotRetryable = errors.New("only failed deployment tasks can be retried")
 	ErrAgentTaskAlreadyRetried = errors.New("deployment task has already been retried")
+	ErrAgentUpgradeAlreadyQueued = errors.New("Agent already has an active upgrade task")
 )
 
 func (s *Store) GetAgentTaskByID(taskID string) (domain.AgentTask, error) {
