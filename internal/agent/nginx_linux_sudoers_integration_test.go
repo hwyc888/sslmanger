@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -52,7 +53,24 @@ func TestDeployNginxThroughRestrictedSudoers(t *testing.T) {
 	}
 	raw, err := deployNginx(ctx, payload, bundle)
 	if err != nil {
-		t.Fatal("deployment through the installed sudoers allowlist failed:", err)
+		dialer := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 2 * time.Second}, Config: &tls.Config{ServerName: hostname, InsecureSkipVerify: true}}
+		conn, dialErr := dialer.DialContext(ctx, "tcp", "127.0.0.1:18444")
+		if dialErr != nil {
+			t.Fatalf("deployment failed: %v; diagnostic TLS dial failed: %v", err, dialErr)
+		}
+		state := conn.(*tls.Conn).ConnectionState()
+		var peer string
+		if len(state.PeerCertificates) > 0 {
+			peer = state.PeerCertificates[0].Subject.String()
+			fingerprint := sha256.Sum256(state.PeerCertificates[0].Raw)
+			peer += " sha256=" + strings.ToUpper(hex.EncodeToString(fingerprint[:]))
+		}
+		_ = conn.Close()
+		roots, rootErr := x509.SystemCertPool()
+		if rootErr != nil {
+			t.Fatalf("deployment failed: %v; system root pool failed: %v; served peer: %s", err, rootErr, peer)
+		}
+		t.Fatalf("deployment through the installed sudoers allowlist failed: %v; served peer: %s; peer chain count: %d; system root pool: %t", err, peer, len(state.PeerCertificates), roots != nil)
 	}
 	var result nginxDeploymentResult
 	if err := json.Unmarshal(raw, &result); err != nil {
