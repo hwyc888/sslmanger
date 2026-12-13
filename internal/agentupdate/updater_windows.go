@@ -21,7 +21,7 @@ const agentServiceName = "SSLGuardAgent"
 
 func Run(args []string) error {
 	if len(args) != 1 {
-		return errors.New("usage: sslguard-agent-updater apply|confirm|rollback")
+		return errors.New("usage: sslguard-agent-updater apply|confirm|rollback|watchdog")
 	}
 	dataDir, err := updaterDataDir()
 	if err != nil {
@@ -34,6 +34,8 @@ func Run(args []string) error {
 		return confirmUpdate(dataDir)
 	case "rollback":
 		return rollbackUpdate(dataDir)
+	case "watchdog":
+		return watchdogUpdate(dataDir)
 	default:
 		return errors.New("unsupported Agent updater command")
 	}
@@ -45,11 +47,21 @@ func launchHelper(_ string) error {
 		return err
 	}
 	helper := filepath.Join(filepath.Dir(executable), "sslguard-agent-updater.exe")
+	watchdog := exec.Command(helper, "watchdog")
+	watchdog.SysProcAttr = &syscall.SysProcAttr{
+		CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP,
+	}
+	if err := watchdog.Start(); err != nil {
+		return fmt.Errorf("start Agent updater watchdog: %w", err)
+	}
 	command := exec.Command(helper, "apply")
 	command.SysProcAttr = &syscall.SysProcAttr{
 		CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP,
 	}
-	return command.Start()
+	if err := command.Start(); err != nil {
+		return fmt.Errorf("start Agent updater worker: %w", err)
+	}
+	return nil
 }
 
 func runHelper(dataDir, command string) error {
@@ -288,6 +300,41 @@ func rollbackWindowsUpdate(dataDir, target string, mode os.FileMode, cause error
 		return errors.Join(cause, fmt.Errorf("restart previous Agent version: %w", err))
 	}
 	return cause
+}
+
+func watchdogUpdate(dataDir string) error {
+	deadline := time.Now().Add(120 * time.Second)
+	for {
+		if NeedsConfirmation(dataDir) {
+			if time.Now().After(deadline) {
+				return rollbackUpdate(dataDir)
+			}
+			time.Sleep(1 * time.Second)
+			continue
+		}
+		if !HasPending(dataDir) {
+			return nil
+		}
+		_, payload, err := verifyPending(dataDir)
+		if err != nil {
+			cleanupUpdateFiles(dataDir)
+			return startAgentService()
+		}
+		executable, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		currentVersion, err := currentBinaryVersion(filepath.Join(filepath.Dir(executable), "sslguard-agent.exe"))
+		if err != nil {
+			cleanupUpdateFiles(dataDir)
+			return startAgentService()
+		}
+		if currentVersion == payload.Version {
+			return nil
+		}
+		cleanupUpdateFiles(dataDir)
+		return startAgentService()
+	}
 }
 
 func rollbackUpdate(dataDir string) error {
