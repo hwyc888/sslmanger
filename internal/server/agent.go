@@ -165,6 +165,8 @@ type agentUpgradePayload struct {
 	SHA256  string `json:"sha256"`
 }
 
+const minimumAgentUpdaterVersion = "0.7.0"
+
 type agentTaskDelivery struct {
 	ID             string          `json:"id"`
 	AgentID        string          `json:"agentId"`
@@ -527,7 +529,13 @@ func (s *Server) handleCreateAgentUpgrade(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusConflict, "agent_upgrade_already_queued", "this Agent already has an active upgrade task")
 		return
 	}
-	if currentVersion, valid := parseAgentReleaseVersion(agent.Version); valid && compareAgentReleaseVersions(targetVersion, currentVersion) <= 0 {
+	currentVersion, valid := parseAgentReleaseVersion(agent.Version)
+	minimumVersion, _ := parseAgentReleaseVersion(minimumAgentUpdaterVersion)
+	if !valid || compareAgentReleaseVersions(currentVersion, minimumVersion) < 0 {
+		writeError(w, http.StatusConflict, "agent_updater_bootstrap_required", "install Agent 0.7.0 or later manually with the platform installer before using automatic upgrades")
+		return
+	}
+	if compareAgentReleaseVersions(targetVersion, currentVersion) <= 0 {
 		writeError(w, http.StatusConflict, "agent_version_not_newer", "target Agent version must be newer than the currently reported version")
 		return
 	}
