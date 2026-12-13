@@ -177,6 +177,8 @@ try {
 
 	if _, err := deployIIS(ctx, payload, untrustedBundle); err == nil {
 		t.Fatal("expected IIS TLS verification to reject a certificate from an untrusted CA")
+	} else if !strings.Contains(err.Error(), "previous certificate binding restored") {
+		t.Fatalf("untrusted certificate did not fail at TLS verification and roll back the binding: %v", err)
 	}
 	binding, err = readIISIntegrationBinding(ctx, siteName, hostname, httpsPort)
 	if err != nil {
