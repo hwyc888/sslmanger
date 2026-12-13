@@ -183,6 +183,7 @@ func Cleanup(dataDir string) error {
 		return err
 	}
 	_ = os.Remove(stagedBinaryPath(dataDir))
+	_ = os.Remove(previousBinaryPath(dataDir))
 	return nil
 }
 
@@ -194,6 +195,7 @@ func Cancel(dataDir string) error {
 		return err
 	}
 	_ = os.Remove(stagedBinaryPath(dataDir))
+	_ = os.Remove(previousBinaryPath(dataDir))
 	return nil
 }
 
