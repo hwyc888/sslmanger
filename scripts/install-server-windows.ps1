@@ -77,6 +77,11 @@ if (-not $effectiveDataDir.StartsWith($protectedDataRoot, [System.StringComparis
   throw "Server data must be stored under $protectedDataRoot to prevent broad ACL changes."
 }
 
+$preflight = Start-Process -FilePath $BinaryPath -ArgumentList ('--check-config ' + $serviceArguments) -Wait -PassThru -NoNewWindow
+if ($preflight.ExitCode -ne 0) {
+  throw "SSLGuard Server configuration preflight failed with exit code $($preflight.ExitCode)."
+}
+
 New-Item -ItemType Directory -Force -Path $installDir,$effectiveDataDir | Out-Null
 if ($wasRunning) {
   Stop-Service -Name $serviceName -Force

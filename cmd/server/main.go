@@ -13,11 +13,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/hwyc888/sslmanger/internal/acme"
 	"github.com/hwyc888/sslmanger/internal/agent"
+	"github.com/hwyc888/sslmanger/internal/domain"
 	"github.com/hwyc888/sslmanger/internal/notifications"
 	"github.com/hwyc888/sslmanger/internal/security"
 	"github.com/hwyc888/sslmanger/internal/server"
@@ -47,16 +49,31 @@ func runServer(ctx context.Context, args []string) error {
 	serverNames := flags.String("server-names", "localhost,127.0.0.1", "DNS names or IP addresses in the auto-generated server certificate")
 	allowPrivate := flags.Bool("allow-private-probes", false, "allow probing private IP addresses; enable only for trusted internal networks")
 	http01Port := flags.Int("http-01-port", 80, "TCP port used for ACME HTTP-01 challenges")
+	checkConfig := flags.Bool("check-config", false, "validate server configuration and exit")
 	showVersion := flags.Bool("version", false, "print version and exit")
 	if err := flags.Parse(args); err != nil {
 		return err
+	}
+	if *checkConfig && flags.NArg() > 0 {
+		return errors.New("--check-config does not accept positional arguments")
 	}
 	if *showVersion {
 		fmt.Printf("SSLGuard Server %s (%s)\n", version, commit)
 		return nil
 	}
-	if (*tlsCert == "") != (*tlsKey == "") {
-		return errors.New("--tls-cert and --tls-key must be supplied together")
+	warnings, err := validateServerConfig(*listen, *dataDir, *tlsCert, *tlsKey, *serverNames, *allowPrivate, *http01Port)
+	if err != nil {
+		return err
+	}
+	if *checkConfig {
+		for _, warning := range warnings {
+			fmt.Fprintf(os.Stderr, "WARNING: %s\n", warning)
+		}
+		fmt.Println("SSLGuard Server configuration is valid")
+		return nil
+	}
+	for _, warning := range warnings {
+		slog.Warn("server configuration warning", "warning", warning)
 	}
 	if err := os.MkdirAll(*dataDir, 0700); err != nil {
 		return fmt.Errorf("create data directory: %w", err)
@@ -75,7 +92,10 @@ func runServer(ctx context.Context, args []string) error {
 	}
 	certPath, keyPath := *tlsCert, *tlsKey
 	if certPath == "" {
-		names := strings.Split(*serverNames, ",")
+		names, nameErr := normalizeServerNames(*serverNames)
+		if nameErr != nil {
+			return nameErr
+		}
 		certPath, keyPath, err = security.EnsureServerCertificate(*dataDir, ca, names)
 		if err != nil {
 			return fmt.Errorf("create server certificate: %w", err)
@@ -131,6 +151,141 @@ func runServer(ctx context.Context, args []string) error {
 		return fmt.Errorf("listen and serve HTTPS: %w", err)
 	}
 	return nil
+}
+
+func validateServerConfig(listen, dataDir, tlsCert, tlsKey, serverNames string, allowPrivateProbes bool, http01Port int) ([]string, error) {
+	if (tlsCert == "") != (tlsKey == "") {
+		return nil, errors.New("--tls-cert and --tls-key must be supplied together")
+	}
+	host, listenPort, err := net.SplitHostPort(listen)
+	if err != nil {
+		return nil, fmt.Errorf("invalid --listen address: %w", err)
+	}
+	if err := validateListenHost(host); err != nil {
+		return nil, err
+	}
+	port, err := strconv.Atoi(listenPort)
+	if err != nil || port < 1 || port > 65535 {
+		return nil, errors.New("--listen port must be between 1 and 65535")
+	}
+	if err := domain.ValidatePort(http01Port); err != nil {
+		return nil, fmt.Errorf("--http-01-port: %w", err)
+	}
+	if strings.TrimSpace(dataDir) == "" {
+		return nil, errors.New("--data-dir must not be empty")
+	}
+	if info, err := os.Stat(dataDir); err == nil {
+		if !info.IsDir() {
+			return nil, errors.New("--data-dir must refer to a directory")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("inspect --data-dir: %w", err)
+	}
+
+	var warnings []string
+	if tlsCert == "" {
+		if _, err := normalizeServerNames(serverNames); err != nil {
+			return nil, err
+		}
+		if !isLoopbackListenHost(host) {
+			warnings = append(warnings, "non-loopback listener will use a locally generated self-signed certificate; configure --tls-cert and --tls-key before remote access")
+		}
+	} else {
+		pair, err := tls.LoadX509KeyPair(tlsCert, tlsKey)
+		if err != nil {
+			return nil, fmt.Errorf("load server TLS certificate/key: %w", err)
+		}
+		if len(pair.Certificate) == 0 {
+			return nil, errors.New("--tls-cert does not contain a certificate")
+		}
+		leaf, err := x509.ParseCertificate(pair.Certificate[0])
+		if err != nil {
+			return nil, fmt.Errorf("parse --tls-cert: %w", err)
+		}
+		now := time.Now()
+		if now.Before(leaf.NotBefore) {
+			return nil, errors.New("--tls-cert is not valid yet")
+		}
+		if !now.Before(leaf.NotAfter) {
+			return nil, errors.New("--tls-cert has expired")
+		}
+		if len(leaf.DNSNames) == 0 && len(leaf.IPAddresses) == 0 {
+			return nil, errors.New("--tls-cert must contain DNS or IP Subject Alternative Names")
+		}
+		if len(leaf.ExtKeyUsage) > 0 {
+			serverAuth := false
+			for _, usage := range leaf.ExtKeyUsage {
+				if usage == x509.ExtKeyUsageServerAuth || usage == x509.ExtKeyUsageAny {
+					serverAuth = true
+					break
+				}
+			}
+			if !serverAuth {
+				return nil, errors.New("--tls-cert is not valid for server authentication")
+			}
+		}
+		warnings = append(warnings, "TLS certificate/key and validity dates passed; this check does not verify certificate-chain trust or hostname matching for remote clients")
+	}
+	if allowPrivateProbes {
+		warnings = append(warnings, "private IP probing is enabled; this increases SSRF exposure and should be limited to trusted internal deployments")
+	}
+	return warnings, nil
+}
+
+func normalizeServerNames(value string) ([]string, error) {
+	names := make([]string, 0)
+	for _, raw := range strings.Split(value, ",") {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		wildcard := strings.HasPrefix(raw, "*.")
+		candidate := strings.TrimPrefix(raw, "*.")
+		name, err := domain.NormalizeHostname(candidate)
+		if err != nil {
+			return nil, fmt.Errorf("invalid --server-names entry %q: %w", raw, err)
+		}
+		if wildcard {
+			name = "*." + name
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return nil, errors.New("--server-names must contain at least one DNS name or IP address")
+	}
+	return names, nil
+}
+
+func validateListenHost(host string) error {
+	if host == "" {
+		return nil
+	}
+	ipHost := host
+	if zone := strings.LastIndex(host, "%"); zone > 0 {
+		ipHost = host[:zone]
+	}
+	if ip := net.ParseIP(ipHost); ip != nil {
+		if strings.Contains(host, "%") && ip.To4() != nil {
+			return errors.New("invalid IPv4 zone in --listen address")
+		}
+		return nil
+	}
+	if _, err := domain.NormalizeHostname(host); err != nil {
+		return fmt.Errorf("invalid --listen host: %w", err)
+	}
+	return nil
+}
+
+func isLoopbackListenHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ipHost := host
+	if zone := strings.LastIndex(host, "%"); zone > 0 {
+		ipHost = host[:zone]
+	}
+	ip := net.ParseIP(ipHost)
+	return ip != nil && ip.IsLoopback()
 }
 
 func portOf(addr string) string {
