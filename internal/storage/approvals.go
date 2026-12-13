@@ -110,7 +110,7 @@ func (s *Store) ClaimApprovalRequest(id, reviewer string, now time.Time) (bool, 
 
 func (s *Store) RejectApprovalRequest(id, reviewer, comment string, now time.Time) (bool, error) {
 	nowText := now.UTC().Format(time.RFC3339Nano)
-	if _, err := s.db.Exec("UPDATE approval_requests SET status='expired' WHERE id=? AND status='pending' AND expires_at<=?", id, nowText); err != nil {
+	if _, err := s.db.Exec("UPDATE approval_requests SET status='expired',payload_encrypted=X'' WHERE id=? AND status='pending' AND expires_at<=?", id, nowText); err != nil {
 		return false, err
 	}
 	result, err := s.db.Exec(`UPDATE approval_requests SET status='rejected',reviewed_by=?,reviewed_at=?,review_comment=?,payload_encrypted=X''
