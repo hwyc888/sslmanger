@@ -15,6 +15,20 @@ import (
 )
 
 func TestIssueAndRenewAgainstPebble(t *testing.T) {
+	runPebbleIssueAndRenew(t, "", "")
+}
+
+func TestIssueAndRenewWithEABAgainstPebble(t *testing.T) {
+	kid := os.Getenv("SSLGUARD_TEST_ACME_EAB_KID")
+	hmac := os.Getenv("SSLGUARD_TEST_ACME_EAB_HMAC")
+	if kid == "" || hmac == "" {
+		t.Fatal("SSLGUARD_TEST_ACME_EAB_KID and SSLGUARD_TEST_ACME_EAB_HMAC are required")
+	}
+	runPebbleIssueAndRenew(t, kid, hmac)
+}
+
+func runPebbleIssueAndRenew(t *testing.T, eabKid, eabHMAC string) {
+	t.Helper()
 	directoryURL := os.Getenv("SSLGUARD_TEST_ACME_DIRECTORY_URL")
 	if directoryURL == "" {
 		t.Fatal("SSLGUARD_TEST_ACME_DIRECTORY_URL must point to the local Pebble ACME directory")
@@ -42,6 +56,8 @@ func TestIssueAndRenewAgainstPebble(t *testing.T) {
 		Email: email,
 		CA: "letsencrypt-staging",
 		Challenge: "http-01",
+		EABKid: eabKid,
+		EABHMAC: eabHMAC,
 	})
 	if err != nil {
 		t.Fatal("issue certificate through Pebble HTTP-01:", err)
