@@ -34,7 +34,7 @@ func TestEncryptedBackupRestorePreservesVaultProtectedData(t *testing.T) {
 		t.Fatalf("restore backup: %v", err)
 	}
 	assertRestoredSecrets(t, targetDir)
-	for _, name := range []string{"admin.token", "enrollment.token", "agent-ca.crt", "agent-ca.key", "vault.key", "sslguard.db"} {
+	for _, name := range []string{"admin.token", "enrollment.token", "agent-ca.crt", "agent-ca.key", "vault.key", security.AgentTaskSigningKeyFile, "sslguard.db"} {
 		if err := requireRegularFile(filepath.Join(targetDir, name)); err != nil {
 			t.Errorf("restored %s: %v", name, err)
 		}
@@ -109,6 +109,9 @@ func createBackupFixture(t *testing.T) string {
 		t.Fatal(err)
 	}
 	if _, err := security.EnsureAuthority(dataDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := security.EnsureAgentTaskSigningKey(dataDir); err != nil {
 		t.Fatal(err)
 	}
 	for name, value := range map[string]string{
