@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 )
 
 func Run(args []string) error {
@@ -178,9 +177,8 @@ func confirmUpdate(dataDir string) error {
 }
 
 func cleanupUpdateFiles(dataDir string) {
+	_ = os.Remove(statePath(dataDir))
 	_ = os.Remove(previousBinaryPath(dataDir))
 	_ = os.Remove(stagedBinaryPath(dataDir))
 	_ = os.Remove(pendingPath(dataDir))
 }
-
-var _ = strings.TrimSpace
