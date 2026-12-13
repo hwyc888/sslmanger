@@ -627,12 +627,16 @@ func (s *Server) handlePollTasks(w http.ResponseWriter, r *http.Request) {
 	for _, item := range items {
 		if !s.verifyAgentTaskSignature(item) {
 			now := time.Now().UTC()
-			_, completeErr := s.store.CompleteAgentTask(
+			completed, completeErr := s.store.CompleteAgentTask(
 				agentID, item.ID, item.LeaseToken, "failed", json.RawMessage(`{}`),
 				"stored Agent task signature is invalid", now,
 			)
 			if completeErr != nil {
 				writeError(w, http.StatusInternalServerError, "task_signature_rejection_failed", completeErr.Error())
+				return
+			}
+			if !completed {
+				writeError(w, http.StatusConflict, "task_signature_rejection_conflict", "invalid task lease while rejecting the signed task")
 				return
 			}
 			s.recordAuditAs("agent:"+agentID, "agent.task.signature.verify", item.ID, "failed")
