@@ -626,9 +626,17 @@ func (s *Server) handlePollTasks(w http.ResponseWriter, r *http.Request) {
 	tasks := make([]agentTaskDelivery, 0, len(items))
 	for _, item := range items {
 		if !s.verifyAgentTaskSignature(item) {
+			now := time.Now().UTC()
+			_, completeErr := s.store.CompleteAgentTask(
+				agentID, item.ID, item.LeaseToken, "failed", json.RawMessage(`{}`),
+				"stored Agent task signature is invalid", now,
+			)
+			if completeErr != nil {
+				writeError(w, http.StatusInternalServerError, "task_signature_rejection_failed", completeErr.Error())
+				return
+			}
 			s.recordAuditAs("agent:"+agentID, "agent.task.signature.verify", item.ID, "failed")
-			writeError(w, http.StatusInternalServerError, "task_signature_invalid", "stored Agent task signature is invalid")
-			return
+			continue
 		}
 		tasks = append(tasks, agentTaskDelivery{
 			ID: item.ID, AgentID: item.AgentID, Kind: item.Kind, Payload: item.Payload,
