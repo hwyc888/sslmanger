@@ -3,7 +3,7 @@
 package agent
 
 import (
-	"context"
+	"context"\n\t"fmt"
 	"os"
 	"os/signal"
 	"syscall"
@@ -15,6 +15,13 @@ import (
 type serviceProgram struct{ run func(context.Context) error }
 
 func RunAsService(run func(context.Context) error) error {
+	return RunAsNamedService("SSLGuardAgent", run)
+}
+
+func RunAsNamedService(name string, run func(context.Context) error) error {
+	if name == "" {
+		return fmt.Errorf("Windows service name is required")
+	}
 	interactive, err := svc.IsAnInteractiveSession()
 	if err != nil {
 		return err
@@ -24,7 +31,7 @@ func RunAsService(run func(context.Context) error) error {
 		defer stop()
 		return run(ctx)
 	}
-	return svc.Run("SSLGuardAgent", &serviceProgram{run: run})
+	return svc.Run(name, &serviceProgram{run: run})
 }
 
 func (p *serviceProgram) Execute(args []string, requests <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool, uint32) {
