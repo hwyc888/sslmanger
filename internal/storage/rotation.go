@@ -16,6 +16,13 @@ func (s *Store) ReencryptVaultSecrets(oldVault, newVault *security.Vault) error 
 	if oldVault.KeyID() == "" || newVault.KeyID() == "" || oldVault.KeyID() == newVault.KeyID() {
 		return fmt.Errorf("a distinct initialized Vault key is required")
 	}
+	var emptyPending int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM approval_requests WHERE status IN ('pending','processing') AND length(payload_encrypted)=0").Scan(&emptyPending); err != nil {
+		return err
+	}
+	if emptyPending > 0 {
+		return fmt.Errorf("%d active approval requests have no encrypted payload", emptyPending)
+	}
 
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -201,6 +208,13 @@ SET private_key_encrypted=?,dns_credential_encrypted=? WHERE id=?`,
 func (s *Store) ValidateApprovalPayloads(vault *security.Vault) error {
 	if vault == nil {
 		return fmt.Errorf("Vault is required")
+	}
+	var emptyPending int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM approval_requests WHERE status IN ('pending','processing') AND length(payload_encrypted)=0").Scan(&emptyPending); err != nil {
+		return err
+	}
+	if emptyPending > 0 {
+		return fmt.Errorf("%d active approval requests have no encrypted payload", emptyPending)
 	}
 	rows, err := s.db.Query("SELECT id,payload_encrypted FROM approval_requests WHERE length(payload_encrypted)>0 ORDER BY id")
 	if err != nil {
