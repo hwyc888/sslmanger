@@ -65,7 +65,7 @@ func TestApprovalRequestLifecycleAndRequesterFiltering(t *testing.T) {
 		t.Fatalf("reject approval: rejected=%v err=%v", rejected, err)
 	}
 	got, err = store.GetApprovalRequest("approval-b")
-	if err != nil || got.Status != "rejected" || got.ReviewComment != "Not approved" {
+	if err != nil || got.Status != "rejected" || got.ReviewComment != "Not approved" || len(got.PayloadEncrypted) != 0 {
 		t.Fatalf("unexpected rejected approval: %#v err=%v", got, err)
 	}
 }
@@ -107,12 +107,12 @@ func TestStaleProcessingApprovalIsFailedAndSensitivePayloadCleared(t *testing.T)
 	now := time.Now().UTC()
 	if err := store.CreateApprovalRequest(domain.ApprovalRequest{
 		ID: "stale-approval", Action: "certificate.renew", Resource: "cert-a", Summary: "Renew",
-		RequesterID: "operator-a", Status: "pending", CreatedAt: now.Add(-time.Hour),
+		RequesterID: "operator-a", Status: "pending", CreatedAt: now.Add(-4 * time.Hour),
 		ExpiresAt: now.Add(time.Hour), PayloadEncrypted: []byte("ciphertext"),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := store.ClaimApprovalRequest("stale-approval", "bootstrap-admin", now.Add(-40*time.Minute))
+	claimed, err := store.ClaimApprovalRequest("stale-approval", "bootstrap-admin", now.Add(-3*time.Hour))
 	if err != nil || !claimed {
 		t.Fatalf("claim approval: claimed=%v err=%v", claimed, err)
 	}
