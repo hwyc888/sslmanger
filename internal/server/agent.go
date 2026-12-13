@@ -555,6 +555,10 @@ func (s *Server) handleCreateAgentUpgrade(w http.ResponseWriter, r *http.Request
 		Status: "queued", MaxAttempts: 2, CreatedAt: now, UpdatedAt: now,
 	}
 	if err = s.createAgentTask(task); err != nil {
+		if errors.Is(err, storage.ErrAgentUpgradeAlreadyQueued) {
+			writeError(w, http.StatusConflict, "agent_upgrade_already_queued", "this Agent already has an active upgrade task")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "task_create_failed", err.Error())
 		return
 	}
