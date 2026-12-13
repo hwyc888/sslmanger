@@ -1,7 +1,6 @@
 package agentupdate
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -84,14 +83,25 @@ func Prepare(ctx context.Context, dataDir, currentVersion string, task SignedTas
 		return nil, errors.New("Agent upgrade version must use MAJOR.MINOR.PATCH")
 	}
 	current, ok := parseVersion(currentVersion)
-	if !ok || compareVersion(targetVersion, current) <= 0 {
-		return nil, errors.New("Agent upgrade target must be newer than the running version")
+	if !ok {
+		return nil, errors.New("running Agent version is invalid")
+	}
+	if compareVersion(targetVersion, current) < 0 {
+		return nil, errors.New("Agent upgrade target cannot be older than the running version")
 	}
 	if !validSHA256(payload.SHA256) {
 		return nil, errors.New("Agent upgrade SHA-256 digest is invalid")
 	}
 	if runtime.GOOS != "linux" && runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
 		return nil, fmt.Errorf("automatic Agent upgrades are not supported on %s/%s", runtime.GOOS, runtime.GOARCH)
+	}
+	if compareVersion(targetVersion, current) == 0 {
+		result, err := json.Marshal(map[string]string{
+			"version": payload.Version,
+			"sha256": payload.SHA256,
+			"status": "already_installed",
+		})
+		return result, err
 	}
 
 	updatesDir := filepath.Join(dataDir, "updates")
@@ -505,5 +515,3 @@ func currentBinaryVersion(path string) (string, error) {
 	}
 	return fields[2], nil
 }
-
-var _ = bytes.Equal
