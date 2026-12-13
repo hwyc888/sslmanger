@@ -1,0 +1,336 @@
+//go:build windows
+
+package agentupdate
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/mgr"
+)
+
+const agentServiceName = "SSLGuardAgent"
+
+func Run(args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: sslguard-agent-updater launch|apply|confirm")
+	}
+	dataDir, err := updaterDataDir()
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "launch":
+		return applyHelper(dataDir)
+	case "apply":
+		return applyUpdate(dataDir)
+	case "confirm":
+		return confirmUpdate(dataDir)
+	default:
+		return errors.New("unsupported Agent updater command")
+	}
+}
+
+func launchHelper(dataDir string) error {
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	helper := filepath.Join(filepath.Dir(executable), "sslguard-agent-updater.exe")
+	command := exec.Command(helper, "launch")
+	command.SysProcAttr = &syscall.SysProcAttr{
+		CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP,
+	}
+	return command.Start()
+}
+
+func runHelper(dataDir, command string) error {
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	helper := filepath.Join(filepath.Dir(executable), "sslguard-agent-updater.exe")
+	return exec.Command(helper, command).Run()
+}
+
+func helperPath(_ string) string {
+	executable, _ := os.Executable()
+	return filepath.Join(filepath.Dir(executable), "sslguard-agent-updater.exe")
+}
+
+func updaterDataDir() (string, error) {
+	programData := os.Getenv("PROGRAMDATA")
+	if programData == "" {
+		programData = `C:\ProgramData`
+	}
+	return filepath.Join(programData, "SSLGuard", "Agent"), nil
+}
+
+func replaceFile(source, destination string) error {
+	sourcePath, err := windows.UTF16PtrFromString(source)
+	if err != nil {
+		return err
+	}
+	destinationPath, err := windows.UTF16PtrFromString(destination)
+	if err != nil {
+		return err
+	}
+	return windows.MoveFileEx(sourcePath, destinationPath, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
+}
+
+func applyHelper(dataDir string) error {
+	if _, _, err := verifyPending(dataDir); err != nil {
+		return err
+	}
+	if err := verifyAgentBinary(stagedBinaryPath(dataDir), func() string {
+		_, payload, _ := verifyPending(dataDir)
+		return payload.Version
+	}(), func() string {
+		_, payload, _ := verifyPending(dataDir)
+		return payload.SHA256
+	}()); err != nil {
+		return err
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	command := exec.Command(executable, "apply")
+	command.SysProcAttr = &syscall.SysProcAttr{
+		CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP,
+	}
+	return command.Start()
+}
+
+func applyUpdate(dataDir string) error {
+	_, payload, err := verifyPending(dataDir)
+	if err != nil {
+		return err
+	}
+	staged := stagedBinaryPath(dataDir)
+	if err = verifyAgentBinary(staged, payload.Version, payload.SHA256); err != nil {
+		return err
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	target := filepath.Join(filepath.Dir(executable), "sslguard-agent.exe")
+	targetInfo, err := os.Lstat(target)
+	if err != nil {
+		return err
+	}
+	if targetInfo.Mode()&os.ModeSymlink != 0 || !targetInfo.Mode().IsRegular() {
+		return errors.New("refusing to replace a non-regular Agent executable")
+	}
+	currentVersion, err := currentBinaryVersion(target)
+	if err != nil {
+		return err
+	}
+	currentParts, currentOK := parseVersion(currentVersion)
+	targetParts, targetOK := parseVersion(payload.Version)
+	if !currentOK || !targetOK || compareVersion(targetParts, currentParts) <= 0 {
+		return errors.New("Agent update is not newer than the installed binary")
+	}
+	if _, err := os.Lstat(statePath(dataDir)); err == nil {
+		return errors.New("an Agent update is already being applied")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err = copyFileAtomic(target, previousBinaryPath(dataDir), targetInfo.Mode().Perm()); err != nil {
+		return fmt.Errorf("backup current Agent binary: %w", err)
+	}
+	if err = writeJSONAtomic(statePath(dataDir), updateState{Version: payload.Version}, 0600); err != nil {
+		_ = os.Remove(previousBinaryPath(dataDir))
+		return err
+	}
+	if err = stopAgentService(); err != nil {
+		cleanupUpdateFiles(dataDir)
+		return err
+	}
+	if err = replaceStagedBinary(staged, target); err != nil {
+		return rollbackWindowsUpdate(dataDir, target, targetInfo.Mode().Perm(), err)
+	}
+	if err = verifyAgentBinary(target, payload.Version, payload.SHA256); err != nil {
+		return rollbackWindowsUpdate(dataDir, target, targetInfo.Mode().Perm(), err)
+	}
+	if err = startAgentService(); err != nil {
+		return rollbackWindowsUpdate(dataDir, target, targetInfo.Mode().Perm(), err)
+	}
+	if err = waitForUpgradeConfirmation(dataDir); err != nil {
+		return rollbackWindowsUpdate(dataDir, target, targetInfo.Mode().Perm(), err)
+	}
+	return nil
+}
+
+func replaceStagedBinary(staged, target string) error {
+	temp := target + ".new"
+	_ = os.Remove(temp)
+	if err := copyFileAtomic(staged, temp, 0755); err != nil {
+		return err
+	}
+	return replaceFile(temp, target)
+}
+
+func stopAgentService() error {
+	manager, err := mgr.Connect()
+	if err != nil {
+		return err
+	}
+	defer manager.Disconnect()
+	service, err := manager.OpenService(agentServiceName)
+	if err != nil {
+		return err
+	}
+	defer service.Close()
+	status, err := service.Query()
+	if err != nil {
+		return err
+	}
+	if status.State == svc.Stopped {
+		return nil
+	}
+	if _, err = service.Control(svc.Stop); err != nil && status.State != svc.StopPending {
+		return err
+	}
+	return waitForServiceState(service, svc.Stopped, 30*time.Second)
+}
+
+func startAgentService() error {
+	manager, err := mgr.Connect()
+	if err != nil {
+		return err
+	}
+	defer manager.Disconnect()
+	service, err := manager.OpenService(agentServiceName)
+	if err != nil {
+		return err
+	}
+	defer service.Close()
+	status, err := service.Query()
+	if err != nil {
+		return err
+	}
+	if status.State != svc.Running {
+		if err = service.Start(); err != nil {
+			return err
+		}
+	}
+	return waitForServiceState(service, svc.Running, 30*time.Second)
+}
+
+func waitForServiceState(service *mgr.Service, expected svc.State, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		status, err := service.Query()
+		if err != nil {
+			return err
+		}
+		if status.State == expected {
+			return nil
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return fmt.Errorf("Windows Agent service did not reach state %d within %s", expected, timeout)
+}
+
+func waitForUpgradeConfirmation(dataDir string) error {
+	deadline := time.Now().Add(90 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Lstat(pendingPath(dataDir)); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		status, err := queryAgentService()
+		if err != nil {
+			return err
+		}
+		if status.State == svc.Stopped {
+			return errors.New("updated Agent service stopped before confirming the new version")
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return errors.New("updated Agent did not confirm the new version within 90 seconds")
+}
+
+func queryAgentService() (svc.Status, error) {
+	manager, err := mgr.Connect()
+	if err != nil {
+		return svc.Status{}, err
+	}
+	defer manager.Disconnect()
+	service, err := manager.OpenService(agentServiceName)
+	if err != nil {
+		return svc.Status{}, err
+	}
+	defer service.Close()
+	return service.Query()
+}
+
+func rollbackWindowsUpdate(dataDir, target string, mode os.FileMode, cause error) error {
+	_ = stopAgentService()
+	if err := copyFileAtomic(previousBinaryPath(dataDir), target, mode); err != nil {
+		return errors.Join(cause, fmt.Errorf("restore previous Agent binary: %w", err))
+	}
+	cleanupUpdateFiles(dataDir)
+	if err := startAgentService(); err != nil {
+		return errors.Join(cause, fmt.Errorf("restart previous Agent version: %w", err))
+	}
+	return cause
+}
+
+func confirmUpdate(dataDir string) error {
+	info, err := os.Lstat(statePath(dataDir))
+	if errors.Is(err, os.ErrNotExist) {
+		cleanupUpdateFiles(dataDir)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() > 4096 {
+		return errors.New("Agent update confirmation state is unsafe")
+	}
+	data, err := os.ReadFile(statePath(dataDir))
+	if err != nil {
+		return err
+	}
+	var state updateState
+	if err = json.Unmarshal(data, &state); err != nil || state.Version == "" {
+		return errors.New("Agent update confirmation state is invalid")
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	version, err := currentBinaryVersion(filepath.Join(filepath.Dir(executable), "sslguard-agent.exe"))
+	if err != nil {
+		return err
+	}
+	if version != state.Version {
+		return fmt.Errorf("running Agent version %s does not match pending version %s", version, state.Version)
+	}
+	if err = os.Remove(statePath(dataDir)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	cleanupUpdateFiles(dataDir)
+	return nil
+}
+
+func cleanupUpdateFiles(dataDir string) {
+	_ = os.Remove(statePath(dataDir))
+	_ = os.Remove(previousBinaryPath(dataDir))
+	_ = os.Remove(stagedBinaryPath(dataDir))
+	_ = os.Remove(pendingPath(dataDir))
+	_ = os.Remove(filepath.Join(filepath.Dir(helperPath(dataDir)), "sslguard-agent.exe.new"))
+}
+
+var _ = strings.TrimSpace
