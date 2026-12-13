@@ -77,7 +77,7 @@ if (-not $effectiveDataDir.StartsWith($protectedDataRoot, [System.StringComparis
   throw "Server data must be stored under $protectedDataRoot to prevent broad ACL changes."
 }
 
-$preflight = Start-Process -FilePath $BinaryPath -ArgumentList ($serviceArguments + ' --check-config') -Wait -PassThru -NoNewWindow
+$preflight = Start-Process -FilePath $BinaryPath -ArgumentList ('--check-config ' + $serviceArguments) -Wait -PassThru -NoNewWindow
 if ($preflight.ExitCode -ne 0) {
   throw "SSLGuard Server configuration preflight failed with exit code $($preflight.ExitCode)."
 }
