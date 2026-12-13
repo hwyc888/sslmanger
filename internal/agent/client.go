@@ -27,7 +27,7 @@ import (
 	"github.com/hwyc888/sslmanger/internal/security"
 )
 
-var Version = "0.6.0"
+var Version = "0.7.0"
 
 var errAgentUpgradeRestart = errors.New("Agent upgrade staged; restarting service")
 
