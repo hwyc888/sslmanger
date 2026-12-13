@@ -199,7 +199,6 @@ jobs:
         run: |
           $result = Install-WindowsFeature -Name Web-Server -IncludeManagementTools
           if (-not $result.Success) { throw 'Failed to install IIS Web Server role.' }
-          Import-Module WebAdministration
           Start-Service W3SVC
           if ((Get-Service W3SVC).Status -ne 'Running') { throw 'IIS World Wide Web Publishing Service did not start.' }
 
