@@ -117,6 +117,9 @@ func Create(dataDir, outputPath string, passphrase []byte) error {
 			_, err = notifications.New(store, vault).GetSettings()
 		}
 		if err == nil {
+			err = store.ValidateApprovalPayloads(vault)
+		}
+		if err == nil {
 			err = store.BackupTo(filepath.Join(tempDir, "sslguard.db"))
 		}
 	}
