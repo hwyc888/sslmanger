@@ -24,7 +24,7 @@ Record only non-secret evidence. Never attach bearer tokens, EAB HMAC values, DN
 - [ ] For HTTP-01, confirm the CA validation path can reach TCP port 80 on the SSLGuard challenge responder or the configured reverse proxy. A custom local `--http-01-port` does not change the CA's public port requirement.
 - [ ] For DNS-01, use a Cloudflare API token with only the required `Zone:Read` and `DNS:Edit` permissions.
 - [ ] Issue a staging certificate and confirm the SAN set, issuer, serial number, fingerprint, validity dates, and certificate/private-key match.
-- [ ] Confirm the ACME account and certificate private key are encrypted in the local Vault and are not returned by management APIs.
+- [ ] Confirm the ACME account key and certificate private keys are encrypted at rest in the local Vault, ordinary metadata APIs do not return private-key material, and private-key ZIP export remains Bootstrap-Admin-only.
 - [ ] Trigger a staging renewal and verify that the managed certificate ID remains stable and the previous certificate version is retained.
 - [ ] If the CA requires External Account Binding, use provider-issued EAB credentials and verify initial account registration plus a later renewal using the persisted account.
 
