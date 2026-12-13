@@ -73,6 +73,42 @@ func TestAgentTaskLeaseAndCompletionRequireCurrentLease(t *testing.T) {
 	}
 }
 
+func TestSignUnsignedAgentTasksBackfillsOnlyMissingSignatures(t *testing.T) {
+	store, now := newTaskTestStore(t)
+	defer store.Close()
+	for _, task := range []domain.AgentTask{
+		{ID: "legacy-task-1", AgentID: "agent-1", Kind: "agent.ping", Payload: json.RawMessage(`{}`), CreatedAt: now, UpdatedAt: now},
+		{ID: "already-signed", AgentID: "agent-1", Kind: "agent.ping", Payload: json.RawMessage(`{}`), Signature: "existing-signature", CreatedAt: now, UpdatedAt: now},
+	} {
+		if err := store.CreateAgentTask(task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.SignUnsignedAgentTasks(func(task domain.AgentTask) (string, error) {
+		return "signature:" + task.ID, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := store.ListAgentTasks(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signatures := map[string]string{}
+	for _, task := range items {
+		signatures[task.ID] = task.Signature
+	}
+	if signatures["legacy-task-1"] != "signature:legacy-task-1" {
+		t.Fatalf("legacy task was not signed: %#v", signatures)
+	}
+	if signatures["already-signed"] != "existing-signature" {
+		t.Fatalf("existing task signature was overwritten: %#v", signatures)
+	}
+	hasSigned, err := store.HasSignedAgentTasks()
+	if err != nil || !hasSigned {
+		t.Fatalf("HasSignedAgentTasks = %v, err=%v", hasSigned, err)
+	}
+}
+
 func TestAgentTaskLeaseExpiryRetriesAndStopsAtMaxAttempts(t *testing.T) {
 	store, now := newTaskTestStore(t)
 	defer store.Close()
