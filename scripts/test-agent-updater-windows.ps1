@@ -98,19 +98,13 @@ $env:PROGRAMDATA = $ProgramDataPath
 exit $LASTEXITCODE
 '@ | Set-Content -LiteralPath $rollbackScript -Encoding UTF8
   $failureCommand = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" -UpdaterPath "{1}" -ProgramDataPath "{2}"' -f $rollbackScript, $updaterPath, $testRoot
-  & sc.exe failure $serviceName reset= 60 actions= run/1000 | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw 'Failed to configure Agent SCM failure actions.' }
+  & sc.exe failure $serviceName reset= 60 command= $failureCommand actions= run/1000 | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Failed to configure Agent SCM failure actions and rollback command.' }
   & sc.exe failureflag $serviceName 1 | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'Failed to enable Agent SCM failure recovery for service exits.' }
-  $failureCommandOutput = & sc.exe failurecommand $serviceName ('"{0}"' -f $failureCommand) 2>&1
-  $failureCommandExitCode = $LASTEXITCODE
-  if ($failureCommandExitCode -ne 0) {
-    $failureCommandOutput | ForEach-Object { Write-Host $_ }
-    throw "Failed to configure Agent SCM rollback command (exit $failureCommandExitCode): $failureCommand"
-  }
-  $configuredFailureCommand = (& sc.exe qfailurecommand $serviceName | Out-String)
-  if ($configuredFailureCommand -notmatch [regex]::Escape($rollbackScript)) {
-    throw "SCM rollback command was not configured as expected: $configuredFailureCommand"
+  $configuredFailureActions = (& sc.exe qfailure $serviceName | Out-String)
+  if ($configuredFailureActions -notmatch [regex]::Escape($rollbackScript)) {
+    throw "SCM rollback command was not configured as expected: $configuredFailureActions"
   }
 
   $serviceProcess = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
