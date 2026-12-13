@@ -25,6 +25,7 @@ import (
 const (
 	defaultNginxCertificateDir = "/etc/sslguard/certs"
 	defaultNginxBackupDir      = "/etc/sslguard/backups"
+	nginxDirectoryMode        = os.FileMode(0770) | os.ModeSetgid
 )
 
 type nginxDeploymentOps struct {
@@ -75,15 +76,15 @@ func deployNginxWithOps(ctx context.Context, payload nginxDeployPayload, bundle 
 	if err != nil {
 		return nil, err
 	}
-	if err = ensureDirectory(ops.certificateDir, 02770); err != nil {
+	if err = ensureDirectory(ops.certificateDir, nginxDirectoryMode); err != nil {
 		return nil, fmt.Errorf("prepare Nginx certificate directory: %w", err)
 	}
-	if err = ensureDirectory(ops.backupDir, 02770); err != nil {
+	if err = ensureDirectory(ops.backupDir, nginxDirectoryMode); err != nil {
 		return nil, fmt.Errorf("prepare Nginx backup directory: %w", err)
 	}
 
 	targetDir := filepath.Join(ops.certificateDir, serverName)
-	if err = ensureDirectory(targetDir, 02770); err != nil {
+	if err = ensureDirectory(targetDir, nginxDirectoryMode); err != nil {
 		return nil, fmt.Errorf("prepare certificate target directory: %w", err)
 	}
 	fullchainPath := filepath.Join(targetDir, "fullchain.pem")
@@ -96,7 +97,7 @@ func deployNginxWithOps(ctx context.Context, payload nginxDeployPayload, bundle 
 	}
 
 	backupHostDir := filepath.Join(ops.backupDir, serverName)
-	if err = ensureDirectory(backupHostDir, 02770); err != nil {
+	if err = ensureDirectory(backupHostDir, nginxDirectoryMode); err != nil {
 		return nil, fmt.Errorf("prepare certificate backup directory: %w", err)
 	}
 	backupDir, err := os.MkdirTemp(backupHostDir, "deploy-")
