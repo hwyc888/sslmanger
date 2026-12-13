@@ -31,6 +31,7 @@ func (s *Server) submitApproval(w http.ResponseWriter, r *http.Request, action, 
 		writeError(w, http.StatusInternalServerError, "approval_payload_invalid", "approval payload could not be encoded")
 		return true
 	}
+	defer zeroApprovalPayload(raw)
 	id, err := security.NewID()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "approval_id_error", err.Error())
@@ -127,6 +128,7 @@ func (s *Server) handleApproveApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "approval_payload_decrypt_failed", "approval payload could not be decrypted")
 		return
 	}
+	defer zeroApprovalPayload(payload)
 	status, body, resultID := s.executeApprovalAction(r, item, payload)
 	finishedStatus := "approved"
 	message := ""
@@ -271,4 +273,11 @@ func approvalResultID(body []byte) string {
 		}
 	}
 	return ""
+}
+
+
+func zeroApprovalPayload(payload []byte) {
+	for i := range payload {
+		payload[i] = 0
+	}
 }
