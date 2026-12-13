@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -90,13 +91,6 @@ func runServer(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("initialize agent CA: %w", err)
 	}
-	taskSigningKeyPath := filepath.Join(*dataDir, security.AgentTaskSigningKeyFile)
-	taskSigningKeyMissing := false
-	if _, statErr := os.Lstat(taskSigningKeyPath); errors.Is(statErr, os.ErrNotExist) {
-		taskSigningKeyMissing = true
-	} else if statErr != nil {
-		return fmt.Errorf("inspect Agent task signing key: %w", statErr)
-	}
 	certPath, keyPath := *tlsCert, *tlsKey
 	if certPath == "" {
 		names, nameErr := normalizeServerNames(*serverNames)
@@ -119,23 +113,9 @@ func runServer(ctx context.Context, args []string) error {
 		return fmt.Errorf("open database: %w", err)
 	}
 	defer store.Close()
-	if taskSigningKeyMissing {
-		hasSignedTasks, signedErr := store.HasSignedAgentTasks()
-		if signedErr != nil {
-			return fmt.Errorf("inspect signed Agent tasks: %w", signedErr)
-		}
-		if hasSignedTasks {
-			return fmt.Errorf("%s is missing but the database contains signed Agent tasks; restore it from a protected backup", security.AgentTaskSigningKeyFile)
-		}
-	}
-	taskSigningKey, err := security.EnsureAgentTaskSigningKey(*dataDir)
+	taskSigningKey, err := ensureAgentTaskSigningKey(*dataDir, store)
 	if err != nil {
-		return fmt.Errorf("initialize Agent task signing key: %w", err)
-	}
-	if err = store.SignUnsignedAgentTasks(func(task domain.AgentTask) (string, error) {
-		return security.SignAgentTask(taskSigningKey, task.ID, task.AgentID, task.Kind, task.Payload, task.CreatedAt)
-	}); err != nil {
-		return fmt.Errorf("sign legacy Agent tasks: %w", err)
+		return err
 	}
 	bootstrapID, err := security.NewID()
 	if err != nil {
@@ -314,6 +294,31 @@ func isLoopbackListenHost(host string) bool {
 	}
 	ip := net.ParseIP(ipHost)
 	return ip != nil && ip.IsLoopback()
+}
+
+func ensureAgentTaskSigningKey(dataDir string, store *storage.Store) (ed25519.PrivateKey, error) {
+	keyPath := filepath.Join(dataDir, security.AgentTaskSigningKeyFile)
+	if _, err := os.Lstat(keyPath); errors.Is(err, os.ErrNotExist) {
+		hasSignedTasks, signedErr := store.HasSignedAgentTasks()
+		if signedErr != nil {
+			return nil, fmt.Errorf("inspect signed Agent tasks: %w", signedErr)
+		}
+		if hasSignedTasks {
+			return nil, fmt.Errorf("%s is missing but the database contains signed Agent tasks; restore it from a protected backup", security.AgentTaskSigningKeyFile)
+		}
+	} else if err != nil {
+		return nil, fmt.Errorf("inspect Agent task signing key: %w", err)
+	}
+	taskSigningKey, err := security.EnsureAgentTaskSigningKey(dataDir)
+	if err != nil {
+		return nil, fmt.Errorf("initialize Agent task signing key: %w", err)
+	}
+	if err = store.SignUnsignedAgentTasks(func(task domain.AgentTask) (string, error) {
+		return security.SignAgentTask(taskSigningKey, task.ID, task.AgentID, task.Kind, task.Payload, task.CreatedAt)
+	}); err != nil {
+		return nil, fmt.Errorf("sign legacy Agent tasks: %w", err)
+	}
+	return taskSigningKey, nil
 }
 
 func portOf(addr string) string {
