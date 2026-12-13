@@ -52,6 +52,8 @@ The helper verifies the signed pending task and downloaded executable, backs up 
 
 No new root command is added to the Agent's sudoers allowlist. The updater helper runs as the same unprivileged `sslguard` account as the Agent.
 
+For a disposable Linux/systemd host, the repository includes `scripts/test-agent-updater-linux.sh`. Run it as root with the installed updater helper binary to exercise an actual systemd restart after a deliberately failing first start. It verifies that `ExecStartPre` restores the previous binary and that the service returns to active. This is a rollback smoke test, not a full authenticated download/upgrade test.
+
 ## Windows behavior
 
 The Windows installer places the updater helper beside the Agent in `%ProgramFiles%\SSLGuard`. The service runs as LocalSystem and its protected Agent data directory remains under `%ProgramData%\SSLGuard\Agent`.
