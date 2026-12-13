@@ -305,7 +305,7 @@ export default function App() {
         pemIssuerFile ? pemIssuerFile.text() : Promise.resolve(''),
       ])
       const names = pemDomains.split(/[\s,;]+/).map(v => v.trim()).filter(Boolean)
-      const result = await api<ManagedCertificate>('/api/v1/managed-certificates/import', {
+      const result = await api<ManagedCertificate & { approval?: ApprovalRequest }>('/api/v1/managed-certificates/import', {
         method: 'POST',
         body: JSON.stringify({
           domains: names,
