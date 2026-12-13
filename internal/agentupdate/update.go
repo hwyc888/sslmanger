@@ -339,7 +339,7 @@ func downloadReleaseAgent(ctx context.Context, version, expectedSHA256, destinat
 	}
 	tempPath := temp.Name()
 	defer os.Remove(tempPath)
-	if err = temp.Chmod(0600); err != nil {
+	if err = temp.Chmod(0755); err != nil {
 		temp.Close()
 		return err
 	}
