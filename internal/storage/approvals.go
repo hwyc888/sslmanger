@@ -89,7 +89,7 @@ func (s *Store) ExpireApprovalRequests(now time.Time) error {
 	if _, err := s.db.Exec("UPDATE approval_requests SET status='expired',payload_encrypted=X'' WHERE status='pending' AND expires_at<=?", nowText); err != nil {
 		return err
 	}
-	staleBefore := now.UTC().Add(-30 * time.Minute).Format(time.RFC3339Nano)
+	staleBefore := now.UTC().Add(-2 * time.Hour).Format(time.RFC3339Nano)
 	_, err := s.db.Exec("UPDATE approval_requests SET status='failed',error='approval execution was interrupted; inspect resources before submitting a new request',payload_encrypted=X'' WHERE status='processing' AND reviewed_at<=?", staleBefore)
 	return err
 }
