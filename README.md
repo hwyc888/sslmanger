@@ -253,3 +253,8 @@ See [Sensitive operation approvals](docs/APPROVAL_WORKFLOW.md) for the Operator 
 ## Linux server service installation
 
 The Linux release package includes a systemd service installer, upgrade-safe binary replacement, and an uninstaller that preserves Vault/CA/database state by default. See [Linux server installation](docs/SERVER_INSTALLATION.md).
+
+
+## Windows server service installation
+
+The Windows release package includes a native Windows Service Control Manager installer. The service runs as LocalSystem, starts automatically, preserves its existing command line during upgrades, and keeps the Vault/database/admin token on uninstall unless you explicitly request data purge. See [Windows server installation](docs/WINDOWS_SERVER_INSTALLATION.md).
