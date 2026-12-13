@@ -104,4 +104,4 @@ If the configuration test, reload or TLS verification fails, the Agent restores 
 - Nginx virtual-host configuration is prepared by an administrator; SSLGuard does not edit `nginx.conf` or site files.
 - This integration targets Linux with systemd and an Nginx service named `nginx`.
 - The Windows Agent, Apache and Caddy deployment paths are not included in this release.
-- CI tests exercise file replacement, Nginx command sequencing, TLS-verification failure and rollback with isolated test doubles. A real-host acceptance test is still required before production rollout.
+- CI runs both isolated rollback tests and a real-Nginx integration smoke test. The integration job starts an actual Nginx instance with a temporary virtual host, deploys a new certificate, runs `nginx -t`, reloads Nginx, verifies the served TLS fingerprint, and makes an HTTPS request. This does not exercise the systemd sudoers path or a production host; verify those before rollout.
