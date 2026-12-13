@@ -312,7 +312,7 @@ func downloadReleaseAgent(ctx context.Context, version, expectedSHA256, destinat
 	downloadURL := "https://github.com/" + releaseRepository + "/releases/download/v" + version + "/" + assetName
 	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
 	client := &http.Client{
-		Timeout: 5 * time.Minute,
+		Timeout: 3 * time.Minute,
 		Transport: transport,
 		CheckRedirect: checkReleaseRedirect,
 	}
