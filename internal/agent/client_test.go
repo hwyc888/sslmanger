@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -204,7 +205,7 @@ func TestFetchTaskCertificateUsesActiveLeaseToken(t *testing.T) {
 	}
 }
 
-func newTaskSigningKey(t *testing.T) ([]byte, string) {
+func newTaskSigningKey(t *testing.T) (ed25519.PrivateKey, string) {
 	t.Helper()
 	privateKey, err := security.GenerateAgentTaskSigningKey()
 	if err != nil {
