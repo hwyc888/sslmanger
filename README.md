@@ -34,7 +34,7 @@ Implemented:
 Not yet implemented or not yet production-verified:
 
 - Commercial CA vendor-specific API purchase/renewal adapters; manually purchased commercial certificates remain manually renewed and re-imported.
-- DNS providers beyond Cloudflare and provider-specific commercial CA APIs (the adapter design is documented but no vendor-specific API is connected).
+- DNS providers beyond Cloudflare.
 - Production-host acceptance for Windows IIS remains pending; hosted CI already exercises real Windows Server/IIS PFX import, SNI binding, TLS fingerprint verification, and rollback.
 - Apache/Caddy deployment and broader Nginx configuration automation; Nginx virtual-host configuration is still prepared manually.
 - Signed deployment task payloads and Agent self-upgrade.
