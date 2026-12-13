@@ -28,6 +28,11 @@ func TestCreateAgentUpgradeRequiresBootstrapAdminAndSignsDigest(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.CreateAccessToken(domain.AccessToken{
+		ID: "operator-upgrade", Name: "Operations", Role: "operator", CreatedAt: now,
+	}, security.TokenHash("operator-upgrade-secret")); err != nil {
+		t.Fatal(err)
+	}
 	app := New(store, "bootstrap-secret", "enrollment-secret", filepath.Join(dir, "enrollment.token"), nil, false, "test")
 	body := `{"version":"0.8.0","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`
 
@@ -35,6 +40,13 @@ func TestCreateAgentUpgradeRequiresBootstrapAdminAndSignsDigest(t *testing.T) {
 	app.Handler().ServeHTTP(unauthorized, httptest.NewRequest(http.MethodPost, "/api/v1/agents/agent-upgrade-1/upgrade", strings.NewReader(body)))
 	if unauthorized.Code != http.StatusUnauthorized {
 		t.Fatalf("upgrade without Bootstrap Admin status=%d body=%s", unauthorized.Code, unauthorized.Body.String())
+	}
+	operatorRequest := httptest.NewRequest(http.MethodPost, "/api/v1/agents/agent-upgrade-1/upgrade", strings.NewReader(body))
+	operatorRequest.Header.Set("Authorization", "Bearer operator-upgrade-secret")
+	operatorResponse := httptest.NewRecorder()
+	app.Handler().ServeHTTP(operatorResponse, operatorRequest)
+	if operatorResponse.Code != http.StatusForbidden {
+		t.Fatalf("Operator upgrade status=%d body=%s, want %d", operatorResponse.Code, operatorResponse.Body.String(), http.StatusForbidden)
 	}
 
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/agents/agent-upgrade-1/upgrade", strings.NewReader(body))
