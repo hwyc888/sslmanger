@@ -3,7 +3,8 @@
 package agent
 
 import (
-	"context"\n\t"fmt"
+	"context"
+	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
