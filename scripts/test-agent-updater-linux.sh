@@ -27,7 +27,7 @@ if id "$SERVICE_USER" >/dev/null 2>&1; then
   exit 1
 fi
 
-TEST_ROOT=$(mktemp -d /var/tmp/sslguard-agent-updater-smoke.XXXXXX)
+TEST_ROOT=$(mktemp -d /opt/sslguard-agent-updater-smoke.XXXXXX)
 DATA_DIR="$TEST_ROOT/Agent"
 BIN_DIR="$DATA_DIR/bin"
 UPDATES_DIR="$DATA_DIR/updates"
