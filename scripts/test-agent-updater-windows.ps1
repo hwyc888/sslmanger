@@ -102,7 +102,7 @@ exit $LASTEXITCODE
   if ($LASTEXITCODE -ne 0) { throw 'Failed to configure Agent SCM failure actions.' }
   & sc.exe failureflag $serviceName 1 | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'Failed to enable Agent SCM failure recovery for service exits.' }
-  $failureCommandOutput = & sc.exe failurecommand $serviceName $failureCommand 2>&1
+  $failureCommandOutput = & sc.exe failurecommand $serviceName ('"{0}"' -f $failureCommand) 2>&1
   $failureCommandExitCode = $LASTEXITCODE
   if ($failureCommandExitCode -ne 0) {
     $failureCommandOutput | ForEach-Object { Write-Host $_ }
