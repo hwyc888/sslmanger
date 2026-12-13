@@ -156,6 +156,48 @@ jobs:
 
 
 
+  pebble-acme-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.14'
+          cache: true
+
+      - name: Start Pebble with real HTTP-01 validation
+        run: |
+          docker run -d --name pebble \
+            -p 14000:14000 -p 15000:15000 \
+            --add-host=sslguard-pebble.example.test:host-gateway \
+            -e PEBBLE_VA_NOSLEEP=1 \
+            -e PEBBLE_AUTHZREUSE=0 \
+            -e PEBBLE_WFE_NONCEREJECT=0 \
+            ghcr.io/letsencrypt/pebble:latest
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --show-error --insecure https://localhost:14000/dir >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl --fail --silent --show-error --insecure https://localhost:14000/dir >/dev/null
+          docker cp pebble:/test/certs/pebble.minica.pem "$RUNNER_TEMP/pebble.minica.pem"
+          test -s "$RUNNER_TEMP/pebble.minica.pem"
+
+      - name: Exercise ACME account registration, HTTP-01 issuance, and renewal
+        env:
+          SSL_CERT_FILE: ${{ runner.temp }}/pebble.minica.pem
+          SSLGUARD_TEST_ACME_DIRECTORY_URL: https://localhost:14000/dir
+        run: go test -tags pebble_integration ./internal/acme -run TestIssueAndRenewAgainstPebble -count=1 -v
+
+      - name: Stop Pebble
+        if: always()
+        run: docker rm -f pebble 2>/dev/null || true
+
   windows-service-smoke:
     runs-on: windows-latest
     timeout-minutes: 15
@@ -277,7 +319,7 @@ jobs:
 
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test-and-build, windows-service-smoke, iis-integration-smoke, linux-server-systemd-smoke, nginx-integration-smoke, nginx-sudoers-integration-smoke]
+    needs: [test-and-build, pebble-acme-integration, windows-service-smoke, iis-integration-smoke, linux-server-systemd-smoke, nginx-integration-smoke, nginx-sudoers-integration-smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write
