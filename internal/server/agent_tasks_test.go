@@ -115,6 +115,37 @@ func TestAgentTaskQueueRequiresAdminAndMtlSForDelivery(t *testing.T) {
 	}
 }
 
+func TestServerRejectsTamperedStoredAgentTaskPayload(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "signed-task.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	app := New(store, "admin-secret", "enroll-secret", filepath.Join(dir, "enrollment.token"), nil, false, "test")
+	createdAt := time.Now().UTC()
+	task := domain.AgentTask{
+		ID: "signed-task", AgentID: "agent-1", Kind: "nginx.deploy",
+		Payload: json.RawMessage(`{"certificateId":"cert-1"}`), CreatedAt: createdAt,
+	}
+	task.Signature, err = security.SignAgentTask(app.taskSigningKey, task.ID, task.AgentID, task.Kind, task.Payload, task.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !app.verifyAgentTaskSignature(task) {
+		t.Fatal("valid Agent task signature was rejected")
+	}
+	task.Payload = json.RawMessage(`{"certificateId":"cert-2"}`)
+	if app.verifyAgentTaskSignature(task) {
+		t.Fatal("tampered Agent task payload unexpectedly verified")
+	}
+	task.Payload = json.RawMessage(`{"certificateId":"cert-1"}`)
+	task.AgentID = "agent-2"
+	if app.verifyAgentTaskSignature(task) {
+		t.Fatal("Agent task signature was accepted for a different Agent")
+	}
+}
+
 func TestScopedOperatorCanCreateAgentTasksOnlyWithinAgentScope(t *testing.T) {
 	dir := t.TempDir()
 	store, err := storage.Open(filepath.Join(dir, "scoped-agent-tasks.db"))
