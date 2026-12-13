@@ -111,20 +111,23 @@ func (s *Server) filterDomainsByAccessScope(r *http.Request, domains []domain.Do
 	return filtered, nil
 }
 
-func (s *Server) requireDomainScope(w http.ResponseWriter, r *http.Request, item domain.Domain) bool {
+func (s *Server) requireDomainIDScope(w http.ResponseWriter, r *http.Request, domainID string) bool {
 	identity, ok := requestAccessIdentity(r)
-	if !ok {
+	if !ok || (identity.Role != "admin" && identity.Scoped && (len(identity.DomainIDs) == 0 || !domainScopeAllows(identity, domainID))) {
 		s.recordAudit(r, "access.denied", r.URL.Path, "domain_scope_denied")
 		writeError(w, http.StatusForbidden, "domain_scope_denied", "access token is not scoped for this domain")
 		return false
 	}
-	if identity.Role == "admin" || !identity.Scoped {
+	return true
+}
+
+func (s *Server) requireDomainScope(w http.ResponseWriter, r *http.Request, item domain.Domain) bool {
+	if !s.requireDomainIDScope(w, r, item.ID) {
+		return false
+	}
+	identity, _ := requestAccessIdentity(r)
+	if identity.Role == "admin" || !identity.Scoped || len(identity.CertificateIDs) == 0 {
 		return true
-	}
-	if len(identity.DomainIDs) == 0 {
-		s.recordAudit(r, "access.denied", r.URL.Path, "domain_scope_denied")
-		writeError(w, http.StatusForbidden, "domain_scope_denied", "access token is not scoped for this domain")
-		return false
 	}
 	allowed, err := s.filterDomainsByAccessScope(r, []domain.Domain{item})
 	if err != nil {
