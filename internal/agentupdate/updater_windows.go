@@ -247,7 +247,7 @@ func waitForServiceState(service *mgr.Service, expected svc.State, timeout time.
 func waitForUpgradeConfirmation(dataDir string) error {
 	deadline := time.Now().Add(90 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, err := os.Lstat(pendingPath(dataDir)); errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(statePath(dataDir)); errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
 		status, err := queryAgentService()
@@ -289,9 +289,23 @@ func rollbackWindowsUpdate(dataDir, target string, mode os.FileMode, cause error
 }
 
 func confirmUpdate(dataDir string) error {
+	_, payload, err := verifyPending(dataDir)
+	if err != nil {
+		return err
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	version, err := currentBinaryVersion(filepath.Join(filepath.Dir(executable), "sslguard-agent.exe"))
+	if err != nil {
+		return err
+	}
+	if version != payload.Version {
+		return fmt.Errorf("running Agent version %s does not match pending version %s", version, payload.Version)
+	}
 	info, err := os.Lstat(statePath(dataDir))
 	if errors.Is(err, os.ErrNotExist) {
-		cleanupUpdateFiles(dataDir)
 		return nil
 	}
 	if err != nil {
@@ -305,24 +319,14 @@ func confirmUpdate(dataDir string) error {
 		return err
 	}
 	var state updateState
-	if err = json.Unmarshal(data, &state); err != nil || state.Version == "" {
+	if err = json.Unmarshal(data, &state); err != nil || state.Version != payload.Version {
 		return errors.New("Agent update confirmation state is invalid")
-	}
-	executable, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	version, err := currentBinaryVersion(filepath.Join(filepath.Dir(executable), "sslguard-agent.exe"))
-	if err != nil {
-		return err
-	}
-	if version != state.Version {
-		return fmt.Errorf("running Agent version %s does not match pending version %s", version, state.Version)
 	}
 	if err = os.Remove(statePath(dataDir)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	cleanupUpdateFiles(dataDir)
+	_ = os.Remove(previousBinaryPath(dataDir))
+	_ = os.Remove(stagedBinaryPath(dataDir))
 	return nil
 }
 
