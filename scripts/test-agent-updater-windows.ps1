@@ -92,8 +92,7 @@ try {
   $rollbackScript = Join-Path $testRoot 'scm-rollback.cmd'
   @"
 @echo off
-set "PROGRAMDATA=$testRoot"
-"$updaterPath" rollback > "$testRoot\scm-rollback.log" 2>&1
+"$updaterPath" rollback --data-dir "$dataDir" > "$testRoot\scm-rollback.log" 2>&1
 echo ExitCode=%ERRORLEVEL%>> "$testRoot\scm-rollback.log"
 exit /b %ERRORLEVEL%
 "@ | Set-Content -LiteralPath $rollbackScript -Encoding ASCII
