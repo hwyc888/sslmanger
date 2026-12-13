@@ -4,13 +4,7 @@ set -eu
 UPDATER_SOURCE="${1:-./sslguard-agent-updater}"
 SERVICE="sslguard-agent-updater-smoke.service"
 UNIT_FILE="/etc/systemd/system/$SERVICE"
-SERVICE_USER="sslguard-smoke-$$"
-TEST_ROOT=$(mktemp -d /var/tmp/sslguard-agent-updater-smoke.XXXXXX)
-DATA_DIR="$TEST_ROOT/Agent"
-BIN_DIR="$DATA_DIR/bin"
-UPDATES_DIR="$DATA_DIR/updates"
-AGENT="$BIN_DIR/sslguard-agent"
-UPDATER="$BIN_DIR/sslguard-agent-updater"
+SERVICE_USER="sslguard-smoke-$"
 
 if [ "$(id -u)" -ne 0 ]; then
   echo "Run this acceptance test as root (sudo)." >&2
@@ -32,6 +26,13 @@ if id "$SERVICE_USER" >/dev/null 2>&1; then
   echo "The temporary Agent service account already exists; refusing to reuse it." >&2
   exit 1
 fi
+
+TEST_ROOT=$(mktemp -d /var/tmp/sslguard-agent-updater-smoke.XXXXXX)
+DATA_DIR="$TEST_ROOT/Agent"
+BIN_DIR="$DATA_DIR/bin"
+UPDATES_DIR="$DATA_DIR/updates"
+AGENT="$BIN_DIR/sslguard-agent"
+UPDATER="$BIN_DIR/sslguard-agent-updater"
 
 cleanup() {
   systemctl stop "$SERVICE" >/dev/null 2>&1 || true
@@ -79,6 +80,8 @@ cat > "$UNIT_FILE" <<EOF
 [Unit]
 Description=SSLGuard Agent updater systemd rollback smoke test
 After=network.target
+StartLimitIntervalSec=30
+StartLimitBurst=10
 
 [Service]
 Type=simple
@@ -88,8 +91,6 @@ ExecStartPre=$UPDATER prepare
 ExecStart=$AGENT run --config $DATA_DIR/agent.json
 Restart=on-failure
 RestartSec=1
-StartLimitIntervalSec=30
-StartLimitBurst=10
 
 [Install]
 WantedBy=multi-user.target
