@@ -89,14 +89,22 @@ try {
     $utf8
   )
 
-  $failureCommand = '"{0}" rollback --data-dir "{1}"' -f $updaterPath, $dataDir
+  $rollbackScript = Join-Path $testRoot 'scm-rollback.cmd'
+  @"
+@echo off
+"$updaterPath" rollback --data-dir "$dataDir" > "$testRoot\scm-rollback.log" 2>&1
+echo ExitCode=%ERRORLEVEL%>> "$testRoot\scm-rollback.log"
+exit /b %ERRORLEVEL%
+"@ | Set-Content -LiteralPath $rollbackScript -Encoding ASCII
+  $windowsCommandProcessor = Join-Path $env:SystemRoot 'System32\cmd.exe'
+  $failureCommand = '"{0}" /c "{1}"' -f $windowsCommandProcessor, $rollbackScript
   & sc.exe failure $serviceName reset= 60 command= $failureCommand actions= run/1000 | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'Failed to configure Agent SCM failure actions and rollback command.' }
   & sc.exe failureflag $serviceName 1 | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'Failed to enable Agent SCM failure recovery for service exits.' }
   $configuredFailureActions = (& sc.exe qfailure $serviceName | Out-String)
   Write-Host $configuredFailureActions
-  if ($configuredFailureActions -notmatch [regex]::Escape($updaterPath)) {
+  if ($configuredFailureActions -notmatch [regex]::Escape($rollbackScript)) {
     throw "SCM rollback command was not configured as expected: $configuredFailureActions"
   }
 
@@ -106,6 +114,13 @@ try {
   }
   Stop-Process -Id $serviceProcess.ProcessId -Force
   Wait-ServiceState $serviceName 'Running' 60
+  $rollbackLog = Join-Path $testRoot 'scm-rollback.log'
+  if (-not (Test-Path -LiteralPath $rollbackLog)) {
+    & sc.exe queryex $serviceName
+    Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = (Get-Date).AddMinutes(-5) } -MaxEvents 20 -ErrorAction SilentlyContinue | Format-List TimeCreated,Id,LevelDisplayName,Message
+    throw 'SCM did not execute the configured Agent rollback command.'
+  }
+  Get-Content -LiteralPath $rollbackLog | ForEach-Object { Write-Host $_ }
   $versionOutput = (& $agentPath version | Out-String).Trim()
   if ($versionOutput -notmatch "SSLGuard Agent $oldVersion") {
     throw "Rollback did not restore Agent $oldVersion. Actual output: $versionOutput"
