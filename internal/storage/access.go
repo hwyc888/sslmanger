@@ -94,8 +94,8 @@ func (s *Store) ListAccessTokenScopes(tokenID string) ([]string, []string, []str
 	for rows.Next() {
 		var kind, id string
 		if err := rows.Scan(&kind, &id); err != nil {
-			return nil, nil, err
-		}
+			return nil, nil, nil, err
+	}
 		if kind == "agent" {
 			agents = append(agents, id)
 		} else if kind == "certificate" {
