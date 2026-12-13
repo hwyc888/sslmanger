@@ -74,6 +74,7 @@ Record provider response codes and event IDs, but redact authorization headers a
 - [ ] Manually bootstrap the staging Linux Agent to version 0.7.0 or later with the platform installer; verify the existing Agent ID, mTLS identity, server CA, and pinned task-signing key are preserved.
 - [ ] Verify the Sigstore checksum-manifest signature and build provenance for the standalone Linux Agent asset, then queue an upgrade using its manifest SHA-256.
 - [ ] Confirm the Agent reports the new version while retaining the same Agent ID, mTLS identity, server CA trust, and pinned task-signing key.
+- [ ] On a disposable Linux/systemd host, run `sudo sh scripts/test-agent-updater-linux.sh /path/to/sslguard-agent-updater`; verify the failed first start restores the previous executable and the service returns to active.
 - [ ] In staging, block control-center connectivity during the first startup of a test update and verify the systemd startup hook restores the previous executable.
 
 The Nginx integration has hosted CI coverage, including a real Nginx instance and the unprivileged Agent/sudoers/systemd path. The operator must still validate its actual host, firewall, virtual host, trust store, and service policy.

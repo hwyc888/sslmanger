@@ -53,7 +53,7 @@ jobs:
 
       - name: Validate installer scripts
         run: |
-          sh -n scripts/install-agent-linux.sh scripts/uninstall-agent-linux.sh scripts/install-server-linux.sh scripts/uninstall-server-linux.sh scripts/test-server-systemd-linux.sh scripts/test-nginx-sudoers-linux.sh
+          sh -n scripts/install-agent-linux.sh scripts/uninstall-agent-linux.sh scripts/install-server-linux.sh scripts/uninstall-server-linux.sh scripts/test-server-systemd-linux.sh scripts/test-agent-updater-linux.sh scripts/test-nginx-sudoers-linux.sh
           pwsh -NoProfile -Command '$files = @("scripts/install-agent-windows.ps1", "scripts/uninstall-agent-windows.ps1", "scripts/install-server-windows.ps1", "scripts/uninstall-server-windows.ps1", "scripts/test-server-service-windows.ps1", "scripts/test-agent-updater-windows.ps1"); foreach ($file in $files) { $tokens = $null; $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$tokens, [ref]$errors) | Out-Null; if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 } }'
 
       - name: Embed UI assets
@@ -334,6 +334,27 @@ jobs:
 
       - name: Exercise systemd service lifecycle
         run: sudo sh ./scripts/test-server-systemd-linux.sh ./dist/linux-server-smoke/sslguard-server
+
+  linux-agent-updater-systemd-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.14'
+          cache: true
+
+      - name: Build Linux Agent updater
+        run: |
+          mkdir -p dist/linux-agent-updater-smoke
+          go build -trimpath -o dist/linux-agent-updater-smoke/sslguard-agent-updater ./cmd/agent-updater
+
+      - name: Exercise systemd Agent updater rollback
+        run: sudo sh ./scripts/test-agent-updater-linux.sh ./dist/linux-agent-updater-smoke/sslguard-agent-updater
 
   nginx-integration-smoke:
     runs-on: ubuntu-latest
