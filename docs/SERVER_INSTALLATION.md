@@ -69,6 +69,10 @@ sudo sh ./uninstall-server-linux.sh --purge-data
 
 That command deletes `/var/lib/sslguard-server`, `/etc/sslguard/server.env`, and `/etc/sslguard/server`. It is destructive and cannot be undone. The `sslguard-server` user and group are preserved.
 
+## Automated service acceptance
+
+CI exercises the server installer on a real Ubuntu systemd runner. The smoke test starts the service and checks the HTTPS health endpoint, upgrades both active and inactive services, verifies that existing data and environment settings survive uninstall, reinstalls from preserved state, and finally checks the explicit data-purge path. This validates the systemd lifecycle but does not replace production-host firewall, TLS, or ACME acceptance.
+
 ## Windows
 
-The Windows server binary can still be run in the foreground with its command-line flags. A managed Windows Server service installer is not included in this increment; use the documented Linux systemd service workflow for production service supervision.
+Windows Server supports a native `SSLGuardServer` service installer and uninstaller. See [Windows Server installation](WINDOWS_SERVER_INSTALLATION.md) for service setup, upgrade, and data-preserving uninstall instructions.
