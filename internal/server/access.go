@@ -113,7 +113,25 @@ func (s *Server) filterDomainsByAccessScope(r *http.Request, domains []domain.Do
 
 func (s *Server) requireDomainScope(w http.ResponseWriter, r *http.Request, item domain.Domain) bool {
 	identity, ok := requestAccessIdentity(r)
-	if !ok || (identity.Role != "admin" && identity.Scoped && (len(identity.DomainIDs) == 0 || !domainScopeAllows(identity, item.ID))) {
+	if !ok {
+		s.recordAudit(r, "access.denied", r.URL.Path, "domain_scope_denied")
+		writeError(w, http.StatusForbidden, "domain_scope_denied", "access token is not scoped for this domain")
+		return false
+	}
+	if identity.Role == "admin" || !identity.Scoped {
+		return true
+	}
+	if len(identity.DomainIDs) == 0 {
+		s.recordAudit(r, "access.denied", r.URL.Path, "domain_scope_denied")
+		writeError(w, http.StatusForbidden, "domain_scope_denied", "access token is not scoped for this domain")
+		return false
+	}
+	allowed, err := s.filterDomainsByAccessScope(r, []domain.Domain{item})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return false
+	}
+	if len(allowed) == 0 {
 		s.recordAudit(r, "access.denied", r.URL.Path, "domain_scope_denied")
 		writeError(w, http.StatusForbidden, "domain_scope_denied", "access token is not scoped for this domain")
 		return false
