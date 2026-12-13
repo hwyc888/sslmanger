@@ -38,10 +38,11 @@ import (
 )
 
 type Service struct {
-	store      *storage.Store
-	vault      *security.Vault
-	http01Port int
-	issueMu    sync.Mutex
+	store                *storage.Store
+	vault                *security.Vault
+	http01Port           int
+	directoryURLOverride string
+	issueMu              sync.Mutex
 }
 
 type IssueRequest struct {
@@ -231,9 +232,12 @@ func (s *Service) issue(ctx context.Context, req IssueRequest, existing *domain.
 	if caCode == "" {
 		caCode = lego.CodeLetsEncrypt
 	}
-	caURL, err := lego.GetDirectoryURL(caCode)
-	if err != nil {
-		return domain.ManagedCertificate{}, err
+	caURL := s.directoryURLOverride
+	if caURL == "" {
+		caURL, err = lego.GetDirectoryURL(caCode)
+		if err != nil {
+			return domain.ManagedCertificate{}, err
+		}
 	}
 	parsedCA, err := url.Parse(caURL)
 	if err != nil || parsedCA.Scheme != "https" || parsedCA.Host == "" {
