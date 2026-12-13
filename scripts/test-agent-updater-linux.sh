@@ -4,7 +4,7 @@ set -eu
 UPDATER_SOURCE="${1:-./sslguard-agent-updater}"
 SERVICE="sslguard-agent-updater-smoke.service"
 UNIT_FILE="/etc/systemd/system/$SERVICE"
-SERVICE_USER="sslguard-smoke-$"
+SERVICE_USER="sslguard-smoke-$(date +%s)-$(od -An -N2 -tu2 /dev/urandom | tr -d ' ')"
 
 if [ "$(id -u)" -ne 0 ]; then
   echo "Run this acceptance test as root (sudo)." >&2
@@ -28,7 +28,6 @@ if id "$SERVICE_USER" >/dev/null 2>&1; then
 fi
 
 TEST_ROOT=$(mktemp -d /opt/sslguard-agent-updater-smoke.XXXXXX)
-chown "$SERVICE_USER:$SERVICE_USER" "$TEST_ROOT"
 DATA_DIR="$TEST_ROOT/Agent"
 BIN_DIR="$DATA_DIR/bin"
 UPDATES_DIR="$DATA_DIR/updates"
@@ -47,6 +46,7 @@ cleanup() {
 trap cleanup EXIT HUP INT TERM
 
 useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$SERVICE_USER"
+chown "$SERVICE_USER:$SERVICE_USER" "$TEST_ROOT"
 install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 "$DATA_DIR" "$UPDATES_DIR"
 install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0755 "$BIN_DIR"
 install -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0755 "$UPDATER_SOURCE" "$UPDATER"
