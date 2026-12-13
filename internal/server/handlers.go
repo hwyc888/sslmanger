@@ -86,6 +86,7 @@ func (s *Server) handleCreateDomain(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleProbeDomain(w http.ResponseWriter, r *http.Request) {
+	if !s.requireDomainIDScope(w, r, r.PathValue("id")) { return }
 	d, err := s.store.GetDomain(r.PathValue("id"))
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
