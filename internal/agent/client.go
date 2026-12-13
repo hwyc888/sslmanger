@@ -191,6 +191,9 @@ func Run(ctx context.Context, configPath string) error {
 	dataDir := filepath.Dir(cfg.CertFile)
 	pendingUpgrade := agentupdate.HasPending(dataDir)
 	pendingNeedsConfirmation := agentupdate.NeedsConfirmation(dataDir)
+	if pendingNeedsConfirmation && !pendingUpgrade {
+		return errors.New("Agent update rollback state exists without pending task metadata")
+	}
 	if pendingUpgrade {
 		if _, _, err := agentupdate.PendingTask(dataDir); err != nil {
 			if !agentupdate.NeedsConfirmation(dataDir) {
