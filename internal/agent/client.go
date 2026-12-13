@@ -23,10 +23,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hwyc888/sslmanger/internal/agentupdate"
 	"github.com/hwyc888/sslmanger/internal/security"
 )
 
-const Version = "0.6.0"
+var Version = "0.6.0"
+
+var errAgentUpgradeRestart = errors.New("Agent upgrade staged; restarting service")
 
 type Config struct {
 	ServerURL    string `json:"serverUrl"`
@@ -185,6 +188,12 @@ func Run(ctx context.Context, configPath string) error {
 		return err
 	}
 	client := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, Certificates: []tls.Certificate{pair}}}}
+	dataDir := filepath.Dir(cfg.CertFile)
+	pendingUpgrade := agentupdate.HasPending(dataDir)
+	startupDeadline := time.Time{}
+	if pendingUpgrade {
+		startupDeadline = time.Now().Add(90 * time.Second)
+	}
 	heartbeatTicker := time.NewTicker(30 * time.Second)
 	defer heartbeatTicker.Stop()
 	pollTicker := time.NewTicker(15 * time.Second)
@@ -192,6 +201,9 @@ func Run(ctx context.Context, configPath string) error {
 	backoff := 2 * time.Second
 	for {
 		if err := heartbeat(ctx, client, cfg); err != nil {
+			if pendingUpgrade && time.Now().After(startupDeadline) {
+				return fmt.Errorf("updated Agent did not reconnect within 90 seconds: %w", err)
+			}
 			slog.Warn("agent heartbeat failed; will retry", "error", err, "retryIn", backoff)
 			if !wait(ctx, backoff) {
 				return nil
@@ -200,6 +212,12 @@ func Run(ctx context.Context, configPath string) error {
 			continue
 		}
 		if err := poll(ctx, client, &cfg, configPath); err != nil {
+			if errors.Is(err, errAgentUpgradeRestart) {
+				return err
+			}
+			if pendingUpgrade && time.Now().After(startupDeadline) {
+				return fmt.Errorf("updated Agent did not complete its first task poll within 90 seconds: %w", err)
+			}
 			slog.Warn("agent task poll failed; will retry", "error", err, "retryIn", backoff)
 			if !wait(ctx, backoff) {
 				return nil
@@ -207,8 +225,12 @@ func Run(ctx context.Context, configPath string) error {
 			backoff = nextBackoff(backoff)
 			continue
 		}
-		backoff = 2 * time.Second
 		break
+	}
+	if pendingUpgrade {
+		if err := agentupdate.Confirm(dataDir); err != nil {
+			return fmt.Errorf("confirm Agent upgrade: %w", err)
+		}
 	}
 	for {
 		select {
@@ -219,7 +241,9 @@ func Run(ctx context.Context, configPath string) error {
 				slog.Warn("agent heartbeat failed", "error", err)
 			}
 		case <-pollTicker.C:
-			if err := poll(ctx, client, &cfg, configPath); err != nil {
+			if err := poll(ctx, client, &cfg, configPath); errors.Is(err, errAgentUpgradeRestart) {
+				return err
+			} else if err != nil {
 				slog.Warn("agent task poll failed", "error", err)
 			}
 		}
@@ -266,6 +290,23 @@ func poll(ctx context.Context, client *http.Client, cfg *Config, configPath stri
 	}
 	for _, task := range response.Tasks {
 		status, result, taskErr := executeTask(ctx, client, *cfg, task)
+		upgradeRestart := false
+		if task.Kind == "agent.upgrade" && taskErr == nil {
+			var updateResult struct {
+				Status string `json:"status"`
+			}
+			if err := json.Unmarshal(result, &updateResult); err != nil {
+				status, taskErr = "failed", fmt.Errorf("decode Agent upgrade result: %w", err)
+			} else if updateResult.Status == "verified" {
+				if err := agentupdate.Launch(filepath.Dir(cfg.CertFile)); err != nil {
+					status, taskErr = "failed", fmt.Errorf("launch Agent updater: %w", err)
+				} else {
+					upgradeRestart = true
+				}
+			} else if updateResult.Status != "already_installed" {
+				status, taskErr = "failed", errors.New("Agent updater returned an unexpected verification status")
+			}
+		}
 		completion := map[string]any{"leaseToken": task.LeaseToken, "status": status}
 		if len(result) > 0 {
 			completion["result"] = result
@@ -279,7 +320,14 @@ func poll(ctx context.Context, client *http.Client, cfg *Config, configPath stri
 		}
 		target := cfg.ServerURL + "/api/v1/agent/tasks/" + url.PathEscape(task.ID) + "/complete"
 		if err := postJSON(ctx, client, target, completion, nil); err != nil {
+			if upgradeRestart {
+				slog.Warn("Agent upgrade staged but task acknowledgement failed; restarting so the new Agent can reconcile", "error", err)
+				return errAgentUpgradeRestart
+			}
 			return fmt.Errorf("acknowledge task %s: %w", task.ID, err)
+		}
+		if upgradeRestart {
+			return errAgentUpgradeRestart
 		}
 	}
 	return nil
@@ -317,6 +365,15 @@ func executeTask(ctx context.Context, client *http.Client, cfg Config, task agen
 			return "failed", nil, err
 		}
 		result, err := deployNginx(ctx, payload, bundle)
+		if err != nil {
+			return "failed", nil, err
+		}
+		return "succeeded", result, nil
+	case "agent.upgrade":
+		result, err := agentupdate.Prepare(ctx, filepath.Dir(cfg.CertFile), Version, agentupdate.SignedTask{
+			ID: task.ID, AgentID: task.AgentID, Kind: task.Kind, Payload: task.Payload,
+			CreatedAt: task.CreatedAt, Signature: task.Signature,
+		})
 		if err != nil {
 			return "failed", nil, err
 		}
