@@ -95,6 +95,30 @@ func TestVerifyPendingBindsUpgradeToAgentAndPayload(t *testing.T) {
 	}
 }
 
+func TestRefreshPendingLeasePreservesSignedUpgradeEnvelope(t *testing.T) {
+	dataDir := t.TempDir()
+	privateKey, err := security.GenerateAgentTaskSigningKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeAgentUpdateConfig(t, dataDir, "agent-1", privateKey)
+	task := makeSignedUpgradeTask(t, privateKey, "agent-1", "0.7.0", strings.Repeat("d", 64))
+	if err := os.MkdirAll(filepath.Join(dataDir, "updates"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writePendingTask(t, dataDir, task)
+	if err := RefreshPendingLease(dataDir, task.ID, "lease-refreshed"); err != nil {
+		t.Fatal(err)
+	}
+	refreshed, _, err := PendingTask(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refreshed.LeaseToken != "lease-refreshed" || refreshed.Signature != task.Signature {
+		t.Fatalf("pending task lease refresh changed signed fields: %#v", refreshed)
+	}
+}
+
 func TestReleaseRedirectAllowsOnlyTrustedHTTPSHosts(t *testing.T) {
 	allowed := []string{
 		"https://github.com/hwyc888/sslmanger/releases/download/v0.7.0/asset",
