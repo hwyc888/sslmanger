@@ -312,7 +312,10 @@ func downloadReleaseAgent(ctx context.Context, version, expectedSHA256, destinat
 		assetName += ".exe"
 	}
 	downloadURL := "https://github.com/" + releaseRepository + "/releases/download/v" + version + "/" + assetName
-	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+	transport := &http.Transport{
+		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+		DisableCompression: true,
+	}
 	client := &http.Client{
 		Timeout: 3 * time.Minute,
 		Transport: transport,
