@@ -29,7 +29,7 @@ if systemctl cat "$SERVICE" >/dev/null 2>&1; then
 fi
 
 cleanup() {
-  sh sh "$UNINSTALL_SCRIPT" --purge-data >/dev/null 2>&1 || true
+  sh "$UNINSTALL_SCRIPT" --purge-data >/dev/null 2>&1 || true
 }
 trap cleanup EXIT HUP INT TERM
 
