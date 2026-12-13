@@ -117,8 +117,6 @@ exit $LASTEXITCODE
   Wait-ServiceState $serviceName 'Running' 60
 
   $versionOutput = (& $agentPath version | Out-String).Trim()
-
-  $versionOutput = (& $agentPath version | Out-String).Trim()
   if ($versionOutput -notmatch "SSLGuard Agent $oldVersion") {
     throw "Rollback did not restore Agent $oldVersion. Actual output: $versionOutput"
   }
