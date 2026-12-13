@@ -154,9 +154,15 @@ func agentTaskSigningMessage(taskID, agentID, kind string, payload []byte, creat
 	if len(payload) == 0 || !json.Valid(payload) {
 		return nil, errors.New("Agent task payload must be valid JSON")
 	}
+	var canonicalPayload bytes.Buffer
+	encoder := json.NewEncoder(&canonicalPayload)
+	if err := encoder.Encode(json.RawMessage(payload)); err != nil {
+		return nil, fmt.Errorf("canonicalize Agent task payload: %w", err)
+	}
+	canonicalBytes := bytes.TrimSuffix(canonicalPayload.Bytes(), []byte("\n"))
 	envelope := agentTaskSigningEnvelope{
 		Version: 1, TaskID: taskID, AgentID: agentID, Kind: kind,
-		Payload: base64.RawURLEncoding.EncodeToString(payload),
+		Payload: base64.RawURLEncoding.EncodeToString(canonicalBytes),
 		CreatedAt: createdAt.UTC().Format(time.RFC3339Nano),
 	}
 	return json.Marshal(envelope)
