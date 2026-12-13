@@ -22,6 +22,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/hwyc888/sslmanger/internal/security"
 )
 
 const Version = "0.6.0"
@@ -33,13 +35,17 @@ type Config struct {
 	CertFile     string `json:"certFile"`
 	KeyFile      string `json:"keyFile"`
 	ServerCAFile string `json:"serverCaFile,omitempty"`
+	TaskSigningPublicKey string `json:"taskSigningPublicKey,omitempty"`
 }
 
 
 type agentTask struct {
 	ID         string          `json:"id"`
+	AgentID    string          `json:"agentId"`
 	Kind       string          `json:"kind"`
 	Payload    json.RawMessage `json:"payload"`
+	CreatedAt  time.Time       `json:"createdAt"`
+	Signature  string          `json:"signature"`
 	Attempts   int             `json:"attempts"`
 	LeaseToken string          `json:"leaseToken"`
 }
@@ -67,7 +73,8 @@ type iisDeployPayload struct {
 }
 
 type taskPollResponse struct {
-	Tasks []agentTask `json:"tasks"`
+	Tasks                []agentTask `json:"tasks"`
+	TaskSigningPublicKey string      `json:"taskSigningPublicKey"`
 }
 
 type enrollResponse struct {
@@ -192,7 +199,7 @@ func Run(ctx context.Context, configPath string) error {
 			backoff = nextBackoff(backoff)
 			continue
 		}
-		if err := poll(ctx, client, cfg); err != nil {
+		if err := poll(ctx, client, &cfg, configPath); err != nil {
 			slog.Warn("agent task poll failed; will retry", "error", err, "retryIn", backoff)
 			if !wait(ctx, backoff) {
 				return nil
@@ -212,7 +219,7 @@ func Run(ctx context.Context, configPath string) error {
 				slog.Warn("agent heartbeat failed", "error", err)
 			}
 		case <-pollTicker.C:
-			if err := poll(ctx, client, cfg); err != nil {
+			if err := poll(ctx, client, &cfg, configPath); err != nil {
 				slog.Warn("agent task poll failed", "error", err)
 			}
 		}
@@ -223,13 +230,40 @@ func heartbeat(ctx context.Context, client *http.Client, cfg Config) error {
 	return postJSON(ctx, client, cfg.ServerURL+"/api/v1/agent/heartbeat", map[string]string{"version": Version}, nil)
 }
 
-func poll(ctx context.Context, client *http.Client, cfg Config) error {
+func poll(ctx context.Context, client *http.Client, cfg *Config, configPath string) error {
+	if cfg == nil {
+		return errors.New("Agent configuration is required")
+	}
 	var response taskPollResponse
 	if err := postJSON(ctx, client, cfg.ServerURL+"/api/v1/agent/tasks/poll", map[string]string{}, &response); err != nil {
 		return err
 	}
+	serverPublicKey, err := security.DecodeAgentTaskSigningPublicKey(response.TaskSigningPublicKey)
+	if err != nil {
+		return fmt.Errorf("control center did not provide a valid Agent task signing key: %w", err)
+	}
+	if cfg.TaskSigningPublicKey == "" {
+		cfg.TaskSigningPublicKey = response.TaskSigningPublicKey
+		if configPath != "" {
+			configBytes, marshalErr := json.MarshalIndent(cfg, "", "  ")
+			if marshalErr != nil {
+				return marshalErr
+			}
+			if writeErr := writeSecure(configPath, configBytes, 0600); writeErr != nil {
+				return fmt.Errorf("persist Agent task signing key pin: %w", writeErr)
+			}
+		}
+	} else {
+		pinnedPublicKey, decodeErr := security.DecodeAgentTaskSigningPublicKey(cfg.TaskSigningPublicKey)
+		if decodeErr != nil {
+			return fmt.Errorf("decode pinned Agent task signing key: %w", decodeErr)
+		}
+		if !bytes.Equal(pinnedPublicKey, serverPublicKey) {
+			return errors.New("control center Agent task signing key changed; refusing to execute tasks")
+		}
+	}
 	for _, task := range response.Tasks {
-		status, result, taskErr := executeTask(ctx, client, cfg, task)
+		status, result, taskErr := executeTask(ctx, client, *cfg, task)
 		completion := map[string]any{"leaseToken": task.LeaseToken, "status": status}
 		if len(result) > 0 {
 			completion["result"] = result
@@ -250,6 +284,16 @@ func poll(ctx context.Context, client *http.Client, cfg Config) error {
 }
 
 func executeTask(ctx context.Context, client *http.Client, cfg Config, task agentTask) (string, json.RawMessage, error) {
+	if task.AgentID != cfg.AgentID {
+		return "failed", nil, errors.New("Agent task is addressed to a different Agent")
+	}
+	publicKey, err := security.DecodeAgentTaskSigningPublicKey(cfg.TaskSigningPublicKey)
+	if err != nil {
+		return "failed", nil, fmt.Errorf("decode pinned Agent task signing key: %w", err)
+	}
+	if !security.VerifyAgentTaskSignature(publicKey, task.ID, task.AgentID, task.Kind, task.Payload, task.CreatedAt, task.Signature) {
+		return "failed", nil, errors.New("Agent task signature verification failed")
+	}
 	switch task.Kind {
 	case "agent.ping":
 		result, err := json.Marshal(map[string]any{
