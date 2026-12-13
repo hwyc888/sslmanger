@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -40,21 +41,6 @@ func TestDeployNginxThroughRestrictedSudoers(t *testing.T) {
 	const hostname = "sslguard.example.test"
 	const port = 18444
 	bundle, caPEM := newTrustedNginxBundle(t, hostname)
-	caPath := filepath.Join(t.TempDir(), "sslguard-integration-ca.pem")
-	if err := os.WriteFile(caPath, caPEM, 0644); err != nil {
-		t.Fatal(err)
-	}
-	oldCAPath, hadOldCA := os.LookupEnv("SSL_CERT_FILE")
-	if err := os.Setenv("SSL_CERT_FILE", caPath); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if hadOldCA {
-			_ = os.Setenv("SSL_CERT_FILE", oldCAPath)
-		} else {
-			_ = os.Unsetenv("SSL_CERT_FILE")
-		}
-	}()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
@@ -93,7 +79,7 @@ func TestDeployNginxThroughRestrictedSudoers(t *testing.T) {
 	// A different, untrusted issuer passes nginx -t but must fail live TLS
 	// verification. The real sudoers/systemd reload path must restore the
 	// previous certificate and key, then reload the working configuration.
-	untrustedBundle, _ := newTrustedNginxBundle(t, hostname)
+	untrustedBundle, _ := newUntrustedNginxBundle(t, hostname)
 	if _, err := deployNginx(ctx, payload, untrustedBundle); err == nil {
 		t.Fatal("expected TLS trust verification to reject the untrusted replacement certificate")
 	}
@@ -137,6 +123,48 @@ func TestDeployNginxThroughRestrictedSudoers(t *testing.T) {
 
 func newTrustedNginxBundle(t *testing.T, hostname string) (certificateBundle, []byte) {
 	t.Helper()
+	caPath := os.Getenv("SSLGUARD_TEST_CA_CERT")
+	keyPath := os.Getenv("SSLGUARD_TEST_CA_KEY")
+	if caPath == "" || keyPath == "" {
+		t.Fatal("SSLGUARD_TEST_CA_CERT and SSLGUARD_TEST_CA_KEY must be set by the integration harness")
+	}
+	caPEM, err := os.ReadFile(caPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caBlock, _ := pem.Decode(caPEM)
+	if caBlock == nil || caBlock.Type != "CERTIFICATE" {
+		t.Fatal("integration CA certificate PEM is invalid")
+	}
+	caCertificate, err := x509.ParseCertificate(caBlock.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPEM, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyBlock, _ := pem.Decode(keyPEM)
+	if keyBlock == nil {
+		t.Fatal("integration CA private key PEM is invalid")
+	}
+	var parsedKey any
+	parsedKey, err = x509.ParsePKCS8PrivateKey(keyBlock.Bytes)
+	if err != nil {
+		parsedKey, err = x509.ParsePKCS1PrivateKey(keyBlock.Bytes)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	caKey, ok := parsedKey.(crypto.Signer)
+	if !ok {
+		t.Fatal("integration CA private key does not implement crypto.Signer")
+	}
+	return newNginxBundleSignedBy(t, hostname, caCertificate, caKey, caPEM), caPEM
+}
+
+func newUntrustedNginxBundle(t *testing.T, hostname string) (certificateBundle, []byte) {
+	t.Helper()
 	now := time.Now().UTC()
 	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -147,8 +175,8 @@ func newTrustedNginxBundle(t *testing.T, hostname string) (certificateBundle, []
 		t.Fatal(err)
 	}
 	caTemplate := &x509.Certificate{
-		SerialNumber: caSerial,
-		Subject: pkix.Name{CommonName: "SSLGuard Nginx Integration CA"},
+		SerialNumber: caSerial.Add(caSerial, big.NewInt(1)),
+		Subject: pkix.Name{CommonName: "Untrusted SSLGuard Integration CA"},
 		NotBefore: now.Add(-time.Hour),
 		NotAfter: now.Add(48 * time.Hour),
 		IsCA: true,
@@ -163,7 +191,13 @@ func newTrustedNginxBundle(t *testing.T, hostname string) (certificateBundle, []
 	if err != nil {
 		t.Fatal(err)
 	}
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
+	return newNginxBundleSignedBy(t, hostname, caCertificate, caKey, caPEM), caPEM
+}
 
+func newNginxBundleSignedBy(t *testing.T, hostname string, caCertificate *x509.Certificate, caKey crypto.Signer, caPEM []byte) certificateBundle {
+	t.Helper()
+	now := time.Now().UTC()
 	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +207,7 @@ func newTrustedNginxBundle(t *testing.T, hostname string) (certificateBundle, []
 		t.Fatal(err)
 	}
 	leafTemplate := &x509.Certificate{
-		SerialNumber: leafSerial,
+		SerialNumber: leafSerial.Add(leafSerial, big.NewInt(1)),
 		Subject: pkix.Name{CommonName: hostname},
 		DNSNames: []string{hostname},
 		NotBefore: now.Add(-time.Hour),
@@ -187,7 +221,6 @@ func newTrustedNginxBundle(t *testing.T, hostname string) (certificateBundle, []
 		t.Fatal(err)
 	}
 	leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER})
-	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
 	keyDER, err := x509.MarshalPKCS8PrivateKey(leafKey)
 	if err != nil {
 		t.Fatal(err)
@@ -198,6 +231,5 @@ func newTrustedNginxBundle(t *testing.T, hostname string) (certificateBundle, []
 		CertificatePEM: string(append(leafPEM, caPEM...)),
 		PrivateKeyPEM: string(keyPEM),
 		FingerprintSHA256: strings.ToUpper(hex.EncodeToString(fingerprint[:])),
-	}, caPEM
+	}
 }
-
