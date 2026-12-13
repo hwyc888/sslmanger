@@ -85,58 +85,58 @@ func replaceFile(source, destination string) error {
 }
 
 func applyUpdate(dataDir string) error {
-	_, payload, err := verifyPending(dataDir)
-	if err != nil {
-		return err
-	}
-	staged := stagedBinaryPath(dataDir)
-	if err = verifyAgentBinary(staged, payload.Version, payload.SHA256); err != nil {
-		return err
-	}
-	executable, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	target := filepath.Join(filepath.Dir(executable), "sslguard-agent.exe")
-	targetInfo, err := os.Lstat(target)
-	if err != nil {
-		return err
-	}
-	if targetInfo.Mode()&os.ModeSymlink != 0 || !targetInfo.Mode().IsRegular() {
-		return errors.New("refusing to replace a non-regular Agent executable")
-	}
-	currentVersion, err := currentBinaryVersion(target)
-	if err != nil {
-		return err
-	}
-	currentParts, currentOK := parseVersion(currentVersion)
-	targetParts, targetOK := parseVersion(payload.Version)
-	if !currentOK || !targetOK || compareVersion(targetParts, currentParts) <= 0 {
-		return errors.New("Agent update is not newer than the installed binary")
-	}
-	if _, err := os.Lstat(statePath(dataDir)); err == nil {
-		return errors.New("an Agent update is already being applied")
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err = waitForAgentServiceStopped(30 * time.Second); err != nil {
+	if err := waitForAgentServiceStopped(30 * time.Second); err != nil {
 		if stopErr := stopAgentService(); stopErr != nil {
 			return fmt.Errorf("wait for Agent service to stop: %w; force stop: %v", err, stopErr)
 		}
 	}
+	executable, err := os.Executable()
+	if err != nil {
+		return restartExistingAgent(dataDir, err)
+	}
+	target := filepath.Join(filepath.Dir(executable), "sslguard-agent.exe")
+	if _, err := os.Lstat(statePath(dataDir)); err == nil {
+		if restoreErr := copyFileAtomic(previousBinaryPath(dataDir), target, 0755); restoreErr != nil {
+			return fmt.Errorf("recover interrupted Agent update: %w", restoreErr)
+		}
+		cleanupUpdateFiles(dataDir)
+		return startAgentService()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return restartExistingAgent(dataDir, err)
+	}
+	_, payload, err := verifyPending(dataDir)
+	if err != nil {
+		return restartExistingAgent(dataDir, err)
+	}
+	staged := stagedBinaryPath(dataDir)
+	if err = verifyAgentBinary(staged, payload.Version, payload.SHA256); err != nil {
+		return restartExistingAgent(dataDir, err)
+	}
+	targetInfo, err := os.Lstat(target)
+	if err != nil {
+		return restartExistingAgent(dataDir, err)
+	}
+	if targetInfo.Mode()&os.ModeSymlink != 0 || !targetInfo.Mode().IsRegular() {
+		return restartExistingAgent(dataDir, errors.New("refusing to replace a non-regular Agent executable"))
+	}
+	currentVersion, err := currentBinaryVersion(target)
+	if err != nil {
+		return restartExistingAgent(dataDir, err)
+	}
+	currentParts, currentOK := parseVersion(currentVersion)
+	targetParts, targetOK := parseVersion(payload.Version)
+	if !currentOK || !targetOK || compareVersion(targetParts, currentParts) <= 0 {
+		return restartExistingAgent(dataDir, errors.New("Agent update is not newer than the installed binary"))
+	}
 	if err = copyFileAtomic(target, previousBinaryPath(dataDir), targetInfo.Mode().Perm()); err != nil {
-		return fmt.Errorf("backup current Agent binary: %w", err)
+		return restartExistingAgent(dataDir, fmt.Errorf("backup current Agent binary: %w", err))
 	}
 	if err = writeJSONAtomic(statePath(dataDir), updateState{Version: payload.Version}, 0600); err != nil {
 		_ = os.Remove(previousBinaryPath(dataDir))
-		return err
-	}
-	if err = stopAgentService(); err != nil {
-		cleanupUpdateFiles(dataDir)
-		return err
+		return restartExistingAgent(dataDir, err)
 	}
 	if err = replaceStagedBinary(staged, target); err != nil {
-		return rollbackWindowsUpdate(dataDir, target, targetInfo.Mode().Perm(), err)
+		return restartExistingAgent(dataDir, err)
 	}
 	if err = verifyAgentBinary(target, payload.Version, payload.SHA256); err != nil {
 		return rollbackWindowsUpdate(dataDir, target, targetInfo.Mode().Perm(), err)
@@ -148,6 +148,14 @@ func applyUpdate(dataDir string) error {
 		return rollbackWindowsUpdate(dataDir, target, targetInfo.Mode().Perm(), err)
 	}
 	return nil
+}
+
+func restartExistingAgent(dataDir string, cause error) error {
+	cleanupUpdateFiles(dataDir)
+	if err := startAgentService(); err != nil {
+		return errors.Join(cause, fmt.Errorf("restart existing Agent after update failure: %w", err))
+	}
+	return cause
 }
 
 func replaceStagedBinary(staged, target string) error {
