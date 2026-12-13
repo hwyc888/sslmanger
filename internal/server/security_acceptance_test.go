@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hwyc888/sslmanger/internal/domain"
+	"github.com/hwyc888/sslmanger/internal/notifications"
 	"github.com/hwyc888/sslmanger/internal/security"
 	"github.com/hwyc888/sslmanger/internal/storage"
 )
@@ -238,5 +239,67 @@ func TestSecurityAcceptanceHeadersOnAuthorizedAndUnauthorizedResponses(t *testin
 				t.Errorf("%s header=%q, want %q on %s", key, got, want, test.path)
 			}
 		}
+	}
+}
+ 
+func TestSecurityAcceptanceSensitiveAdministrativeReadsAreAudited(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "admin-reads.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	app := New(store, "bootstrap-secret", "enrollment-secret", filepath.Join(dir, "enrollment.token"), nil, false, "test")
+	app.SetNotificationService(notifications.New(store, nil))
+	request := func(path string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer bootstrap-secret")
+		res := httptest.NewRecorder()
+		app.Handler().ServeHTTP(res, req)
+		return res
+	}
+
+	for _, path := range []string{
+		"/api/v1/access-tokens",
+		"/api/v1/approvals",
+		"/api/v1/notifications/settings",
+		"/api/v1/audit-logs",
+	} {
+		if res := request(path); res.Code != http.StatusOK {
+			t.Fatalf("GET %s status=%d body=%s", path, res.Code, res.Body.String())
+		}
+	}
+
+	logs, err := store.ListAuditLogs(100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"access_token.list":          "access-tokens",
+		"approval.list":              "approvals",
+		"notification.settings.read": "notification-settings",
+		"audit_log.read":             "audit-logs",
+	}
+	for _, item := range logs {
+		resource, ok := want[item.Action]
+		if !ok {
+			continue
+		}
+		if item.Actor != "bootstrap-admin" || item.Resource != resource || item.Result != "success" {
+			t.Errorf("unexpected audit entry for %s: actor=%q resource=%q result=%q", item.Action, item.Actor, item.Resource, item.Result)
+		}
+		delete(want, item.Action)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing sensitive-read audit events: %v", want)
+	}
+	encoded, err := json.Marshal(logs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "bootstrap-secret") {
+		t.Fatal("administrative read audit records exposed the bearer token")
 	}
 }
