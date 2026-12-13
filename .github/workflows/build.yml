@@ -28,7 +28,7 @@ jobs:
             fi
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="0.6.0"
+            VERSION="0.7.0"
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
