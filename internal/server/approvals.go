@@ -85,10 +85,6 @@ func (s *Server) handleApproveApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "approval_encryption_unavailable", "approval Vault encryption is not initialized")
 		return
 	}
-	if s.acmeService == nil {
-		writeError(w, http.StatusServiceUnavailable, "approval_execution_unavailable", "certificate service is not initialized")
-		return
-	}
 	claimed, err := s.store.ClaimApprovalRequest(id, s.auditActor(r), now)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "approval_claim_failed", err.Error())
