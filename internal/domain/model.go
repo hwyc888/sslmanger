@@ -61,6 +61,7 @@ type AgentTask struct {
 	AgentID        string          `json:"agentId"`
 	Kind           string          `json:"kind"`
 	Payload        json.RawMessage `json:"payload"`
+	Signature      string          `json:"-"`
 	Status         string          `json:"status"`
 	Attempts       int             `json:"attempts"`
 	MaxAttempts    int             `json:"maxAttempts"`
