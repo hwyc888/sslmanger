@@ -23,8 +23,10 @@ if ! command -v systemctl >/dev/null 2>&1 || ! systemctl show --property=Version
   echo "A running systemd system manager is required." >&2
   exit 1
 fi
-if systemctl cat "$SERVICE" >/dev/null 2>&1; then
-  echo "$SERVICE already exists; refusing to alter an unrelated service." >&2
+if systemctl cat "$SERVICE" >/dev/null 2>&1 ||
+  [ -e "$DATA_DIR" ] || [ -e "$ENV_FILE" ] || [ -e /etc/sslguard/server ] ||
+  [ -e /usr/local/bin/sslguard-server ]; then
+  echo "Existing SSLGuard Server service or state detected; refusing to alter it." >&2
   exit 1
 fi
 
