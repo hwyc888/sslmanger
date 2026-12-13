@@ -179,9 +179,32 @@ jobs:
         shell: pwsh
         run: .\scripts\test-server-service-windows.ps1 -BinaryPath .\dist\windows-service-smoke\sslguard-server.exe
 
+
+
+  nginx-integration-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.14'
+          cache: true
+
+      - name: Install Nginx
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nginx
+
+      - name: Exercise real Nginx configuration, reload, and TLS verification
+        run: go test -tags nginx_integration ./internal/agent -run TestDeployNginxWithRealNginx -count=1 -v
+
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test-and-build, windows-service-smoke]
+    needs: [test-and-build, windows-service-smoke, nginx-integration-smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -251,7 +274,6 @@ jobs:
             for (const run of completed) {
               if (keep.has(run.id)) continue;
               try {
-                // Recheck immediately before deletion; never delete active runs.
                 const latest = await github.rest.actions.getWorkflowRun({
                   owner, repo, run_id: run.id
                 });
