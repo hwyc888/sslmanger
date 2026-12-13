@@ -190,8 +190,14 @@ func Run(ctx context.Context, configPath string) error {
 	client := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, Certificates: []tls.Certificate{pair}}}}
 	dataDir := filepath.Dir(cfg.CertFile)
 	pendingUpgrade := agentupdate.HasPending(dataDir)
-	startupDeadline := time.Time{}
+	pendingNeedsConfirmation := agentupdate.NeedsConfirmation(dataDir)
 	if pendingUpgrade {
+		if _, _, err := agentupdate.PendingTask(dataDir); err != nil {
+			return fmt.Errorf("validate pending Agent upgrade: %w", err)
+		}
+	}
+	startupDeadline := time.Time{}
+	if pendingNeedsConfirmation {
 		startupDeadline = time.Now().Add(90 * time.Second)
 	}
 	heartbeatTicker := time.NewTicker(30 * time.Second)
@@ -228,8 +234,11 @@ func Run(ctx context.Context, configPath string) error {
 		break
 	}
 	if pendingUpgrade {
-		if err := agentupdate.Confirm(dataDir); err != nil {
-			return fmt.Errorf("confirm Agent upgrade: %w", err)
+		if err := reconcilePendingUpgrade(ctx, client, cfg, dataDir); err != nil {
+			if agentupdate.NeedsConfirmation(dataDir) {
+				return fmt.Errorf("confirm Agent upgrade: %w", err)
+			}
+			slog.Warn("Agent upgrade acknowledgement will be retried", "error", err)
 		}
 	}
 	for {
@@ -245,6 +254,13 @@ func Run(ctx context.Context, configPath string) error {
 				return err
 			} else if err != nil {
 				slog.Warn("agent task poll failed", "error", err)
+			} else if agentupdate.HasPending(dataDir) {
+				if err := reconcilePendingUpgrade(ctx, client, cfg, dataDir); err != nil {
+					if agentupdate.NeedsConfirmation(dataDir) {
+						return fmt.Errorf("confirm Agent upgrade: %w", err)
+					}
+					slog.Warn("Agent upgrade acknowledgement will be retried", "error", err)
+				}
 			}
 		}
 	}
@@ -291,6 +307,7 @@ func poll(ctx context.Context, client *http.Client, cfg *Config, configPath stri
 	for _, task := range response.Tasks {
 		status, result, taskErr := executeTask(ctx, client, *cfg, task)
 		upgradeRestart := false
+		updateAlreadyInstalled := false
 		if task.Kind == "agent.upgrade" && taskErr == nil {
 			var updateResult struct {
 				Status string `json:"status"`
@@ -299,11 +316,22 @@ func poll(ctx context.Context, client *http.Client, cfg *Config, configPath stri
 				status, taskErr = "failed", fmt.Errorf("decode Agent upgrade result: %w", err)
 			} else if updateResult.Status == "verified" {
 				if err := agentupdate.Launch(filepath.Dir(cfg.CertFile)); err != nil {
+					cancelErr := agentupdate.Cancel(filepath.Dir(cfg.CertFile))
 					status, taskErr = "failed", fmt.Errorf("launch Agent updater: %w", err)
+					if cancelErr != nil {
+						taskErr = errors.Join(taskErr, fmt.Errorf("clean staged update: %w", cancelErr))
+					}
 				} else {
-					upgradeRestart = true
+					return errAgentUpgradeRestart
 				}
-			} else if updateResult.Status != "already_installed" {
+			} else if updateResult.Status == "already_installed" {
+				updateAlreadyInstalled = true
+				if agentupdate.HasPending(filepath.Dir(cfg.CertFile)) && agentupdate.NeedsConfirmation(filepath.Dir(cfg.CertFile)) {
+					if err := agentupdate.Confirm(filepath.Dir(cfg.CertFile)); err != nil {
+						status, taskErr = "failed", fmt.Errorf("confirm installed Agent upgrade: %w", err)
+					}
+				}
+			} else {
 				status, taskErr = "failed", errors.New("Agent updater returned an unexpected verification status")
 			}
 		}
@@ -320,17 +348,54 @@ func poll(ctx context.Context, client *http.Client, cfg *Config, configPath stri
 		}
 		target := cfg.ServerURL + "/api/v1/agent/tasks/" + url.PathEscape(task.ID) + "/complete"
 		if err := postJSON(ctx, client, target, completion, nil); err != nil {
-			if upgradeRestart {
-				slog.Warn("Agent upgrade staged but task acknowledgement failed; restarting so the new Agent can reconcile", "error", err)
-				return errAgentUpgradeRestart
-			}
 			return fmt.Errorf("acknowledge task %s: %w", task.ID, err)
 		}
-		if upgradeRestart {
-			return errAgentUpgradeRestart
+		if task.Kind == "agent.upgrade" && status == "succeeded" && updateAlreadyInstalled && agentupdate.HasPending(filepath.Dir(cfg.CertFile)) {
+			if err := agentupdate.Cleanup(filepath.Dir(cfg.CertFile)); err != nil {
+				return fmt.Errorf("clean confirmed Agent upgrade metadata: %w", err)
+			}
 		}
 	}
 	return nil
+}
+
+func reconcilePendingUpgrade(ctx context.Context, client *http.Client, cfg Config, dataDir string) error {
+	task, payload, err := agentupdate.PendingTask(dataDir)
+	if err != nil {
+		return err
+	}
+	if agentupdate.NeedsConfirmation(dataDir) {
+		if err := agentupdate.Confirm(dataDir); err != nil {
+			return err
+		}
+	}
+	if Version != payload.Version {
+		_ = agentupdate.Cancel(dataDir)
+		completion := map[string]any{
+			"leaseToken": task.LeaseToken,
+			"status": "failed",
+			"error": fmt.Sprintf("running Agent version %s does not match requested version %s", Version, payload.Version),
+		}
+		target := cfg.ServerURL + "/api/v1/agent/tasks/" + url.PathEscape(task.ID) + "/complete"
+		if err := postJSON(ctx, client, target, completion, nil); err != nil {
+			return err
+		}
+		return nil
+	}
+	completion := map[string]any{
+		"leaseToken": task.LeaseToken,
+		"status": "succeeded",
+		"result": map[string]string{
+			"version": payload.Version,
+			"sha256": payload.SHA256,
+			"status": "applied",
+		},
+	}
+	target := cfg.ServerURL + "/api/v1/agent/tasks/" + url.PathEscape(task.ID) + "/complete"
+	if err := postJSON(ctx, client, target, completion, nil); err != nil {
+		return err
+	}
+	return agentupdate.Cleanup(dataDir)
 }
 
 func executeTask(ctx context.Context, client *http.Client, cfg Config, task agentTask) (string, json.RawMessage, error) {
@@ -372,7 +437,7 @@ func executeTask(ctx context.Context, client *http.Client, cfg Config, task agen
 	case "agent.upgrade":
 		result, err := agentupdate.Prepare(ctx, filepath.Dir(cfg.CertFile), Version, agentupdate.SignedTask{
 			ID: task.ID, AgentID: task.AgentID, Kind: task.Kind, Payload: task.Payload,
-			CreatedAt: task.CreatedAt, Signature: task.Signature,
+			CreatedAt: task.CreatedAt, Signature: task.Signature, LeaseToken: task.LeaseToken,
 		})
 		if err != nil {
 			return "failed", nil, err
