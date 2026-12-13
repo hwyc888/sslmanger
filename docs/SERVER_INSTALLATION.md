@@ -1,0 +1,74 @@
+# Linux server installation
+
+This package installs SSLGuard as a systemd service running under the unprivileged `sslguard-server` account.
+
+## Install
+
+Run from the Linux release package directory:
+
+~~~bash
+sudo ./install-server-linux.sh
+~~~
+
+The installer places the binary at `/usr/local/bin/sslguard-server`, installs the systemd unit, creates `/var/lib/sslguard-server`, and creates `/etc/sslguard/server.env` if it does not already exist. Re-running the installer is safe for upgrades: the existing environment file, Vault, CA identity, database, and admin token are preserved. If the service was active, the installer restarts it with the new binary; otherwise its existing stopped state is preserved.
+
+## Configure before first start
+
+Edit `/etc/sslguard/server.env`. Defaults bind the management listener to loopback and use a locally generated server certificate:
+
+~~~ini
+SSLGUARD_LISTEN=127.0.0.1:8443
+SSLGUARD_SERVER_NAMES=localhost
+SSLGUARD_HTTP01_PORT=80
+SSLGUARD_TLS_CERT=
+SSLGUARD_TLS_KEY=
+SSLGUARD_ALLOW_PRIVATE_PROBES=false
+~~~
+
+For a public deployment, configure the intended listener address and server names. Set both TLS paths or leave both empty to use the generated local certificate. The server service runs with `CAP_NET_BIND_SERVICE` so the ACME HTTP-01 listener can bind port 80. If another web server already owns port 80, configure the HTTP-01 port and reverse-proxy/forward the public challenge path to that listener.
+
+If using a custom TLS key, place it in `/etc/sslguard/server/`, make the directory accessible to group `sslguard-server`, and set the key to `root:sslguard-server` with mode `0640`. Do not make private keys world-readable.
+
+Keep `SSLGUARD_ALLOW_PRIVATE_PROBES=false` unless private-network probing is explicitly required and its SSRF implications are understood.
+
+After reviewing configuration, enable and start the service:
+
+~~~bash
+sudo systemctl enable --now sslguard-server
+sudo systemctl status sslguard-server
+sudo journalctl -u sslguard-server -f
+~~~
+
+The bootstrap administrator token is created in `/var/lib/sslguard-server/admin.token` on first start. Read and store it securely; do not copy it into shell history or source control.
+
+## Upgrade
+
+Copy the new `sslguard-server` binary into the release package directory and rerun:
+
+~~~bash
+sudo ./install-server-linux.sh ./sslguard-server
+~~~
+
+The installer preserves `/etc/sslguard/server.env` and all data under `/var/lib/sslguard-server`. If the service was active, it is stopped for the atomic binary replacement and restarted after `systemctl daemon-reload`.
+
+## Uninstall
+
+Remove the service and binary while preserving state:
+
+~~~bash
+sudo ./uninstall-server-linux.sh
+~~~
+
+This removes the systemd unit and binary but preserves the Vault key, Agent CA, database, admin token, environment settings, and custom TLS files so the server can be reinstalled safely.
+
+To permanently delete server state and TLS configuration, explicitly run:
+
+~~~bash
+sudo ./uninstall-server-linux.sh --purge-data
+~~~
+
+That command deletes `/var/lib/sslguard-server`, `/etc/sslguard/server.env`, and `/etc/sslguard/server`. It is destructive and cannot be undone. The `sslguard-server` user and group are preserved.
+
+## Windows
+
+The Windows server binary can still be run in the foreground with its command-line flags. A managed Windows Server service installer is not included in this increment; use the documented Linux systemd service workflow for production service supervision.
