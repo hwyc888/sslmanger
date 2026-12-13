@@ -193,6 +193,9 @@ func Run(ctx context.Context, configPath string) error {
 	pendingNeedsConfirmation := agentupdate.NeedsConfirmation(dataDir)
 	if pendingUpgrade {
 		if _, _, err := agentupdate.PendingTask(dataDir); err != nil {
+			if !agentupdate.NeedsConfirmation(dataDir) {
+				_ = agentupdate.Cancel(dataDir)
+			}
 			return fmt.Errorf("validate pending Agent upgrade: %w", err)
 		}
 	}
