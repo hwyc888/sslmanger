@@ -14,7 +14,7 @@ func (s *Store) CreateAccessToken(item domain.AccessToken, tokenHash string) err
 	if item.Role != "operator" && item.Role != "viewer" {
 		return errors.New("role must be operator or viewer")
 	}
-	if len(item.AgentIDs)+len(item.CertificateIDs) > 100 {
+	if len(item.AgentIDs)+len(item.CertificateIDs)+len(item.DomainIDs) > 100 {
 		return errors.New("access token scope cannot exceed 100 resources")
 	}
 	expires := ""
@@ -47,6 +47,14 @@ func (s *Store) CreateAccessToken(item domain.AccessToken, tokenHash string) err
 			return err
 		}
 	}
+	for _, id := range item.DomainIDs {
+		if id == "" {
+			return errors.New("domain scope IDs cannot be empty")
+		}
+		if _, err = tx.Exec("INSERT INTO access_token_scopes(token_id,scope_type,resource_id) VALUES(?,'domain',?)", item.ID, id); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 
@@ -65,23 +73,24 @@ func (s *Store) AuthenticateAccessToken(tokenHash string, now time.Time) (domain
 	}
 	item.ExpiresAt = parseOptionalTime(expires)
 	item.LastUsedAt = parseOptionalTime(lastUsed)
-	item.AgentIDs, item.CertificateIDs, err = s.ListAccessTokenScopes(item.ID)
+	item.AgentIDs, item.CertificateIDs, item.DomainIDs, err = s.ListAccessTokenScopes(item.ID)
 	if err != nil {
 		return item, err
 	}
-	item.Scoped = len(item.AgentIDs)+len(item.CertificateIDs) > 0
+	item.Scoped = len(item.AgentIDs)+len(item.CertificateIDs)+len(item.DomainIDs) > 0
 	_, err = s.db.Exec("UPDATE access_tokens SET last_used_at=? WHERE id=?", nowText, item.ID)
 	return item, err
 }
 
-func (s *Store) ListAccessTokenScopes(tokenID string) ([]string, []string, error) {
+func (s *Store) ListAccessTokenScopes(tokenID string) ([]string, []string, []string, error) {
 	rows, err := s.db.Query("SELECT scope_type,resource_id FROM access_token_scopes WHERE token_id=? ORDER BY scope_type,resource_id", tokenID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	defer rows.Close()
 	agents := make([]string, 0)
 	certificates := make([]string, 0)
+	domains := make([]string, 0)
 	for rows.Next() {
 		var kind, id string
 		if err := rows.Scan(&kind, &id); err != nil {
@@ -91,9 +100,11 @@ func (s *Store) ListAccessTokenScopes(tokenID string) ([]string, []string, error
 			agents = append(agents, id)
 		} else if kind == "certificate" {
 			certificates = append(certificates, id)
+		} else if kind == "domain" {
+			domains = append(domains, id)
 		}
 	}
-	return agents, certificates, rows.Err()
+	return agents, certificates, domains, rows.Err()
 }
 
 func (s *Store) ListAccessTokens() ([]domain.AccessToken, error) {
@@ -127,11 +138,11 @@ func (s *Store) ListAccessTokens() ([]domain.AccessToken, error) {
 		return nil, err
 	}
 	for i := range items {
-		items[i].AgentIDs, items[i].CertificateIDs, err = s.ListAccessTokenScopes(items[i].ID)
+		items[i].AgentIDs, items[i].CertificateIDs, items[i].DomainIDs, err = s.ListAccessTokenScopes(items[i].ID)
 		if err != nil {
 			return nil, err
 		}
-		items[i].Scoped = len(items[i].AgentIDs)+len(items[i].CertificateIDs) > 0
+		items[i].Scoped = len(items[i].AgentIDs)+len(items[i].CertificateIDs)+len(items[i].DomainIDs) > 0
 	}
 	return items, nil
 }
