@@ -790,6 +790,10 @@ func (s *Server) handleCompleteAgentTask(w http.ResponseWriter, r *http.Request)
 	agentID := r.Header.Get("X-SSLGuard-Agent-ID")
 	taskID := r.PathValue("id")
 	completedTask, _ := s.store.GetAgentTask(agentID, taskID)
+	if completedTask.ID != "" && completedTask.Status == req.Status && completedTask.CompletedAt != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"status": "accepted", "idempotent": true})
+		return
+	}
 	updated, err := s.store.CompleteAgentTask(agentID, taskID, req.LeaseToken, req.Status, req.Result, req.Error, time.Now().UTC())
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "task_completion_invalid", err.Error())
