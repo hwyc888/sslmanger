@@ -59,6 +59,7 @@ func (s *Server) submitApproval(w http.ResponseWriter, r *http.Request, action, 
 
 func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.ExpireApprovalRequests(time.Now().UTC()); err != nil {
+		s.recordAudit(r, "approval.list", "approvals", "expiry_failed")
 		writeError(w, http.StatusInternalServerError, "approval_expiry_failed", err.Error())
 		return
 	}
@@ -73,9 +74,11 @@ func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := s.store.ListApprovalRequests(100, requesterID)
 	if err != nil {
+		s.recordAudit(r, "approval.list", "approvals", "failed")
 		writeError(w, http.StatusInternalServerError, "approval_read_failed", err.Error())
 		return
 	}
+	s.recordAudit(r, "approval.list", "approvals", "success")
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 

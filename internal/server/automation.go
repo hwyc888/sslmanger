@@ -258,14 +258,17 @@ func deploymentQueueSummary(results []renewalDeploymentQueueResult) (queued int,
 
 func (s *Server) handleGetNotificationSettings(w http.ResponseWriter, r *http.Request) {
 	if s.notificationService == nil {
+		s.recordAudit(r, "notification.settings.read", "notification-settings", "service_unavailable")
 		writeError(w, http.StatusServiceUnavailable, "notifications_unavailable", "notification service is not initialized")
 		return
 	}
 	settings, err := s.notificationService.GetSettings()
 	if err != nil {
+		s.recordAudit(r, "notification.settings.read", "notification-settings", "failed")
 		writeError(w, http.StatusInternalServerError, "notification_settings_read_failed", err.Error())
 		return
 	}
+	s.recordAudit(r, "notification.settings.read", "notification-settings", "success")
 	writeJSON(w, http.StatusOK, settings)
 }
 

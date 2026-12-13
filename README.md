@@ -37,7 +37,7 @@ Not yet implemented or not yet production-verified:
 - DNS providers beyond Cloudflare.
 - Production-host acceptance for Windows IIS remains pending; hosted CI already exercises real Windows Server/IIS PFX import, SNI binding, TLS fingerprint verification, and rollback.
 - Apache/Caddy deployment and broader Nginx configuration automation; Nginx virtual-host configuration is still prepared manually.
-- Additional audit coverage for remaining administrative/background operations is still part of V1.0 hardening.
+- Sensitive administrative reads of access-token inventory, approval queue, audit logs, and SMTP/Webhook settings are audited; broader read-only and background audit policy remains part of V1.0 hardening.
 
 Do not treat 0.6.0 as a complete unattended production renewal/deployment system. The Nginx and IIS flows have hosted CI coverage but still require acceptance on the operator's actual Linux/Nginx and Windows Server/IIS hosts. Live production ACME issuance/renewal and SMTP/Webhook delivery require the operator's authorized CA account and domain, mail provider, and receiving HTTPS endpoint. Pebble CI verifies ACME issuance/renewal and mandatory EAB, but does not validate production CA policies, public DNS propagation, firewall/NAT, rate limits, or production chain policy. Commercial CA vendor-specific purchase/renewal APIs remain unimplemented. No production certificate was issued during CI.
 
