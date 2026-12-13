@@ -1,39 +1,28 @@
 # Resource-scoped Operator read authorization
 
-This increment extends scoped Operator tokens from deployment authorization to resource-aware reads and renewal operations.
+This increment extends scoped Operator tokens with direct domain-ID assignments, alongside the existing Agent and managed-certificate scopes.
 
 ## Read filtering
 
-For tokens with certificate scopes, the API filters:
+- Certificate scopes filter managed-certificate lists, details, version history, renewal policies, and notification events.
+- Domain scopes filter monitoring-domain inventory and discovered public-certificate records by assigned domain IDs.
+- When both domain and certificate scopes are configured, domain inventory and discovered-certificate reads require both the domain ID and the domain hostname/SNI to match the assigned managed-certificate DNS names. With only one of these scopes configured, that dimension alone filters domain visibility.
+- Job detail reads use the same filtered domain inventory.
+- Agent scopes filter Agent inventory, deployment history, Agent task history, and Agent targets inside renewal-policy responses.
+- When both Agent and certificate scopes are configured, deployment history and creation/retry operations must match both.
 
-- Managed certificate list, details and version history.
-- Domains whose hostname or SNI matches an assigned managed certificate DNS name.
-- Discovered public certificate records associated with those domains.
-- Renewal policies for assigned certificates.
-- Notification events for assigned certificates.
-- Job details associated with assigned certificate domains.
-
-For tokens with Agent scopes, the API filters:
-
-- Agent inventory.
-- Nginx/IIS deployment history and Agent task history.
-- Agent targets inside renewal policy responses.
-
-When both scope dimensions are configured, deployment history must match both. Renewal policies are retained only when their certificate is in scope, and only deployment targets whose Agent is in scope are returned.
-
-Wildcard certificate names are matched to concrete subdomains. Domain visibility is derived from assigned managed certificate names because this version does not yet define a separate domain-ID scope.
+Wildcard certificate names continue to match concrete subdomains. A domain scope does not grant managed-certificate detail or private-key access; those remain controlled by certificate scope and Bootstrap Admin permissions.
 
 ## Write authorization
 
-- Manual certificate renewal requires the certificate scope.
-- Renewal-policy updates require the certificate scope.
+- Manual certificate renewal and renewal-policy updates require certificate scope.
 - Every Agent selected as a renewal deployment target must also be in Agent scope.
-- Scoped Operators cannot create/probe unassigned global domains.
-- Scoped Operators cannot run unrestricted ACME issuance or import a new certificate into the shared inventory.
+- Domain probing requires an explicit matching domainIds assignment. A certificate-only scope does not authorize domain probing.
+- Scoped Operators cannot create new domains or perform unrestricted ACME issuance/certificate import.
 - Existing deployment creation and retry checks continue to require the matching Agent and certificate scopes.
 
-A scoped Operator may still access resources in any dimension for which no scope list was configured, preserving the semantics of the first resource-scope increment. Legacy tokens without scope assignments retain existing role-based behavior.
+A scoped Operator may still access resources in any dimension for which no scope list was configured, preserving the semantics of the original resource-scope increment. Legacy tokens without scope assignments retain existing role-based behavior.
 
 ## Validation
 
-Server tests exercise filtered certificate/Agent/task/deployment/renewal-policy lists, certificate detail and version denial, out-of-scope renewal changes, and denial of global resource operations. All authorization checks are enforced in the API handlers; hiding UI controls is not considered an authorization boundary.
+Server tests cover domain-scope persistence and migration, API validation of assigned domain IDs, filtered domain/discovered-certificate/job reads, probe denial outside the assigned domain, and backward compatibility for legacy unscoped tokens. Existing certificate/Agent/deployment/renewal-policy scope tests remain in place. All authorization checks are enforced in API handlers; hiding UI controls is not an authorization boundary.
