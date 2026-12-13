@@ -10,7 +10,7 @@ Bootstrap administrators can issue Operator or Viewer tokens with optional resou
 
 The three dimensions are independent. An omitted or empty list leaves that dimension unrestricted, preserving the existing role behavior. When both Agent and certificate scopes are set, deployment operations must match both. For domain inventory and discovered-certificate reads, configured domain and certificate scopes are intersected: the domain ID must be assigned and its hostname or SNI must match an assigned certificate DNS name. A domain-only scope filters by domain ID.
 
-Domain scope does not grant managed-certificate detail access, private-key export, or Agent access; those remain governed by certificate, Bootstrap Admin, and Agent scopes respectively. A scoped token can probe only explicitly assigned domain IDs. It cannot create new domains.
+DomainIDs only filters domain-bound resources; it does not change managed-certificate, Agent, or deployment permissions. Those dimensions continue to follow their own scope lists; if a list is omitted, existing role-level access for that dimension remains. Private-key export remains Bootstrap-Admin-only. A scoped token can probe only explicitly assigned domain IDs (and must also satisfy certificate scope when that scope is configured). It cannot create new domains.
 
 A token can contain at most 100 resource IDs across all three lists. The API validates that every referenced Agent, managed certificate, and domain exists.
 
