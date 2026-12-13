@@ -53,7 +53,7 @@ func (s *Store) CreateAgentTask(task domain.AgentTask) error {
 		task.ID, task.AgentID, task.Kind, string(task.Payload), task.Signature, task.Status, task.MaxAttempts,
 		task.CreatedAt.UTC().Format(time.RFC3339Nano), task.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	)
-	if task.Kind == "agent.upgrade" && err != nil && strings.Contains(err.Error(), "idx_agent_tasks_one_active_upgrade") {
+	if task.Kind == "agent.upgrade" && err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: agent_tasks.agent_id") {
 		return ErrAgentUpgradeAlreadyQueued
 	}
 	return err
