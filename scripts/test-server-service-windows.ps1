@@ -73,8 +73,23 @@ try {
     Get-Service -Name $serviceName -ErrorAction SilentlyContinue | Format-List *
     Get-CimInstance Win32_Service -Filter "Name='$serviceName'" | Format-List State,StartMode,ExitCode,ServiceSpecificExitCode,PathName
     & sc.exe queryex $serviceName
-    $failedService = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
-    if ($failedService.PathName -match '^\s*"(?<exe>[^"]+)"\s*(?<args>.*)
+    $targetBinary = Join-Path $env:ProgramFiles 'SSLGuard\Server\sslguard-server.exe'
+    $probeArgs = '--listen=127.0.0.1:' + $listenPort + ' --data-dir="' + $dataDir + '" --server-names=localhost,127.0.0.1 --http-01-port=' + $http01Port + ' --allow-private-probes=false'
+    $stdout = Join-Path $env:TEMP 'sslguard-server-restart.stdout.log'
+    $stderr = Join-Path $env:TEMP 'sslguard-server-restart.stderr.log'
+    $probe = Start-Process -FilePath $targetBinary -ArgumentList $probeArgs -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    Start-Sleep -Seconds 3
+    if ($probe.HasExited) {
+      Write-Host "Interactive startup exit code: $($probe.ExitCode)"
+      if (Test-Path $stdout) { Get-Content $stdout }
+      if (Test-Path $stderr) { Get-Content $stderr }
+    } else {
+      Stop-Process -Id $probe.Id -Force
+      Write-Host 'Interactive startup succeeded; the SCM service failure is isolated to service hosting.'
+    }
+    Get-NetTCPConnection -LocalPort $listenPort -ErrorAction SilentlyContinue | Format-Table -AutoSize
+    Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = (Get-Date).AddMinutes(-5) } -MaxEvents 20 -ErrorAction SilentlyContinue | Format-List TimeCreated,Id,LevelDisplayName,Message
+    throw
   }
   Wait-ServiceState $serviceName 'Running'
   Test-ServerHealth $listenPort
