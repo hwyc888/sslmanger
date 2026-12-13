@@ -49,6 +49,7 @@ func TestRunServerCheckConfigRejectsInvalidPortsAndServerNames(t *testing.T) {
 		{name: "listen host", args: []string{"--check-config", "--listen=bad host:8443"}, want: "invalid --listen host"},
 		{name: "HTTP-01 port", args: []string{"--check-config", "--http-01-port=0"}, want: "--http-01-port"},
 		{name: "server name", args: []string{"--check-config", "--server-names=bad host"}, want: "invalid --server-names"},
+		{name: "positional argument", args: []string{"--check-config", "unexpected"}, want: "does not accept positional arguments"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
