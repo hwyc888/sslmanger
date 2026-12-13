@@ -18,7 +18,6 @@ import (
 	"fmt"
 	"io"
 	"math/big"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -66,50 +65,9 @@ func TestDeployNginxThroughRestrictedSudoers(t *testing.T) {
 		VerifyAddress: "127.0.0.1",
 		VerifyPort: port,
 	}
-	ops := nginxDeploymentOps{
-		certificateDir: defaultNginxCertificateDir,
-		backupDir: defaultNginxBackupDir,
-		run: runNginxCommand,
-		verify: func(verifyCtx context.Context, address, serverName string, verifyPort int, expectedFingerprint string) error {
-			verifyErr := verifyNginxTLS(verifyCtx, address, serverName, verifyPort, expectedFingerprint)
-			if verifyErr == nil {
-				return nil
-			}
-			dialer := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 2 * time.Second}, Config: &tls.Config{ServerName: serverName, InsecureSkipVerify: true}}
-			conn, dialErr := dialer.DialContext(verifyCtx, "tcp", net.JoinHostPort(address, fmt.Sprint(verifyPort)))
-			if dialErr != nil {
-				return fmt.Errorf("%w; diagnostic TLS dial failed: %v", verifyErr, dialErr)
-			}
-			defer conn.Close()
-			state := conn.(*tls.Conn).ConnectionState()
-			if len(state.PeerCertificates) == 0 {
-				return fmt.Errorf("%w; Nginx presented no peer certificate", verifyErr)
-			}
-			peer := state.PeerCertificates[0]
-			fingerprint := sha256.Sum256(peer.Raw)
-			return fmt.Errorf("%w; served peer=%s sha256=%s chain=%d", verifyErr, peer.Subject, strings.ToUpper(hex.EncodeToString(fingerprint[:])), len(state.PeerCertificates))
-		},
-	}
-	raw, err := deployNginxWithOps(ctx, payload, bundle, ops)
+	raw, err := deployNginx(ctx, payload, bundle)
 	if err != nil {
-		dialer := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 2 * time.Second}, Config: &tls.Config{ServerName: hostname, InsecureSkipVerify: true}}
-		conn, dialErr := dialer.DialContext(ctx, "tcp", "127.0.0.1:18444")
-		if dialErr != nil {
-			t.Fatalf("deployment failed: %v; diagnostic TLS dial failed: %v", err, dialErr)
-		}
-		state := conn.(*tls.Conn).ConnectionState()
-		var peer string
-		if len(state.PeerCertificates) > 0 {
-			peer = state.PeerCertificates[0].Subject.String()
-			fingerprint := sha256.Sum256(state.PeerCertificates[0].Raw)
-			peer += " sha256=" + strings.ToUpper(hex.EncodeToString(fingerprint[:]))
-		}
-		_ = conn.Close()
-		roots, rootErr := x509.SystemCertPool()
-		if rootErr != nil {
-			t.Fatalf("deployment failed: %v; system root pool failed: %v; served peer: %s", err, rootErr, peer)
-		}
-		t.Fatalf("deployment through the installed sudoers allowlist failed: %v; served peer: %s; peer chain count: %d; system root pool: %t", err, peer, len(state.PeerCertificates), roots != nil)
+		t.Fatal("deployment through the installed sudoers allowlist failed:", err)
 	}
 	var result nginxDeploymentResult
 	if err := json.Unmarshal(raw, &result); err != nil {
