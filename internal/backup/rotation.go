@@ -150,8 +150,10 @@ func validateVaultData(store *storage.Store, vault *security.Vault) error {
 	if err := acme.New(store, vault, 80).ValidateStoredSecrets(); err != nil {
 		return err
 	}
-	_, err := notifications.New(store, vault).GetSettings()
-	return err
+	if _, err := notifications.New(store, vault).GetSettings(); err != nil {
+		return err
+	}
+	return store.ValidateApprovalPayloads(vault)
 }
 
 func replaceVaultKey(dataDir string, key []byte) error {
