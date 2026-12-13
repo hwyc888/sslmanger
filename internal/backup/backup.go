@@ -44,6 +44,7 @@ var requiredFiles = []string{"vault.key", "agent-ca.crt", "agent-ca.key"}
 var allowedFiles = map[string]bool{
 	"sslguard.db": true, "vault.key": true, "agent-ca.crt": true, "agent-ca.key": true,
 	"admin.token": true, "enrollment.token": true, "server.crt": true, "server.key": true,
+	security.AgentTaskSigningKeyFile: true,
 }
 
 type manifest struct {
@@ -96,6 +97,9 @@ func Create(dataDir, outputPath string, passphrase []byte) error {
 	if err := validateServerCertificatePair(dataDir); err != nil {
 		return err
 	}
+	if err := security.ValidateAgentTaskSigningKeyFile(dataDir); err != nil {
+		return fmt.Errorf("validate Agent task signing key: %w", err)
+	}
 
 	tempDir, err := os.MkdirTemp("", "sslguard-backup-*")
 	if err != nil {
@@ -108,6 +112,9 @@ func Create(dataDir, outputPath string, passphrase []byte) error {
 		return fmt.Errorf("open database: %w", err)
 	}
 	if err = store.IntegrityCheck(); err == nil {
+		err = validateTaskSigningKeyForStore(dataDir, store)
+	}
+	if err == nil {
 		var vault *security.Vault
 		vault, err = security.NewVault(dataDir)
 		if err == nil {
@@ -148,7 +155,7 @@ func Create(dataDir, outputPath string, passphrase []byte) error {
 			return err
 		}
 	}
-	for _, name := range []string{"server.crt", "server.key"} {
+	for _, name := range []string{"server.crt", "server.key", security.AgentTaskSigningKeyFile} {
 		if err := appendFileEntry(&entries, dataDir, name, false); err != nil {
 			return err
 		}
@@ -671,6 +678,9 @@ func validateRestoredData(dataDir string) error {
 	if err := store.IntegrityCheck(); err != nil {
 		return err
 	}
+	if err := validateTaskSigningKeyForStore(dataDir, store); err != nil {
+		return err
+	}
 	vault, err := security.NewVault(dataDir)
 	if err != nil {
 		return err
@@ -691,6 +701,24 @@ func validateAuthorityFiles(dataDir string) error {
 	}
 	if ca.Certificate == nil || ca.PrivateKey == nil {
 		return fmt.Errorf("Agent CA is incomplete")
+	}
+	return nil
+}
+
+func validateTaskSigningKeyForStore(dataDir string, store *storage.Store) error {
+	_, err := security.LoadAgentTaskSigningKey(dataDir)
+	if err == nil {
+		return nil
+	}
+	if !os.IsNotExist(err) {
+		return fmt.Errorf("validate Agent task signing key: %w", err)
+	}
+	hasSignedTasks, err := store.HasSignedAgentTasks()
+	if err != nil {
+		return err
+	}
+	if hasSignedTasks {
+		return fmt.Errorf("%s is missing but the database contains signed Agent tasks", security.AgentTaskSigningKeyFile)
 	}
 	return nil
 }
