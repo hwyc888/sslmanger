@@ -48,24 +48,27 @@ else
   usermod --gid sslguard-server sslguard-server
 fi
 
-sudoers_tmp=$(mktemp)
 was_active=0
-if systemctl is-active --quiet sslguard-server.service; then
-  was_active=1
-  systemctl stop sslguard-server.service
-fi
 cleanup() {
-  rm -f "$sudoers_tmp"
   if [ "$was_active" -eq 1 ]; then
     systemctl start sslguard-server.service >/dev/null 2>&1 || true
   fi
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
+if systemctl is-active --quiet sslguard-server.service; then
+  was_active=1
+  systemctl stop sslguard-server.service
+fi
 
 install -d -m 0755 "$INSTALL_DIR"
 install -d -o sslguard-server -g sslguard-server -m 0700 "$DATA_DIR"
-install -d -o root -g sslguard-server -m 0750 "$CONFIG_DIR" "$TLS_DIR"
+chown -R sslguard-server:sslguard-server "$DATA_DIR"
+chmod 0700 "$DATA_DIR"
+if [ ! -d "$CONFIG_DIR" ]; then
+  install -d -o root -g root -m 0755 "$CONFIG_DIR"
+fi
+install -d -o root -g sslguard-server -m 0750 "$TLS_DIR"
 if [ ! -f "$ENV_FILE" ]; then
   install -o root -g sslguard-server -m 0640 "$ENV_SOURCE" "$ENV_FILE"
 else
@@ -86,7 +89,6 @@ else
   echo "Server binary and systemd unit installed. Existing service state was preserved."
 fi
 trap - EXIT
-rm -f "$sudoers_tmp"
 
 echo "Review server settings in $ENV_FILE before first start."
 echo "For public access, configure the listener, server names, and TLS certificate/key paths."
