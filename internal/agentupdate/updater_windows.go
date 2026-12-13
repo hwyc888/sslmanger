@@ -305,15 +305,15 @@ func rollbackWindowsUpdate(dataDir, target string, mode os.FileMode, cause error
 func watchdogUpdate(dataDir string) error {
 	deadline := time.Now().Add(120 * time.Second)
 	for {
+		if !HasPending(dataDir) {
+			return nil
+		}
 		if NeedsConfirmation(dataDir) {
 			if time.Now().After(deadline) {
 				return rollbackUpdate(dataDir)
 			}
 			time.Sleep(1 * time.Second)
 			continue
-		}
-		if !HasPending(dataDir) {
-			return nil
 		}
 		_, payload, err := verifyPending(dataDir)
 		if err != nil {
@@ -326,14 +326,23 @@ func watchdogUpdate(dataDir string) error {
 		}
 		currentVersion, err := currentBinaryVersion(filepath.Join(filepath.Dir(executable), "sslguard-agent.exe"))
 		if err != nil {
+			if time.Now().After(deadline) {
+				cleanupUpdateFiles(dataDir)
+				return startAgentService()
+			}
+			time.Sleep(1 * time.Second)
+			continue
+		}
+		if currentVersion == payload.Version {
+			_ = os.Remove(previousBinaryPath(dataDir))
+			_ = os.Remove(stagedBinaryPath(dataDir))
+			return nil
+		}
+		if time.Now().After(deadline) {
 			cleanupUpdateFiles(dataDir)
 			return startAgentService()
 		}
-		if currentVersion == payload.Version {
-			return nil
-		}
-		cleanupUpdateFiles(dataDir)
-		return startAgentService()
+		time.Sleep(1 * time.Second)
 	}
 }
 
