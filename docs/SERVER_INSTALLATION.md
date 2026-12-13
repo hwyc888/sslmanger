@@ -31,6 +31,23 @@ If using a custom TLS key, place it in `/etc/sslguard/server/`, make the directo
 
 Keep `SSLGUARD_ALLOW_PRIVATE_PROBES=false` unless private-network probing is explicitly required and its SSRF implications are understood.
 
+## Configuration preflight
+
+The systemd unit runs a read-only `--check-config` preflight before every service start, using the same values from `/etc/sslguard/server.env`. It checks listener and HTTP-01 ports, server names when using the generated certificate, the data-directory type, and custom TLS certificate/key matching, validity dates, Subject Alternative Names, and server-auth usage.
+
+You can also run the check manually after editing the environment file. Pass the same values configured in that file:
+
+~~~bash
+sudo -u sslguard-server /usr/local/bin/sslguard-server --check-config \
+  --listen=127.0.0.1:8443 \
+  --data-dir=/var/lib/sslguard-server \
+  --server-names=localhost \
+  --http-01-port=80 \
+  --allow-private-probes=false
+~~~
+
+For a custom TLS certificate, add `--tls-cert=/etc/sslguard/server/fullchain.pem` and `--tls-key=/etc/sslguard/server/privkey.pem`. The check does not create directories, tokens, keys, or the database. It warns when a non-loopback listener would use the generated self-signed certificate or private-network probing is enabled. It does not verify external DNS/firewall reachability or whether remote clients trust the certificate chain and hostname.
+
 After reviewing configuration, enable and start the service:
 
 ~~~bash
