@@ -284,7 +284,7 @@ jobs:
           go build -trimpath -ldflags "-X main.version=0.6.0 -X github.com/hwyc888/sslmanger/internal/agent.Version=0.6.0" -o dist/windows-agent-updater-smoke/sslguard-agent-previous.exe ./cmd/agent
           go build -trimpath -o dist/windows-agent-updater-smoke/sslguard-agent-updater.exe ./cmd/agent-updater
 
-      - name: Exercise Windows Agent updater SCM rollback
+      - name: Exercise Windows Agent updater SCM and watchdog rollback
         shell: pwsh
         run: .\scripts\test-agent-updater-windows.ps1 -AgentBinaryPath .\dist\windows-agent-updater-smoke\sslguard-agent.exe -PreviousAgentBinaryPath .\dist\windows-agent-updater-smoke\sslguard-agent-previous.exe -UpdaterBinaryPath .\dist\windows-agent-updater-smoke\sslguard-agent-updater.exe
 
@@ -407,7 +407,7 @@ jobs:
 
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test-and-build, pebble-acme-integration, pebble-eab-integration, windows-service-smoke, iis-integration-smoke, linux-server-systemd-smoke, nginx-integration-smoke, nginx-sudoers-integration-smoke]
+    needs: [test-and-build, pebble-acme-integration, pebble-eab-integration, windows-service-smoke, iis-integration-smoke, linux-server-systemd-smoke, linux-agent-updater-systemd-smoke, nginx-integration-smoke, nginx-sudoers-integration-smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write
