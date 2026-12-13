@@ -89,7 +89,6 @@ func applyUpdate(dataDir string) error {
 	if err != nil {
 		return err
 	}
-	time.Sleep(3 * time.Second)
 	staged := stagedBinaryPath(dataDir)
 	if err = verifyAgentBinary(staged, payload.Version, payload.SHA256); err != nil {
 		return err
@@ -119,6 +118,11 @@ func applyUpdate(dataDir string) error {
 		return errors.New("an Agent update is already being applied")
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	if err = waitForAgentServiceStopped(30 * time.Second); err != nil {
+		if stopErr := stopAgentService(); stopErr != nil {
+			return fmt.Errorf("wait for Agent service to stop: %w; force stop: %v", err, stopErr)
+		}
 	}
 	if err = copyFileAtomic(target, previousBinaryPath(dataDir), targetInfo.Mode().Perm()); err != nil {
 		return fmt.Errorf("backup current Agent binary: %w", err)
@@ -200,6 +204,21 @@ func startAgentService() error {
 		}
 	}
 	return waitForServiceState(service, svc.Running, 30*time.Second)
+}
+
+func waitForAgentServiceStopped(timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		status, err := queryAgentService()
+		if err != nil {
+			return err
+		}
+		if status.State == svc.Stopped {
+			return nil
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	return errors.New("Agent service did not stop after the upgrade task completed")
 }
 
 func waitForServiceState(service *mgr.Service, expected svc.State, timeout time.Duration) error {
