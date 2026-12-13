@@ -22,7 +22,8 @@ if ! command -v systemctl >/dev/null 2>&1 ||
   ! systemctl show --property=Version >/dev/null 2>&1 ||
   ! command -v nginx >/dev/null 2>&1 ||
   ! command -v openssl >/dev/null 2>&1 ||
-  ! command -v visudo >/dev/null 2>&1; then
+  ! command -v visudo >/dev/null 2>&1 ||
+  ! command -v update-ca-certificates >/dev/null 2>&1; then
   echo "systemd, Nginx, OpenSSL, and visudo are required." >&2
   exit 1
 fi
@@ -31,7 +32,8 @@ if [ -e /etc/sudoers.d/sslguard-nginx ] ||
   [ -e /var/lib/sslguard-agent ] ||
   [ -e /etc/sslguard ] ||
   [ -e /usr/local/bin/sslguard-agent ] ||
-  [ -e "$SITE_CONF" ]; then
+  [ -e "$SITE_CONF" ] ||
+  [ -e /usr/local/share/ca-certificates/sslguard-sudoers-smoke-ca.crt ]; then
   echo "Existing SSLGuard Agent or Nginx integration state detected; refusing to alter it." >&2
   exit 1
 fi
@@ -40,6 +42,8 @@ TEST_BINARY=$(mktemp /tmp/sslguard-nginx-sudoers.XXXXXX)
 
 cleanup() {
   rm -f "$SITE_CONF"
+  rm -f /usr/local/share/ca-certificates/sslguard-sudoers-smoke-ca.crt
+  update-ca-certificates >/dev/null 2>&1 || true
   systemctl reload nginx >/dev/null 2>&1 || systemctl restart nginx >/dev/null 2>&1 || true
   sh "$UNINSTALL_SCRIPT" >/dev/null 2>&1 || true
   rm -rf /etc/sslguard /var/lib/sslguard-agent
@@ -69,6 +73,8 @@ chown root:sslguard "$TMP_DIR" "$TMP_DIR/test-ca.key"
 chmod 0750 "$TMP_DIR"
 chmod 0640 "$TMP_DIR/test-ca.key"
 chmod 0644 "$TMP_DIR/test-ca.crt"
+install -o root -g root -m 0644 "$TMP_DIR/test-ca.crt" /usr/local/share/ca-certificates/sslguard-sudoers-smoke-ca.crt
+update-ca-certificates
 install -o root -g sslguard -m 0644 "$TMP_DIR/initial.crt" "$CERT_DIR/fullchain.pem"
 install -o root -g sslguard -m 0640 "$TMP_DIR/initial.key" "$CERT_DIR/privkey.pem"
 
@@ -87,7 +93,7 @@ EOF
 systemctl enable --now nginx
 nginx -t
 systemctl reload nginx
-sudo -u sslguard -- env SSL_CERT_FILE="$TMP_DIR/test-ca.crt" SSLGUARD_TEST_CA_CERT="$TMP_DIR/test-ca.crt" SSLGUARD_TEST_CA_KEY="$TMP_DIR/test-ca.key" "$TEST_BINARY" -test.run TestDeployNginxThroughRestrictedSudoers -test.v
+sudo -u sslguard -- env -u SSL_CERT_FILE SSLGUARD_TEST_CA_CERT="$TMP_DIR/test-ca.crt" SSLGUARD_TEST_CA_KEY="$TMP_DIR/test-ca.key" "$TEST_BINARY" -test.run TestDeployNginxThroughRestrictedSudoers -test.v
 
 trap - EXIT HUP INT TERM
 cleanup
