@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
@@ -88,16 +87,11 @@ func replaceFile(source, destination string) error {
 }
 
 func applyHelper(dataDir string) error {
-	if _, _, err := verifyPending(dataDir); err != nil {
+	_, payload, err := verifyPending(dataDir)
+	if err != nil {
 		return err
 	}
-	if err := verifyAgentBinary(stagedBinaryPath(dataDir), func() string {
-		_, payload, _ := verifyPending(dataDir)
-		return payload.Version
-	}(), func() string {
-		_, payload, _ := verifyPending(dataDir)
-		return payload.SHA256
-	}()); err != nil {
+	if err := verifyAgentBinary(stagedBinaryPath(dataDir), payload.Version, payload.SHA256); err != nil {
 		return err
 	}
 	executable, err := os.Executable()
@@ -116,6 +110,7 @@ func applyUpdate(dataDir string) error {
 	if err != nil {
 		return err
 	}
+	time.Sleep(3 * time.Second)
 	staged := stagedBinaryPath(dataDir)
 	if err = verifyAgentBinary(staged, payload.Version, payload.SHA256); err != nil {
 		return err
@@ -332,5 +327,3 @@ func cleanupUpdateFiles(dataDir string) {
 	_ = os.Remove(pendingPath(dataDir))
 	_ = os.Remove(filepath.Join(filepath.Dir(helperPath(dataDir)), "sslguard-agent.exe.new"))
 }
-
-var _ = strings.TrimSpace
