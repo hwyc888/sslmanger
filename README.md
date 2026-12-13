@@ -263,3 +263,8 @@ The Windows release package includes a native Windows Service Control Manager in
 ## Signed releases
 
 Version-tagged releases publish Windows/Linux packages with SHA-256 manifests, Sigstore signatures, and GitHub build-provenance attestations. See [Release and artifact verification](docs/RELEASE_PROCESS.md).
+
+
+## ACME integration acceptance
+
+CI exercises ACME account registration, real HTTP-01 challenge validation, issuance, renewal and certificate version history against Pebble. See [ACME integration acceptance](docs/ACME_INTEGRATION_TESTING.md). This does not replace production CA and customer-domain acceptance.
