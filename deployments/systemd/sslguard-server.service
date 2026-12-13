@@ -18,6 +18,7 @@ Environment="SSLGUARD_TLS_CERT="
 Environment="SSLGUARD_TLS_KEY="
 Environment="SSLGUARD_ALLOW_PRIVATE_PROBES=false"
 EnvironmentFile=-/etc/sslguard/server.env
+ExecStartPre=/usr/local/bin/sslguard-server --check-config --listen=${SSLGUARD_LISTEN} --data-dir=/var/lib/sslguard-server --server-names=${SSLGUARD_SERVER_NAMES} --http-01-port=${SSLGUARD_HTTP01_PORT} --tls-cert=${SSLGUARD_TLS_CERT} --tls-key=${SSLGUARD_TLS_KEY} --allow-private-probes=${SSLGUARD_ALLOW_PRIVATE_PROBES}
 ExecStart=/usr/local/bin/sslguard-server --listen=${SSLGUARD_LISTEN} --data-dir=/var/lib/sslguard-server --server-names=${SSLGUARD_SERVER_NAMES} --http-01-port=${SSLGUARD_HTTP01_PORT} --tls-cert=${SSLGUARD_TLS_CERT} --tls-key=${SSLGUARD_TLS_KEY} --allow-private-probes=${SSLGUARD_ALLOW_PRIVATE_PROBES}
 Restart=on-failure
 RestartSec=5
