@@ -4,30 +4,34 @@ Bootstrap administrators can issue Operator or Viewer tokens with optional resou
 
 ## Resource scopes
 
-- `agentIds`: the registered Agents this token may deploy to.
-- `certificateIds`: the managed certificates this token may deploy.
+- **agentIds**: registered Agents this token may operate or deploy to.
+- **certificateIds**: managed certificates this token may read and operate.
+- **domainIds**: registered monitoring domains this token may read and probe.
 
-If both lists are non-empty, both conditions must match. If only one list is provided, only that dimension is restricted. If both lists are omitted or empty, the token keeps the existing global role permissions for backward compatibility.
+The three dimensions are independent. An omitted or empty list leaves that dimension unrestricted, preserving the existing role behavior. When both Agent and certificate scopes are set, deployment operations must match both. For domain inventory and discovered-certificate reads, configured domain and certificate scopes are intersected: the domain ID must be assigned and its hostname or SNI must match an assigned certificate DNS name. A domain-only scope filters by domain ID.
 
-A scope can contain at most 100 resource IDs. The token creation API validates that every referenced Agent and managed certificate exists.
+Domain scope does not grant managed-certificate detail access, private-key export, or Agent access; those remain governed by certificate, Bootstrap Admin, and Agent scopes respectively. A scoped token can probe only explicitly assigned domain IDs. It cannot create new domains.
+
+A token can contain at most 100 resource IDs across all three lists. The API validates that every referenced Agent, managed certificate, and domain exists.
 
 ## API
 
 Bootstrap Admin creates a token with optional scope arrays:
 
-```http
+~~~http
 POST /api/v1/access-tokens
 Authorization: Bearer <bootstrap-admin-token>
 Content-Type: application/json
 
 {
-  "name": "IIS Production Operator",
+  "name": "Production Domain Operator",
   "role": "operator",
   "expiresInDays": 90,
-  "agentIds": ["windows-agent-id"],
-  "certificateIds": ["managed-certificate-id"]
+  "agentIds": ["linux-agent-id"],
+  "certificateIds": ["managed-certificate-id"],
+  "domainIds": ["monitoring-domain-id"]
 }
-```
+~~~
 
 The raw token is returned only once. The list endpoint returns scope metadata but never the token or token hash.
 
@@ -35,14 +39,12 @@ The raw token is returned only once. The list endpoint returns scope metadata bu
 
 The server checks scopes for:
 
-- Manual Nginx deployment task creation.
-- Manual IIS deployment task creation.
-- Retry of a failed Nginx/IIS deployment task.
+- Manual Nginx/IIS deployment creation and failed-deployment retry (Agent and certificate dimensions).
+- Managed-certificate reads and renewal operations (certificate dimension).
+- Agent inventory and deployment/task history (Agent and certificate dimensions).
+- Domain inventory, discovered public certificate inventory, and job detail (domain scope, plus certificate scope when configured).
+- Domain probe creation (explicit domain scope).
 
-When both Agent and certificate scopes are set, both must match. A denied request returns HTTP 403 and creates an `access.denied` audit event with result `deployment_scope_denied`.
+A scoped token cannot create a new domain. A domain probe outside the assigned domain IDs returns HTTP 403 and records an access.denied audit event. Bootstrap Admin bypasses resource scopes; legacy tokens without scope assignments retain their existing global role behavior.
 
-The Bootstrap Admin role bypasses resource scopes. Legacy Operator/Viewer tokens with no scope assignments preserve their previous global role behavior.
-
-## Current boundary
-
-This is the first resource-scope increment, not complete row-level RBAC. Certificate/domain metadata reads, renewal-policy edits, automatic renewal configuration, deployment history reads and notification settings are still governed by the existing role-level authorization. Private-key export and token/audit administration remain Bootstrap-Admin-only.
+Private-key export and token/audit administration remain Bootstrap-Admin-only.
