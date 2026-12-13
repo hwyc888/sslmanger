@@ -1,6 +1,7 @@
 package security
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -46,10 +47,11 @@ func EnsureAgentTaskSigningKey(dataDir string) (ed25519.PrivateKey, error) {
 		if readErr != nil {
 			return nil, readErr
 		}
-		if len(privateKey) != ed25519.PrivateKeySize {
-			return nil, fmt.Errorf("%s has an unsupported size", AgentTaskSigningKeyFile)
+		parsed, parseErr := parseAgentTaskSigningPrivateKey(privateKey)
+		if parseErr != nil {
+			return nil, fmt.Errorf("%s: %w", AgentTaskSigningKeyFile, parseErr)
 		}
-		return ed25519.PrivateKey(privateKey), nil
+		return parsed, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("inspect %s: %w", AgentTaskSigningKeyFile, err)
@@ -77,10 +79,18 @@ func LoadAgentTaskSigningKey(dataDir string) (ed25519.PrivateKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(privateKey) != ed25519.PrivateKeySize {
-		return nil, fmt.Errorf("%s has an unsupported size", AgentTaskSigningKeyFile)
+	return parseAgentTaskSigningPrivateKey(privateKey)
+}
+
+func parseAgentTaskSigningPrivateKey(value []byte) (ed25519.PrivateKey, error) {
+	if len(value) != ed25519.PrivateKeySize {
+		return nil, errors.New("unsupported private key size")
 	}
-	return ed25519.PrivateKey(privateKey), nil
+	derived := ed25519.NewKeyFromSeed(value[:ed25519.SeedSize])
+	if !bytes.Equal(value, derived) {
+		return nil, errors.New("private key contents are inconsistent")
+	}
+	return ed25519.PrivateKey(value), nil
 }
 
 func ValidateAgentTaskSigningKeyFile(dataDir string) error {
