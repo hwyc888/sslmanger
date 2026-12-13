@@ -2,6 +2,12 @@
 
 SSLGuard supports Bootstrap-Admin-initiated upgrades for Linux/AMD64 and Windows/AMD64 Agents. The Agent downloads only its standalone executable from the official SSLGuard GitHub Release, verifies the SHA-256 digest against the signed upgrade task, and delegates replacement to a separate updater helper.
 
+## Bootstrap an existing Agent once
+
+Automatic upgrades require Agent version `0.7.0` or later because earlier signed-task Agents do not contain the updater helper. Install the first updater-capable release manually with the normal Linux or Windows Agent installer. The installer preserves `agent.json`, the mTLS identity, the pinned task-signing key, and the server CA trust. The server rejects remote upgrade requests for Agents that report a version older than `0.7.0` or no valid version.
+
+After this one-time bootstrap, subsequent releases can be queued through the upgrade API.
+
 ## Authorize an upgrade
 
 First download the release assets and verify the Sigstore signature on `SHA256SUMS` using the instructions in [Release and artifact verification](RELEASE_PROCESS.md). Do not copy a digest from an unverified manifest.
