@@ -71,8 +71,8 @@ if ($null -ne $configOverride -or $null -eq $existingService) {
   $serviceArguments = $existingArgs
 }
 
-$protectedDataRoot = [System.IO.Path]::GetFullPath((Join-Path $env:ProgramData 'SSLGuard')).TrimEnd('\\') + '\\'
-$effectiveDataDir = [System.IO.Path]::GetFullPath($effectiveDataDir).TrimEnd('\\')
+$protectedDataRoot = [System.IO.Path]::GetFullPath((Join-Path $env:ProgramData 'SSLGuard')).TrimEnd('\') + '\'
+$effectiveDataDir = [System.IO.Path]::GetFullPath($effectiveDataDir).TrimEnd('\')
 if (-not $effectiveDataDir.StartsWith($protectedDataRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
   throw "Server data must be stored under $protectedDataRoot to prevent broad ACL changes."
 }
