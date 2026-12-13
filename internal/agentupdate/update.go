@@ -160,6 +160,21 @@ func Confirm(dataDir string) error {
 	return runHelper(dataDir, "confirm")
 }
 
+func RefreshPendingLease(dataDir, taskID, leaseToken string) error {
+	if taskID == "" || leaseToken == "" {
+		return errors.New("upgrade task ID and lease token are required")
+	}
+	pending, _, err := verifyPending(dataDir)
+	if err != nil {
+		return err
+	}
+	if pending.Task.ID != taskID {
+		return errors.New("pending Agent upgrade task ID does not match the leased task")
+	}
+	pending.Task.LeaseToken = leaseToken
+	return writeJSONAtomic(pendingPath(dataDir), pending, 0600)
+}
+
 func Cleanup(dataDir string) error {
 	if NeedsConfirmation(dataDir) {
 		return errors.New("cannot remove Agent update metadata before confirmation")
