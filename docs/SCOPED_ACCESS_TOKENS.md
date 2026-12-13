@@ -39,7 +39,7 @@ The raw token is returned only once. The list endpoint returns scope metadata bu
 
 The server checks scopes for:
 
-- Manual Nginx/IIS deployment creation and failed-deployment retry (Agent and certificate dimensions).
+- Agent connectivity-check task creation (`agent.ping`) requires Agent scope; manual Nginx/IIS deployment creation and failed-deployment retry require both Agent and certificate scopes.
 - Managed-certificate reads and renewal operations (certificate dimension).
 - Agent inventory and deployment/task history (Agent and certificate dimensions).
 - Domain inventory, discovered public certificate inventory, and job detail (domain scope, plus certificate scope when configured).
