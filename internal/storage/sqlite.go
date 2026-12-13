@@ -106,6 +106,27 @@ CREATE TABLE IF NOT EXISTS access_token_scopes (
 );
 CREATE INDEX IF NOT EXISTS idx_access_token_scopes_lookup ON access_token_scopes(token_id,scope_type,resource_id);
 
+CREATE TABLE IF NOT EXISTS approval_requests (
+ id TEXT PRIMARY KEY,
+ action TEXT NOT NULL,
+ target_id TEXT NOT NULL DEFAULT '',
+ resource TEXT NOT NULL,
+ summary TEXT NOT NULL,
+ requester_id TEXT NOT NULL,
+ requester_name TEXT NOT NULL DEFAULT '',
+ status TEXT NOT NULL CHECK(status IN ('pending','processing','approved','rejected','expired','failed')),
+ created_at TEXT NOT NULL,
+ expires_at TEXT NOT NULL,
+ reviewed_by TEXT NOT NULL DEFAULT '',
+ reviewed_at TEXT NOT NULL DEFAULT '',
+ review_comment TEXT NOT NULL DEFAULT '',
+ result_id TEXT NOT NULL DEFAULT '',
+ error TEXT NOT NULL DEFAULT '',
+ payload_encrypted BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_approval_requests_status_created ON approval_requests(status,created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_approval_requests_requester ON approval_requests(requester_id,created_at DESC);
+
 CREATE TABLE IF NOT EXISTS enrollment_tokens (
  id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, expires_at TEXT NOT NULL,
  used_at TEXT, created_at TEXT NOT NULL
