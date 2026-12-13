@@ -67,7 +67,7 @@ func TestDeployIISOnRealServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	caPath := filepath.Join(tempDir, "trusted-ca.cer")
-	if err := os.WriteFile(caPath, caPEM, 0600); err != nil {
+	if err := os.WriteFile(caPath, caCertificate.Raw, 0600); err != nil {
 		t.Fatal(err)
 	}
 	initialPFXPath, initialPassword := writeIISIntegrationPFX(t, tempDir, "initial.pfx", initialBundle, caCertificate)
@@ -92,7 +92,7 @@ func TestDeployIISOnRealServer(t *testing.T) {
 $ErrorActionPreference = 'Stop'
 $payload = [Console]::In.ReadToEnd() | ConvertFrom-Json
 Import-Module WebAdministration
-$ca = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2([IO.File]::ReadAllBytes([string]$payload.caPath))
+$ca = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new([IO.File]::ReadAllBytes([string]$payload.caPath))
 $rootStore = New-Object System.Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine')
 $rootStore.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
 try { $rootStore.Add($ca) } finally { $rootStore.Close() }
@@ -142,11 +142,9 @@ try {
 		}
 	})
 
-
 	if err := runIISIntegrationPowerShell(context.Background(), setupScript, setupPayload, nil); err != nil {
 		t.Fatalf("prepare real IIS test site: %v", err)
 	}
-
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
