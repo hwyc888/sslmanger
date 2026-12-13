@@ -69,14 +69,14 @@ try {
             $previousHash = [BitConverter]::ToString($binding.CertificateHash).Replace('-', '')
         }
         $previousStore = [string]$binding.CertificateStoreName
+        $binding.SslFlags = [Microsoft.Web.Administration.SslFlags]($previousFlags -bor 1)
         $method = $binding.Methods['AddSslCertificate']
         if ($null -eq $method) { throw 'IIS AddSslCertificate operation is unavailable.' }
         $instance = $method.CreateInstance()
         $instance.Input.SetAttributeValue('certificateHash', $leaf.Thumbprint)
         $instance.Input.SetAttributeValue('certificateStoreName', 'My')
+        # AddSslCertificate commits the binding and HTTP.sys SSL mapping itself.
         $instance.Execute()
-        $binding.SslFlags = [Microsoft.Web.Administration.SslFlags]($previousFlags -bor 1)
-        $manager.CommitChanges()
 
         $result = @{
             siteName = [string]$site.Name
@@ -91,6 +91,7 @@ try {
         }
         [Console]::Out.WriteLine(($result | ConvertTo-Json -Compress))
     } elseif ($payload.operation -eq 'rollback') {
+        $binding.SslFlags = [Microsoft.Web.Administration.SslFlags][int]$payload.previousSslFlags
         if ([string]$payload.previousCertificateHash -ne '') {
             $method = $binding.Methods['AddSslCertificate']
             if ($null -eq $method) { throw 'IIS AddSslCertificate operation is unavailable during rollback.' }
@@ -104,8 +105,6 @@ try {
             $instance = $method.CreateInstance()
             $instance.Execute()
         }
-        $binding.SslFlags = [Microsoft.Web.Administration.SslFlags][int]$payload.previousSslFlags
-        $manager.CommitChanges()
         [Console]::Out.WriteLine('{"status":"rolled_back"}')
     } else {
         throw 'Unsupported SSLGuard IIS operation.'
