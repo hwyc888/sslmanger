@@ -153,10 +153,6 @@ func Launch(dataDir string) error {
 	return launchHelper(dataDir)
 }
 
-func Run(args []string) error {
-	return runUpdater(args)
-}
-
 func readAgentConfig(dataDir string) (AgentConfig, error) {
 	path := filepath.Join(dataDir, "agent.json")
 	info, err := os.Lstat(path)
