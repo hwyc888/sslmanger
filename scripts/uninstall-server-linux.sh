@@ -12,6 +12,10 @@ if [ "$(id -u)" -ne 0 ]; then
   echo "Run this uninstaller as root (sudo)." >&2
   exit 1
 fi
+if ! command -v systemctl >/dev/null 2>&1; then
+  echo "systemd (systemctl) is required by this uninstaller." >&2
+  exit 1
+fi
 
 systemctl disable --now sslguard-server.service >/dev/null 2>&1 || true
 rm -f /etc/systemd/system/sslguard-server.service
