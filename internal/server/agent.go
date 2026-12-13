@@ -613,6 +613,10 @@ func (s *Server) handleListAgentTasks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePollTasks(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get(security.AgentTaskSigningProtocolHeader) != security.AgentTaskSigningProtocolVersion {
+		writeError(w, http.StatusUpgradeRequired, "agent_upgrade_required", "upgrade the Agent to a version that verifies signed task payloads")
+		return
+	}
 	agentID := r.Header.Get("X-SSLGuard-Agent-ID")
 	items, err := s.store.ClaimAgentTasks(agentID, time.Now().UTC(), 5*time.Minute, 5)
 	if err != nil {
