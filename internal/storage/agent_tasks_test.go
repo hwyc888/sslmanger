@@ -34,7 +34,7 @@ func TestAgentTaskLeaseAndCompletionRequireCurrentLease(t *testing.T) {
 
 	task := domain.AgentTask{
 		ID: "task-1", AgentID: "agent-1", Kind: "agent.ping",
-		Payload: json.RawMessage("{}"), MaxAttempts: 3, CreatedAt: now, UpdatedAt: now,
+		Payload: json.RawMessage("{}"), Signature: "signed-task-1", MaxAttempts: 3, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := store.CreateAgentTask(task); err != nil {
 		t.Fatal(err)
@@ -44,7 +44,7 @@ func TestAgentTaskLeaseAndCompletionRequireCurrentLease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(claimed) != 1 || claimed[0].Status != "leased" || claimed[0].Attempts != 1 || claimed[0].LeaseToken == "" {
+	if len(claimed) != 1 || claimed[0].Status != "leased" || claimed[0].Attempts != 1 || claimed[0].LeaseToken == "" || claimed[0].Signature != "signed-task-1" {
 		t.Fatalf("unexpected claimed tasks: %#v", claimed)
 	}
 
@@ -132,11 +132,11 @@ func TestDeploymentTaskRetryIsAtomicAndPreservesHistory(t *testing.T) {
 		t.Fatalf("fail original deployment: ok=%v err=%v", ok, err)
 	}
 
-	retry, err := store.CreateAgentTaskRetry("deploy-original", "deploy-retry", now.Add(time.Minute))
+	retry, err := store.CreateSignedAgentTaskRetry("deploy-original", "deploy-retry", "signed-deploy-retry", now.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if retry.Status != "queued" || retry.Attempts != 0 || retry.RetryOf != "deploy-original" ||
+	if retry.Status != "queued" || retry.Attempts != 0 || retry.Signature != "signed-deploy-retry" || retry.RetryOf != "deploy-original" ||
 		retry.AgentID != "agent-1" || retry.Kind != "nginx.deploy" || string(retry.Payload) != string(payload) {
 		t.Fatalf("unexpected retry task: %#v", retry)
 	}
