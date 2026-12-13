@@ -85,6 +85,13 @@ func TestCreateAgentUpgradeRequiresBootstrapAdminAndSignsDigest(t *testing.T) {
 	if !found {
 		t.Fatalf("Agent upgrade queue was not audited: %#v", audit)
 	}
+	duplicateRequest := httptest.NewRequest(http.MethodPost, "/api/v1/agents/agent-upgrade-1/upgrade", strings.NewReader(body))
+	duplicateRequest.Header.Set("Authorization", "Bearer bootstrap-secret")
+	duplicateResponse := httptest.NewRecorder()
+	app.Handler().ServeHTTP(duplicateResponse, duplicateRequest)
+	if duplicateResponse.Code != http.StatusConflict {
+		t.Fatalf("duplicate active upgrade status=%d body=%s", duplicateResponse.Code, duplicateResponse.Body.String())
+	}
 }
 
 func TestCreateAgentUpgradeRejectsInvalidTargetAndDigest(t *testing.T) {
