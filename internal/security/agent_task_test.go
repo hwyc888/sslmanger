@@ -98,6 +98,12 @@ func TestEnsureAgentTaskSigningKeyRejectsInvalidExistingFile(t *testing.T) {
 	if _, err := EnsureAgentTaskSigningKey(dataDir); err == nil {
 		t.Fatal("invalid existing signing key should be rejected, not replaced")
 	}
+	if err := os.WriteFile(path, make([]byte, ed25519.PrivateKeySize), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EnsureAgentTaskSigningKey(dataDir); err == nil {
+		t.Fatal("inconsistent Ed25519 private key contents should be rejected")
+	}
 }
 
 func mustEncodeTaskPublicKey(t *testing.T, privateKey ed25519.PrivateKey) string {
