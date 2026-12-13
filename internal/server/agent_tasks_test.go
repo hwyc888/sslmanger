@@ -57,6 +57,7 @@ func TestAgentTaskQueueRequiresAdminAndMtlSForDelivery(t *testing.T) {
 		VerifiedChains:   [][]*x509.Certificate{{agentCert}},
 	}
 	pollReq := httptest.NewRequest(http.MethodPost, "/api/v1/agent/tasks/poll", strings.NewReader(`{}`))
+	pollReq.Header.Set(security.AgentTaskSigningProtocolHeader, security.AgentTaskSigningProtocolVersion)
 	pollReq.TLS = agentTLS
 	pollRes := httptest.NewRecorder()
 	app.Handler().ServeHTTP(pollRes, pollReq)
