@@ -332,6 +332,7 @@ func TestSecurityAcceptanceOperationalInventoryReadsAreAudited(t *testing.T) {
 		ID: "cert-read", Domains: []string{"example.com"}, CA: "manual", Status: "active",
 		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(24 * time.Hour),
 		LastIssuedAt: now, CreatedAt: now, UpdatedAt: now,
+		CertificatePEM: []byte{}, IssuerPEM: []byte{},
 		PrivateKeyEncrypted: []byte("encrypted-private-key-marker"),
 		DNSCredentialEncrypted: []byte("encrypted-dns-credential-marker"),
 	}); err != nil {
