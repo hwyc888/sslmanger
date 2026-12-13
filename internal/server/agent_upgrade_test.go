@@ -131,6 +131,7 @@ func TestCreateAgentUpgradeRejectsInvalidTargetAndDigest(t *testing.T) {
 		want    int
 	}{
 		{name: "invalid version", agentID: "agent-linux", body: `{"version":"v0.8.0","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`, want: http.StatusBadRequest},
+		{name: "non-numeric version", agentID: "agent-linux", body: `{"version":"+0.8.0","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`, want: http.StatusBadRequest},
 		{name: "invalid digest", agentID: "agent-linux", body: `{"version":"0.8.0","sha256":"bad"}`, want: http.StatusBadRequest},
 		{name: "same version", agentID: "agent-linux", body: `{"version":"0.7.0","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`, want: http.StatusConflict},
 		{name: "older version", agentID: "agent-linux", body: `{"version":"0.6.9","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`, want: http.StatusConflict},
