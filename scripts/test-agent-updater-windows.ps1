@@ -89,21 +89,16 @@ try {
     $utf8
   )
 
-  $rollbackScript = Join-Path $testRoot 'scm-rollback.ps1'
-  @'
-param([string]$UpdaterPath, [string]$ProgramDataPath)
-$ErrorActionPreference = 'Stop'
-$env:PROGRAMDATA = $ProgramDataPath
-$logPath = Join-Path $ProgramDataPath 'scm-rollback.log'
-"SCM rollback command started: $(Get-Date -Format o)" | Set-Content -LiteralPath $logPath
-$output = & $UpdaterPath rollback 2>&1
-$exitCode = $LASTEXITCODE
-$output | Add-Content -LiteralPath $logPath
-"SCM rollback exit code: $exitCode" | Add-Content -LiteralPath $logPath
-exit $exitCode
-'@ | Set-Content -LiteralPath $rollbackScript -Encoding UTF8
-  $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-  $failureCommand = '"{0}" -NoProfile -ExecutionPolicy Bypass -File "{1}" -UpdaterPath "{2}" -ProgramDataPath "{3}"' -f $windowsPowerShell, $rollbackScript, $updaterPath, $testRoot
+  $rollbackScript = Join-Path $testRoot 'scm-rollback.cmd'
+  @"
+@echo off
+set "PROGRAMDATA=$testRoot"
+"$updaterPath" rollback > "$testRoot\scm-rollback.log" 2>&1
+echo ExitCode=%ERRORLEVEL%>> "$testRoot\scm-rollback.log"
+exit /b %ERRORLEVEL%
+"@ | Set-Content -LiteralPath $rollbackScript -Encoding ASCII
+  $windowsCommandProcessor = Join-Path $env:SystemRoot 'System32\cmd.exe'
+  $failureCommand = '"{0}" /c "{1}"' -f $windowsCommandProcessor, $rollbackScript
   & sc.exe failure $serviceName reset= 60 command= $failureCommand actions= run/1000 | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'Failed to configure Agent SCM failure actions and rollback command.' }
   & sc.exe failureflag $serviceName 1 | Out-Null
