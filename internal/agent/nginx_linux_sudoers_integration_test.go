@@ -42,6 +42,21 @@ func TestDeployNginxThroughRestrictedSudoers(t *testing.T) {
 	const hostname = "sslguard.example.test"
 	const port = 18444
 	bundle, caPEM := newTrustedNginxBundle(t, hostname)
+	leafBlock, _ := pem.Decode([]byte(bundle.CertificatePEM))
+	if leafBlock == nil {
+		t.Fatal("generated leaf certificate PEM is invalid")
+	}
+	leaf, err := x509.ParseCertificate(leafBlock.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots, err := x509.SystemCertPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: hostname, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}); err != nil {
+		t.Fatalf("generated leaf certificate is not valid under Go's system roots: issuer=%s subject=%s: %v", leaf.Issuer, leaf.Subject, err)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
