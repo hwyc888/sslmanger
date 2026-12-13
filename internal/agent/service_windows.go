@@ -54,11 +54,11 @@ func (p *serviceProgram) Execute(args []string, requests <-chan svc.ChangeReques
 			case svc.Interrogate:
 				changes <- status
 			case svc.Stop, svc.Shutdown:
-				changes <- svc.Status{State: svc.StopPending}
+				changes <- svc.Status{State: svc.StopPending, WaitHint: 20000}
 				cancel()
 				select {
 				case <-done:
-				case <-time.After(10 * time.Second):
+				case <-time.After(20 * time.Second):
 				}
 				return false, 0
 			}
