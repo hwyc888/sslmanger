@@ -87,12 +87,7 @@ EOF
 systemctl enable --now nginx
 nginx -t
 systemctl reload nginx
-sudo -u sslguard -- env SSL_CERT_FILE="$TMP_DIR/test-ca.crt" SSLGUARD_TEST_CA_CERT="$TMP_DIR/test-ca.crt" SSLGUARD_TEST_CA_KEY="$TMP_DIR/test-ca.key" "$TEST_BINARY" -test.run '^TestDeployNginxThroughRestrictedSudoers
-
-trap - EXIT HUP INT TERM
-cleanup
-echo "Nginx deployment through the real sslguard sudoers allowlist, systemd reload, TLS verification, and rollback acceptance passed."
- -test.v
+sudo -u sslguard -- env SSL_CERT_FILE="$TMP_DIR/test-ca.crt" SSLGUARD_TEST_CA_CERT="$TMP_DIR/test-ca.crt" SSLGUARD_TEST_CA_KEY="$TMP_DIR/test-ca.key" "$TEST_BINARY" -test.run TestDeployNginxThroughRestrictedSudoers -test.v
 
 trap - EXIT HUP INT TERM
 cleanup
