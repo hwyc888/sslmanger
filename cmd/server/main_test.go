@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hwyc888/sslmanger/internal/security"
 )
 
 func TestRunServerRequiresTLSCertificateAndKeyTogether(t *testing.T) {
@@ -68,6 +70,17 @@ func TestNormalizeServerNamesPreservesWildcardNames(t *testing.T) {
 	}
 	if len(names) != 1 || names[0] != "*.example.com" {
 		t.Fatalf("normalized server names=%#v, want [*.example.com]", names)
+	}
+}
+
+func TestRunServerCheckConfigRejectsCorruptAgentTaskSigningKey(t *testing.T) {
+	dataDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dataDir, security.AgentTaskSigningKeyFile), []byte("invalid-key"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err := runServer(context.Background(), []string{"--check-config", "--data-dir=" + dataDir})
+	if err == nil || !strings.Contains(err.Error(), "validate Agent task signing key") {
+		t.Fatalf("runServer error=%v, want corrupt task signing key error", err)
 	}
 }
 
