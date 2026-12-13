@@ -60,12 +60,21 @@ try {
     serverUrl = 'https://127.0.0.1:1'
     agentId = 'agent-updater-ci'
     name = 'Agent updater CI'
-    certFile = Join-Path $dataDir 'agent.crt'
-    keyFile = Join-Path $dataDir 'agent.key'
+    certFile = (Join-Path $dataDir 'agent.crt')
+    keyFile = (Join-Path $dataDir 'agent.key')
   } | ConvertTo-Json -Compress
   [System.IO.File]::WriteAllText($configPath, $config, $utf8)
-  & icacls.exe $dataDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /C | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw 'Failed to protect the Agent updater test data directory.' }
+  $probeStdout = Join-Path $testRoot 'agent-probe.stdout.log'
+  $probeStderr = Join-Path $testRoot 'agent-probe.stderr.log'
+  $probeArgs = 'run --config "' + $configPath + '"'
+  $probe = Start-Process -FilePath $agentPath -ArgumentList $probeArgs -PassThru -NoNewWindow -RedirectStandardOutput $probeStdout -RedirectStandardError $probeStderr
+  Start-Sleep -Seconds 3
+  if ($probe.HasExited) {
+    if (Test-Path $probeStdout) { Get-Content $probeStdout }
+    if (Test-Path $probeStderr) { Get-Content $probeStderr }
+    throw "Agent exited during interactive configuration preflight with code $($probe.ExitCode)."
+  }
+  Stop-Process -Id $probe.Id -Force
 
   $binPath = '"{0}" run --config "{1}"' -f $agentPath, $configPath
   & sc.exe create $serviceName binPath= $binPath start= demand obj= LocalSystem | Out-Null
@@ -82,8 +91,18 @@ try {
   Stop-Service -Name $serviceName -Force
   Wait-ServiceState $serviceName 'Stopped'
 
-  & $updaterPath rollback
-  if ($LASTEXITCODE -ne 0) { throw 'Windows Agent updater rollback command failed.' }
+  $rollbackOutput = & $updaterPath rollback 2>&1
+  $rollbackExitCode = $LASTEXITCODE
+  $rollbackOutput | ForEach-Object { Write-Host $_ }
+  if ($rollbackExitCode -ne 0) {
+    Get-Service -Name $serviceName -ErrorAction SilentlyContinue | Format-List *
+    Get-CimInstance Win32_Service -Filter "Name='$serviceName'" | Format-List State,StartMode,ExitCode,ServiceSpecificExitCode,PathName
+    & sc.exe queryex $serviceName
+    Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = (Get-Date).AddMinutes(-5) } -MaxEvents 20 -ErrorAction SilentlyContinue | Format-List TimeCreated,Id,LevelDisplayName,Message
+    if (Test-Path $probeStdout) { Get-Content $probeStdout }
+    if (Test-Path $probeStderr) { Get-Content $probeStderr }
+    throw 'Windows Agent updater rollback command failed.'
+  }
   Wait-ServiceState $serviceName 'Running'
 
   $versionOutput = (& $agentPath version | Out-String).Trim()
