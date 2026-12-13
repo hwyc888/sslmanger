@@ -8,7 +8,7 @@ UNINSTALL_SCRIPT="$SCRIPT_DIR/uninstall-agent-linux.sh"
 SITE_CONF="/etc/nginx/conf.d/sslguard-sudoers-smoke.conf"
 HOSTNAME="sslguard.example.test"
 CERT_DIR="/etc/sslguard/certs/$HOSTNAME"
-TEST_BINARY="/tmp/sslguard-nginx-sudoers-$.test"
+TEST_BINARY=""
 
 if [ "$(id -u)" -ne 0 ]; then
   echo "Run this acceptance test as root (sudo)." >&2
@@ -36,6 +36,7 @@ if [ -e /etc/sudoers.d/sslguard-nginx ] ||
   exit 1
 fi
 TMP_DIR=$(mktemp -d /tmp/sslguard-nginx-sudoers.XXXXXX)
+TEST_BINARY=$(mktemp /tmp/sslguard-nginx-sudoers.XXXXXX)
 
 cleanup() {
   rm -f "$SITE_CONF"
