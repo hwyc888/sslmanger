@@ -518,6 +518,15 @@ func (s *Server) handleCreateAgentUpgrade(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "unsupported_agent_platform", "automatic upgrades currently support Linux/AMD64 and Windows/AMD64 Agents")
 		return
 	}
+	activeUpgrade, err := s.store.HasActiveAgentUpgrade(agentID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	if activeUpgrade {
+		writeError(w, http.StatusConflict, "agent_upgrade_already_queued", "this Agent already has an active upgrade task")
+		return
+	}
 	if currentVersion, valid := parseAgentReleaseVersion(agent.Version); valid && compareAgentReleaseVersions(targetVersion, currentVersion) <= 0 {
 		writeError(w, http.StatusConflict, "agent_version_not_newer", "target Agent version must be newer than the currently reported version")
 		return
@@ -535,7 +544,7 @@ func (s *Server) handleCreateAgentUpgrade(w http.ResponseWriter, r *http.Request
 	}
 	task := domain.AgentTask{
 		ID: id, AgentID: agentID, Kind: "agent.upgrade", Payload: payload,
-		Status: "queued", MaxAttempts: 1, CreatedAt: now, UpdatedAt: now,
+		Status: "queued", MaxAttempts: 2, CreatedAt: now, UpdatedAt: now,
 	}
 	if err = s.createAgentTask(task); err != nil {
 		writeError(w, http.StatusInternalServerError, "task_create_failed", err.Error())
