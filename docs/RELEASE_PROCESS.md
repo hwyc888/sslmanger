@@ -19,7 +19,7 @@ git tag -a v0.7.0 -m "SSLGuard v0.7.0"
 git push origin v0.7.0
 ~~~
 
-Only `vMAJOR.MINOR.PATCH` tags trigger a published release. The tag value is embedded in the Server and Agent binaries. Non-tag CI builds continue to use the baseline version 0.6.0.
+Only `vMAJOR.MINOR.PATCH` tags trigger a published release. The tag value is embedded in the Server and Agent binaries. Non-tag CI builds use the current development baseline version 0.7.0 so CI artifacts can be used to bootstrap the updater-capable Agent before the first tagged release.
 
 ## Published assets
 
