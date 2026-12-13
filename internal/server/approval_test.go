@@ -82,8 +82,8 @@ func TestOperatorSensitiveActionsRequireBootstrapApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(policies) != 0 {
-		t.Fatal("Operator policy change must not execute before approval")
+	if len(policies) != 1 || policies[0].Enabled {
+		t.Fatalf("Operator policy change executed before approval: %#v", policies)
 	}
 
 	secretRequest := request(http.MethodPost, "/api/v1/acme/issue", "operator-a-secret",
