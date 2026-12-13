@@ -73,6 +73,38 @@ func TestAgentTaskSignatureBindsTaskIdentityAndPayload(t *testing.T) {
 	}
 }
 
+func TestAgentTaskSignatureSurvivesJSONDeliveryCanonicalization(t *testing.T) {
+	privateKey, err := GenerateAgentTaskSigningKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey, err := DecodeAgentTaskSigningPublicKey(mustEncodeTaskPublicKey(t, privateKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	createdAt := time.Date(2026, 12, 13, 6, 15, 0, 987, time.UTC)
+	payload := json.RawMessage(`{ "html": "<tag>&", "number": 1 }`)
+	signature, err := SignAgentTask(privateKey, "task-json", "agent-json", "nginx.deploy", payload, createdAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(struct {
+		Payload json.RawMessage `json:"payload"`
+	}{Payload: payload})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var delivered struct {
+		Payload json.RawMessage `json:"payload"`
+	}
+	if err := json.Unmarshal(wire, &delivered); err != nil {
+		t.Fatal(err)
+	}
+	if !VerifyAgentTaskSignature(publicKey, "task-json", "agent-json", "nginx.deploy", delivered.Payload, createdAt, signature) {
+		t.Fatalf("signature failed after JSON delivery canonicalization: payload=%s", delivered.Payload)
+	}
+}
+
 func TestAgentTaskSigningRejectsInvalidKeysAndPayloads(t *testing.T) {
 	privateKey, err := GenerateAgentTaskSigningKey()
 	if err != nil {
