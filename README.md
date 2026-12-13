@@ -15,7 +15,7 @@ Implemented:
 - Asynchronous public TLS certificate discovery with SAN, issuer, serial number, SHA-256 fingerprint, validity and chain metadata.
 - SSRF protection: private, loopback, link-local and reserved IP ranges are blocked by default. Private probing requires `--allow-private-probes`.
 - Agent enrollment with one-time tokens, local ECDSA identity keys, server-issued client certificates, mTLS heartbeat and task-poll foundation.
-- Durable Agent task queue with mTLS-bound task leasing, per-lease tokens, expiry retry limits and completion acknowledgements; allowlisted `agent.ping` and `nginx.deploy` tasks. No arbitrary remote shell execution.
+- Durable Agent task queue with mTLS-bound task leasing, per-lease tokens, expiry retry limits and completion acknowledgements; allowlisted `agent.ping` and `nginx.deploy` tasks. Ed25519 signatures bind each task ID, target Agent, kind, exact payload and creation time; Agents pin the server signing key and verify before execution, and the server verifies again before private-key delivery. Older Agents cannot claim tasks until upgraded. No arbitrary remote shell execution.
 - First Linux Nginx deployment flow: private-key material is fetched separately over mTLS only by the Agent holding the active task lease; fixed certificate paths, protected backups, `nginx -t`, service reload, live TLS fingerprint verification and rollback.
 - The first Windows IIS deployment flow updates an existing HTTPS binding on a named IIS site; pre-create the matching host-header/port binding and run the Windows Agent service as LocalSystem. See `docs/IIS_DEPLOYMENT.md`.
 - AES-256-GCM vault for ACME account keys, certificate private keys and DNS credentials. The vault key is stored separately as `vault.key` with restricted file permissions.
@@ -132,7 +132,7 @@ For the built-in self-signed control-center certificate, copy `agent-ca.crt` to 
 .\sslguard-agent.exe run --config C:\ProgramData\SSLGuard\Agent\agent.json
 ```
 
-The Agent reports heartbeat and polls the durable task queue over mTLS. Linux Agents can execute the allowlisted `agent.ping` and `nginx.deploy` tasks. Arbitrary shell/PowerShell execution is intentionally unsupported.
+The Agent reports heartbeat and polls the durable task queue over mTLS. On first poll it pins the server's Ed25519 task-signing public key in `agent.json`; every task is verified before execution. Upgrade the server before upgrading Agents: legacy Agents receive HTTP 426 and cannot claim tasks until updated. Linux Agents can execute the allowlisted `agent.ping` and `nginx.deploy` tasks. Arbitrary shell/PowerShell execution is intentionally unsupported. See [Signed Agent task payloads](docs/AGENT_TASK_SIGNING.md).
 
 ## Linux
 
@@ -150,7 +150,7 @@ The Linux Agent runs as the unprivileged sslguard user. The installer creates a 
 
 ## Data protection and backups
 
-- `vault.key` encrypts ACME account keys, managed certificate private keys and DNS credentials. **Back up `vault.key` together with `sslguard.db` and the data directory.** Losing the vault key makes encrypted secrets unrecoverable.
+- `vault.key` encrypts ACME account keys, managed certificate private keys and DNS credentials. `task-signing.key` protects Agent task authenticity. **Back up both keys together with `sslguard.db` and the data directory.** Losing the Vault key makes encrypted secrets unrecoverable; losing the task-signing key prevents existing Agents from verifying queued task signatures.
 - Protect backups with encryption and restrict access. Do not copy `vault.key` to the same unprotected location as a database backup.
 - SSLGuard provides an offline encrypted backup/restore utility. It snapshots SQLite consistently, includes the Vault and Agent CA identity files, uses scrypt with AES-256-CTR + HMAC-SHA256 authentication, and validates encrypted ACME, certificate-version and notification secrets before completing a restore.
 - Stop the SSLGuard server before creating a backup so the database and local identity files are captured from one quiescent data directory. Backup output must be outside the data directory. Restore always targets a new, non-existing directory and never overwrites existing data.
