@@ -27,8 +27,8 @@ This is trust-on-first-use pinning: protect the control-center TLS trust anchor 
 ## Upgrade sequence and compatibility
 
 1. Upgrade the SSLGuard Server first. The server creates or loads `task-signing.key`, signs legacy unsigned task records once, and begins requiring the signed-task protocol.
-2. Upgrade each Linux and Windows Agent using the normal installer. Existing Agent identity and `agent.json` are preserved.
-3. On the Agent's first poll after upgrade, the public key is pinned automatically. Later polls verify the pin and each task signature.
+2. Manually upgrade each Linux and Windows Agent once to version `0.7.0` or later using the normal platform installer. This release adds the updater helper; existing Agent identity and `agent.json` are preserved.
+3. On the Agent's first poll after upgrade, the public key is pinned automatically if it was not already pinned. Later polls verify the pin and each task signature.
 4. Confirm the Agent reports online and can execute a signed `agent.ping` task before scheduling deployments.
 
 An older Agent that does not advertise the signed-task protocol receives HTTP 426 and cannot claim tasks. Queued tasks remain queued until that Agent is upgraded; the server does not silently fall back to unsigned task delivery.
