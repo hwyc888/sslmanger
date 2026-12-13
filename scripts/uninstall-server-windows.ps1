@@ -33,8 +33,8 @@ if (Test-Path -LiteralPath $installDir) {
   Remove-Item -LiteralPath $installDir -Recurse -Force
 }
 if ($PurgeData -and (Test-Path -LiteralPath $effectiveDataDir)) {
-  $protectedDataRoot = [System.IO.Path]::GetFullPath((Join-Path $env:ProgramData 'SSLGuard')).TrimEnd('\\') + '\\'
-  $effectiveDataDir = [System.IO.Path]::GetFullPath($effectiveDataDir).TrimEnd('\\')
+  $protectedDataRoot = [System.IO.Path]::GetFullPath((Join-Path $env:ProgramData 'SSLGuard')).TrimEnd('\') + '\'
+  $effectiveDataDir = [System.IO.Path]::GetFullPath($effectiveDataDir).TrimEnd('\')
   if (-not $effectiveDataDir.StartsWith($protectedDataRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
     throw "Server data purge is limited to paths under $protectedDataRoot."
   }
