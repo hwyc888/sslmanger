@@ -102,7 +102,8 @@ $output | Add-Content -LiteralPath $logPath
 "SCM rollback exit code: $exitCode" | Add-Content -LiteralPath $logPath
 exit $exitCode
 '@ | Set-Content -LiteralPath $rollbackScript -Encoding UTF8
-  $failureCommand = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" -UpdaterPath "{1}" -ProgramDataPath "{2}"' -f $rollbackScript, $updaterPath, $testRoot
+  $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  $failureCommand = '"{0}" -NoProfile -ExecutionPolicy Bypass -File "{1}" -UpdaterPath "{2}" -ProgramDataPath "{3}"' -f $windowsPowerShell, $rollbackScript, $updaterPath, $testRoot
   & sc.exe failure $serviceName reset= 60 command= $failureCommand actions= run/1000 | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'Failed to configure Agent SCM failure actions and rollback command.' }
   & sc.exe failureflag $serviceName 1 | Out-Null
