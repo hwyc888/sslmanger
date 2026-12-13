@@ -41,10 +41,12 @@ func (s *Server) handleIssueACME(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListManagedCertificates(w http.ResponseWriter, r *http.Request) {
 	items, err := s.store.ListManagedCertificates()
 	if err != nil {
+		s.recordAudit(r, "certificate.inventory.read", "managed-certificates", "failed")
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
 	items = s.filterManagedCertificates(r, items)
+	s.recordAudit(r, "certificate.inventory.read", "managed-certificates", "success")
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
@@ -54,12 +56,15 @@ func (s *Server) handleGetManagedCertificate(w http.ResponseWriter, r *http.Requ
 	item, err := s.store.GetManagedCertificate(id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			s.recordAudit(r, "certificate.read", id, "not_found")
 			writeError(w, http.StatusNotFound, "not_found", "managed certificate not found")
 			return
 		}
+		s.recordAudit(r, "certificate.read", id, "failed")
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
+	s.recordAudit(r, "certificate.read", id, "success")
 	writeJSON(w, http.StatusOK, item)
 }
 
@@ -68,17 +73,21 @@ func (s *Server) handleListManagedCertificateVersions(w http.ResponseWriter, r *
 	if !s.requireCertificateScope(w, r, id) { return }
 	if _, err := s.store.GetManagedCertificate(id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			s.recordAudit(r, "certificate.versions.read", id, "not_found")
 			writeError(w, http.StatusNotFound, "not_found", "managed certificate not found")
 			return
 		}
+		s.recordAudit(r, "certificate.versions.read", id, "failed")
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
 	items, err := s.store.ListManagedCertificateVersions(id)
 	if err != nil {
+		s.recordAudit(r, "certificate.versions.read", id, "failed")
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
+	s.recordAudit(r, "certificate.versions.read", id, "success")
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
