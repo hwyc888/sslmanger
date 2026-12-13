@@ -114,10 +114,6 @@ $binding.AddSslCertificate($leaf.Thumbprint, 'My')
 Start-Website -Name ([string]$payload.siteName) | Out-Null
 [Console]::Out.WriteLine('{"status":"ready"}')
 `
-	if err := runIISIntegrationPowerShell(context.Background(), setupScript, setupPayload, nil); err != nil {
-		t.Fatalf("prepare real IIS test site: %v", err)
-	}
-
 	cleanupPayload := map[string]any{"siteName": siteName, "thumbprints": thumbprints, "caThumbprint": caThumbprint}
 	const cleanupScript = `
 $ErrorActionPreference = 'Continue'
@@ -145,6 +141,12 @@ try {
 			t.Logf("clean up IIS integration resources: %v", err)
 		}
 	})
+
+
+	if err := runIISIntegrationPowerShell(context.Background(), setupScript, setupPayload, nil); err != nil {
+		t.Fatalf("prepare real IIS test site: %v", err)
+	}
+
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
