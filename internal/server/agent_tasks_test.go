@@ -65,9 +65,13 @@ func TestAgentTaskQueueRequiresAdminAndMtlSForDelivery(t *testing.T) {
 	}
 	var pollBody struct {
 		Tasks []struct {
-			ID         string `json:"id"`
-			Kind       string `json:"kind"`
-			LeaseToken string `json:"leaseToken"`
+			ID         string          `json:"id"`
+			AgentID    string          `json:"agentId"`
+			Kind       string          `json:"kind"`
+			Payload    json.RawMessage `json:"payload"`
+			CreatedAt  time.Time       `json:"createdAt"`
+			Signature  string          `json:"signature"`
+			LeaseToken string          `json:"leaseToken"`
 		} `json:"tasks"`
 	}
 	if err = json.Unmarshal(pollRes.Body.Bytes(), &pollBody); err != nil {
@@ -75,6 +79,13 @@ func TestAgentTaskQueueRequiresAdminAndMtlSForDelivery(t *testing.T) {
 	}
 	if len(pollBody.Tasks) != 1 || pollBody.Tasks[0].Kind != "agent.ping" || pollBody.Tasks[0].LeaseToken == "" {
 		t.Fatalf("unexpected task delivery: %#v", pollBody.Tasks)
+	}
+	delivered := pollBody.Tasks[0]
+	if delivered.AgentID != "agent-1" || !security.VerifyAgentTaskSignature(
+		app.taskSigningPublicKey, delivered.ID, delivered.AgentID, delivered.Kind,
+		delivered.Payload, delivered.CreatedAt, delivered.Signature,
+	) {
+		t.Fatalf("Agent task delivery signature did not verify: %#v", delivered)
 	}
 
 	completionBody := `{"leaseToken":"` + pollBody.Tasks[0].LeaseToken + `","status":"succeeded","result":{"ok":true}}`
