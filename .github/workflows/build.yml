@@ -239,7 +239,7 @@ jobs:
       - name: Install Nginx and restricted-command dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y nginx sudo openssl
+          sudo apt-get install -y nginx sudo openssl ca-certificates
 
       - name: Build Agent and integration test binary
         run: |
