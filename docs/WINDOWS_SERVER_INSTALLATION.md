@@ -36,7 +36,7 @@ The installer runs the server's read-only `--check-config` preflight with the ef
   --tls-key="C:\ProgramData\SSLGuard\Server\certs\privkey.pem"
 ~~~
 
-The check validates listener and HTTP-01 ports, data-directory type, TLS certificate/key matching, certificate validity dates, Subject Alternative Names, and server-auth EKU when specified. It does not create or modify service data. It warns if a non-loopback listener uses the generated self-signed certificate or private-network probing is enabled. It does not verify external DNS/firewall reachability or certificate-chain trust from remote clients.
+The check validates listener host/port and HTTP-01 port syntax, generated-certificate server-name syntax, and data-directory type, TLS certificate/key matching, certificate validity dates, Subject Alternative Names, and server-auth EKU when specified. It does not create or modify service data. It warns if a non-loopback listener uses the generated self-signed certificate or private-network probing is enabled. It does not verify external DNS/firewall reachability or certificate-chain trust from remote clients.
 
 The first start creates `admin.token`, `enrollment.token`, `agent-ca.crt`, `agent-ca.key`, `vault.key`, and `sslguard.db` under the configured data directory. Protect and back up this directory; it contains the control-plane identity and encrypted certificate secrets. Read `admin.token` securely and never place it in source control or command history.
 
