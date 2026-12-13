@@ -368,6 +368,18 @@ func scanAgentTask(row rowScanner) (domain.AgentTask, error) {
 }
 
 
+func (s *Store) HasActiveAgentUpgrade(agentID string) (bool, error) {
+	if agentID == "" {
+		return false, errors.New("agent ID is required")
+	}
+	var exists int
+	err := s.db.QueryRow(
+		"SELECT EXISTS(SELECT 1 FROM agent_tasks WHERE agent_id=? AND kind='agent.upgrade' AND status IN ('queued','leased'))",
+		agentID,
+	).Scan(&exists)
+	return exists == 1, err
+}
+
 func (s *Store) GetAgentTaskForLease(agentID, taskID, leaseToken string, now time.Time) (domain.AgentTask, error) {
 	if agentID == "" || taskID == "" || leaseToken == "" {
 		return domain.AgentTask{}, errors.New("agent ID, task ID and lease token are required")
