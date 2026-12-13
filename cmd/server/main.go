@@ -97,10 +97,6 @@ func runServer(ctx context.Context, args []string) error {
 	} else if statErr != nil {
 		return fmt.Errorf("inspect Agent task signing key: %w", statErr)
 	}
-	taskSigningKey, err := security.EnsureAgentTaskSigningKey(*dataDir)
-	if err != nil {
-		return fmt.Errorf("initialize Agent task signing key: %w", err)
-	}
 	certPath, keyPath := *tlsCert, *tlsKey
 	if certPath == "" {
 		names, nameErr := normalizeServerNames(*serverNames)
@@ -131,6 +127,10 @@ func runServer(ctx context.Context, args []string) error {
 		if hasSignedTasks {
 			return fmt.Errorf("%s is missing but the database contains signed Agent tasks; restore it from a protected backup", security.AgentTaskSigningKeyFile)
 		}
+	}
+	taskSigningKey, err := security.EnsureAgentTaskSigningKey(*dataDir)
+	if err != nil {
+		return fmt.Errorf("initialize Agent task signing key: %w", err)
 	}
 	if err = store.SignUnsignedAgentTasks(func(task domain.AgentTask) (string, error) {
 		return security.SignAgentTask(taskSigningKey, task.ID, task.AgentID, task.Kind, task.Payload, task.CreatedAt)
