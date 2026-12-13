@@ -250,12 +250,18 @@ func TestSecurityAcceptanceSensitiveAdministrativeReadsAreAudited(t *testing.T) 
 	}
 	defer store.Close()
 
+	if err := store.CreateAccessToken(domain.AccessToken{
+		ID: "operator-read", Name: "Ops", Role: "operator", CreatedAt: time.Now().UTC(),
+	}, security.TokenHash("operator-secret")); err != nil {
+		t.Fatal(err)
+	}
+
 	app := New(store, "bootstrap-secret", "enrollment-secret", filepath.Join(dir, "enrollment.token"), nil, false, "test")
 	app.SetNotificationService(notifications.New(store, nil))
-	request := func(path string) *httptest.ResponseRecorder {
+	request := func(path, token string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, path, nil)
-		req.Header.Set("Authorization", "Bearer bootstrap-secret")
+		req.Header.Set("Authorization", "Bearer "+token)
 		res := httptest.NewRecorder()
 		app.Handler().ServeHTTP(res, req)
 		return res
@@ -264,30 +270,36 @@ func TestSecurityAcceptanceSensitiveAdministrativeReadsAreAudited(t *testing.T) 
 	for _, path := range []string{
 		"/api/v1/access-tokens",
 		"/api/v1/approvals",
-		"/api/v1/notifications/settings",
 		"/api/v1/audit-logs",
 	} {
-		if res := request(path); res.Code != http.StatusOK {
+		if res := request(path, "bootstrap-secret"); res.Code != http.StatusOK {
 			t.Fatalf("GET %s status=%d body=%s", path, res.Code, res.Body.String())
 		}
+	}
+	if res := request("/api/v1/notifications/settings", "operator-secret"); res.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/notifications/settings status=%d body=%s", res.Code, res.Body.String())
 	}
 
 	logs, err := store.ListAuditLogs(100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{
-		"access_token.list":          "access-tokens",
-		"approval.list":              "approvals",
-		"notification.settings.read": "notification-settings",
-		"audit_log.read":             "audit-logs",
+	type expectedEntry struct {
+		actor    string
+		resource string
+	}
+	want := map[string]expectedEntry{
+		"access_token.list":          {actor: "bootstrap-admin", resource: "access-tokens"},
+		"approval.list":              {actor: "bootstrap-admin", resource: "approvals"},
+		"notification.settings.read": {actor: "operator:Ops", resource: "notification-settings"},
+		"audit_log.read":             {actor: "bootstrap-admin", resource: "audit-logs"},
 	}
 	for _, item := range logs {
-		resource, ok := want[item.Action]
+		expected, ok := want[item.Action]
 		if !ok {
 			continue
 		}
-		if item.Actor != "bootstrap-admin" || item.Resource != resource || item.Result != "success" {
+		if item.Actor != expected.actor || item.Resource != expected.resource || item.Result != "success" {
 			t.Errorf("unexpected audit entry for %s: actor=%q resource=%q result=%q", item.Action, item.Actor, item.Resource, item.Result)
 		}
 		delete(want, item.Action)
@@ -299,7 +311,9 @@ func TestSecurityAcceptanceSensitiveAdministrativeReadsAreAudited(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(encoded), "bootstrap-secret") {
-		t.Fatal("administrative read audit records exposed the bearer token")
+	for _, secret := range []string{"bootstrap-secret", "operator-secret"} {
+		if strings.Contains(string(encoded), secret) {
+			t.Fatalf("administrative read audit records exposed a bearer token: %s", secret)
+		}
 	}
 }
