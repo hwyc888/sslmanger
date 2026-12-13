@@ -603,3 +603,126 @@ func TestScopedOperatorReadsOnlyAssignedCertificatesAgentsAndDeploymentHistory(t
 		}
 	}
 }
+
+
+func TestDomainScopedOperatorReadsOnlyAssignedDomainsAndDiscoveredCertificates(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "domain-scopes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Now().UTC()
+	domains := []domain.Domain{
+		{ID: "domain-a", Hostname: "allowed.example.com", Port: 443, SNI: "allowed.example.com", CreatedAt: now},
+		{ID: "domain-b", Hostname: "other.example.com", Port: 443, SNI: "other.example.com", CreatedAt: now},
+	}
+	for _, item := range domains {
+		if err := store.CreateDomain(item); err != nil {
+			t.Fatal(err)
+		}
+		cert := domain.Certificate{
+			ID: "cert-" + item.ID, Subject: "CN=" + item.Hostname, Issuer: "Test CA",
+			SerialNumber: item.ID, FingerprintSHA256: item.ID, DNSNames: []string{item.Hostname},
+			NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), ChainLength: 1,
+			ChainValid: true, DiscoveredAt: now,
+		}
+		if err := store.SaveProbe(item.ID, cert); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.CreateJob(domain.Job{
+			ID: "job-" + item.ID, DomainID: item.ID, Kind: "certificate_probe", Status: "succeeded",
+			CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app := New(store, "bootstrap-secret", "enroll-secret", filepath.Join(dir, "enrollment.token"), nil, false, "test")
+	request := func(method, path, token, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		res := httptest.NewRecorder()
+		app.Handler().ServeHTTP(res, req)
+		return res
+	}
+	if res := request(http.MethodPost, "/api/v1/access-tokens", "bootstrap-secret", "{\"name\":\"Invalid Domain\",\"role\":\"operator\",\"domainIds\":[\"missing-domain\"]}"); res.Code != http.StatusBadRequest {
+		t.Fatalf("invalid domain scope status=%d body=%s", res.Code, res.Body.String())
+	}
+	created := request(http.MethodPost, "/api/v1/access-tokens", "bootstrap-secret", "{\"name\":\"Domain Operator\",\"role\":\"operator\",\"expiresInDays\":90,\"domainIds\":[\"domain-a\"]}")
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create domain-scoped token status=%d body=%s", created.Code, created.Body.String())
+	}
+	var tokenBody struct {
+		Item  domain.AccessToken `json:"item"`
+		Token string             `json:"token"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &tokenBody); err != nil {
+		t.Fatal(err)
+	}
+	if tokenBody.Token == "" || len(tokenBody.Item.DomainIDs) != 1 || tokenBody.Item.DomainIDs[0] != "domain-a" || !tokenBody.Item.Scoped {
+		t.Fatalf("domain scope missing from created token: %#v", tokenBody.Item)
+	}
+	domainResponse := request(http.MethodGet, "/api/v1/domains", tokenBody.Token, "")
+	if domainResponse.Code != http.StatusOK {
+		t.Fatalf("domain list status=%d body=%s", domainResponse.Code, domainResponse.Body.String())
+	}
+	var domainBody struct {
+		Items []domain.Domain `json:"items"`
+	}
+	if err := json.Unmarshal(domainResponse.Body.Bytes(), &domainBody); err != nil {
+		t.Fatal(err)
+	}
+	if len(domainBody.Items) != 1 || domainBody.Items[0].ID != "domain-a" {
+		t.Fatalf("domain scope leaked other domains: %#v", domainBody.Items)
+	}
+	certificateResponse := request(http.MethodGet, "/api/v1/certificates", tokenBody.Token, "")
+	if certificateResponse.Code != http.StatusOK {
+		t.Fatalf("discovered certificate list status=%d body=%s", certificateResponse.Code, certificateResponse.Body.String())
+	}
+	var certificateBody struct {
+		Items []domain.Certificate `json:"items"`
+	}
+	if err := json.Unmarshal(certificateResponse.Body.Bytes(), &certificateBody); err != nil {
+		t.Fatal(err)
+	}
+	if len(certificateBody.Items) != 1 || certificateBody.Items[0].ID != "cert-domain-a" {
+		t.Fatalf("domain scope leaked discovered certificates: %#v", certificateBody.Items)
+	}
+	if res := request(http.MethodGet, "/api/v1/jobs/job-domain-a", tokenBody.Token, ""); res.Code != http.StatusOK {
+		t.Fatalf("assigned domain job status=%d body=%s", res.Code, res.Body.String())
+	}
+	if res := request(http.MethodGet, "/api/v1/jobs/job-domain-b", tokenBody.Token, ""); res.Code != http.StatusForbidden {
+		t.Fatalf("unassigned domain job status=%d body=%s", res.Code, res.Body.String())
+	}
+	if res := request(http.MethodPost, "/api/v1/domains/domain-b/probe", tokenBody.Token, "{}"); res.Code != http.StatusForbidden {
+		t.Fatalf("unassigned domain probe status=%d body=%s", res.Code, res.Body.String())
+	}
+	ctx := context.WithValue(context.Background(), accessIdentityKey{}, accessIdentity{
+		Role: "operator", Scoped: true, DomainIDs: []string{"domain-a"},
+	})
+	allowedProbe := httptest.NewRequest(http.MethodPost, "/api/v1/domains/domain-a/probe", nil).WithContext(ctx)
+	if !app.requireDomainScope(httptest.NewRecorder(), allowedProbe, domains[0]) {
+		t.Fatal("explicitly assigned domain should pass probe authorization")
+	}
+	if err := store.CreateAccessToken(domain.AccessToken{
+		ID: "legacy-operator", Name: "Legacy Operator", Role: "operator", CreatedAt: now,
+	}, security.TokenHash("legacy-operator-secret")); err != nil {
+		t.Fatal(err)
+	}
+	legacyResponse := request(http.MethodGet, "/api/v1/domains", "legacy-operator-secret", "")
+	if legacyResponse.Code != http.StatusOK {
+		t.Fatalf("legacy token domain list status=%d body=%s", legacyResponse.Code, legacyResponse.Body.String())
+	}
+	var legacyBody struct {
+		Items []domain.Domain `json:"items"`
+	}
+	if err := json.Unmarshal(legacyResponse.Body.Bytes(), &legacyBody); err != nil {
+		t.Fatal(err)
+	}
+	if len(legacyBody.Items) != 2 {
+		t.Fatalf("legacy unscoped token lost global domain visibility: %#v", legacyBody.Items)
+	}
+}
