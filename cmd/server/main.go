@@ -90,6 +90,10 @@ func runServer(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("initialize agent CA: %w", err)
 	}
+	taskSigningKey, err := security.EnsureAgentTaskSigningKey(*dataDir)
+	if err != nil {
+		return fmt.Errorf("initialize Agent task signing key: %w", err)
+	}
 	certPath, keyPath := *tlsCert, *tlsKey
 	if certPath == "" {
 		names, nameErr := normalizeServerNames(*serverNames)
@@ -112,6 +116,11 @@ func runServer(ctx context.Context, args []string) error {
 		return fmt.Errorf("open database: %w", err)
 	}
 	defer store.Close()
+	if err = store.SignUnsignedAgentTasks(func(task domain.AgentTask) (string, error) {
+		return security.SignAgentTask(taskSigningKey, task.ID, task.AgentID, task.Kind, task.Payload, task.CreatedAt)
+	}); err != nil {
+		return fmt.Errorf("sign legacy Agent tasks: %w", err)
+	}
 	bootstrapID, err := security.NewID()
 	if err != nil {
 		return fmt.Errorf("create bootstrap enrollment ID: %w", err)
@@ -123,7 +132,7 @@ func runServer(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("initialize encryption vault: %w", err)
 	}
-	app := server.New(store, adminToken, enrollToken, filepath.Join(*dataDir, "enrollment.token"), ca, *allowPrivate, version)
+	app := server.NewWithTaskSigningKey(store, adminToken, enrollToken, filepath.Join(*dataDir, "enrollment.token"), ca, *allowPrivate, version, taskSigningKey)
 	app.SetACMEService(acme.New(store, vault, *http01Port))
 	app.SetNotificationService(notifications.New(store, vault))
 	app.SetApprovalVault(vault)
@@ -180,6 +189,9 @@ func validateServerConfig(listen, dataDir, tlsCert, tlsKey, serverNames string, 
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("inspect --data-dir: %w", err)
+	}
+	if err := security.ValidateAgentTaskSigningKeyFile(dataDir); err != nil {
+		return nil, fmt.Errorf("validate Agent task signing key: %w", err)
 	}
 
 	var warnings []string
