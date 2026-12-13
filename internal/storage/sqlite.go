@@ -82,6 +82,8 @@ CREATE TABLE IF NOT EXISTS agent_tasks (
 );
 CREATE INDEX IF NOT EXISTS idx_agent_tasks_claim ON agent_tasks(agent_id,status,lease_expires_at_ns,created_at);
 CREATE INDEX IF NOT EXISTS idx_agent_tasks_created ON agent_tasks(created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_tasks_one_active_upgrade
+ ON agent_tasks(agent_id) WHERE kind='agent.upgrade' AND status IN ('queued','leased');
 CREATE TABLE IF NOT EXISTS agent_task_retries (
  original_task_id TEXT PRIMARY KEY REFERENCES agent_tasks(id) ON DELETE CASCADE,
  retry_task_id TEXT NOT NULL UNIQUE REFERENCES agent_tasks(id) ON DELETE CASCADE,
