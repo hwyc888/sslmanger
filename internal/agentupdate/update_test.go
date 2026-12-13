@@ -144,7 +144,7 @@ func makeSignedUpgradeTask(t *testing.T, privateKey []byte, agentID, version, di
 	}
 	task := SignedTask{
 		ID: "upgrade-task-1", AgentID: agentID, Kind: "agent.upgrade",
-		Payload: payload, CreatedAt: time.Date(2026, 12, 13, 7, 0, 0, 0, time.UTC),
+		Payload: payload, LeaseToken: "lease-upgrade-test", CreatedAt: time.Date(2026, 12, 13, 7, 0, 0, 0, time.UTC),
 	}
 	task.Signature, err = security.SignAgentTask(privateKey, task.ID, task.AgentID, task.Kind, task.Payload, task.CreatedAt)
 	if err != nil {
