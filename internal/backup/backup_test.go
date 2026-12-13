@@ -41,6 +41,39 @@ func TestEncryptedBackupRestorePreservesVaultProtectedData(t *testing.T) {
 	}
 }
 
+func TestBackupRejectsMissingTaskSigningKeyWhenSignedTasksExist(t *testing.T) {
+	dataDir := createBackupFixture(t)
+	store, err := storage.Open(filepath.Join(dataDir, "sslguard.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := store.CreateAgent(domain.Agent{
+		ID: "agent-backup-signing", Name: "backup-signing", OS: "linux", Arch: "amd64",
+		LastSeen: now, CreatedAt: now,
+	}); err != nil {
+		store.Close()
+		t.Fatal(err)
+	}
+	if err := store.CreateAgentTask(domain.AgentTask{
+		ID: "signed-task", AgentID: "agent-backup-signing", Kind: "agent.ping",
+		Payload: []byte(`{}`), Signature: "test-signature", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		store.Close()
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dataDir, security.AgentTaskSigningKeyFile)); err != nil {
+		t.Fatal(err)
+	}
+	backupPath := filepath.Join(t.TempDir(), "missing-task-key.enc")
+	if err := Create(dataDir, backupPath, []byte("correct horse battery staple")); err == nil {
+		t.Fatal("backup without the signing key must fail when signed tasks exist")
+	}
+}
+
 func TestRestoreRejectsWrongPassphraseAndDamagedBackup(t *testing.T) {
 	sourceDir := createBackupFixture(t)
 	backupPath := filepath.Join(t.TempDir(), "sslguard-backup.enc")
