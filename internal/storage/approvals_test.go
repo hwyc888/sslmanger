@@ -56,8 +56,8 @@ func TestApprovalRequestLifecycleAndRequesterFiltering(t *testing.T) {
 		t.Fatalf("finish approval: finished=%v err=%v", finished, err)
 	}
 	got, err := store.GetApprovalRequest("approval-a")
-	if err != nil || got.Status != "approved" || got.ResultID != "job-a" || string(got.PayloadEncrypted) != "ciphertext-a" {
-		t.Fatalf("unexpected completed approval: %#v err=%v", got, err)
+	if err != nil || got.Status != "approved" || got.ResultID != "job-a" || len(got.PayloadEncrypted) != 0 {
+		t.Fatalf("completed approval retained payload or has unexpected state: %#v err=%v", got, err)
 	}
 
 	rejected, err := store.RejectApprovalRequest("approval-b", "bootstrap-admin", "Not approved", now.Add(2*time.Minute))
@@ -92,7 +92,35 @@ func TestApprovalRequestsExpireAndCannotBeClaimed(t *testing.T) {
 		t.Fatalf("expired approval must not be claimable: claimed=%v err=%v", claimed, err)
 	}
 	got, err := store.GetApprovalRequest("expired-approval")
-	if err != nil || got.Status != "expired" {
-		t.Fatalf("approval status=%q err=%v, want expired", got.Status, err)
+	if err != nil || got.Status != "expired" || len(got.PayloadEncrypted) != 0 {
+		t.Fatalf("expired approval status=%q payload=%d err=%v", got.Status, len(got.PayloadEncrypted), err)
+	}
+}
+
+
+func TestStaleProcessingApprovalIsFailedAndSensitivePayloadCleared(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "approval-processing.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Now().UTC()
+	if err := store.CreateApprovalRequest(domain.ApprovalRequest{
+		ID: "stale-approval", Action: "certificate.renew", Resource: "cert-a", Summary: "Renew",
+		RequesterID: "operator-a", Status: "pending", CreatedAt: now.Add(-time.Hour),
+		ExpiresAt: now.Add(time.Hour), PayloadEncrypted: []byte("ciphertext"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := store.ClaimApprovalRequest("stale-approval", "bootstrap-admin", now.Add(-40*time.Minute))
+	if err != nil || !claimed {
+		t.Fatalf("claim approval: claimed=%v err=%v", claimed, err)
+	}
+	if err := store.ExpireApprovalRequests(now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.GetApprovalRequest("stale-approval")
+	if err != nil || got.Status != "failed" || len(got.PayloadEncrypted) != 0 || !strings.Contains(got.Error, "inspect resources") {
+		t.Fatalf("stale processing approval was not safely closed: %#v err=%v", got, err)
 	}
 }
