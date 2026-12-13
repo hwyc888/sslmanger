@@ -223,29 +223,24 @@ MIT. See `LICENSE`.
 
 Bootstrap administrators can create Operator or Viewer tokens with optional resource scopes:
 
-- `agentIds`: limit deployment operations to selected registered Agents.
-- `certificateIds`: limit deployment operations to selected managed certificates.
-- When both lists are supplied, a deployment must match both the Agent and certificate.
-- When only one list is supplied, the other dimension remains unrestricted.
-- Omitting both lists preserves the legacy global role behavior.
+- **agentIds**: restrict Agent inventory and Agent-targeted operations.
+- **certificateIds**: restrict managed-certificate access and certificate-targeted operations.
+- **domainIds**: restrict monitoring-domain inventory, discovered certificate inventory, job details, and domain probes.
+- When both Agent and certificate scopes are supplied, deployment operations must match both.
+- When both domain and certificate scopes are supplied, domain visibility must match both the explicit domain ID and the assigned certificate DNS names.
+- An omitted scope list leaves that resource dimension unrestricted; omitting all three preserves legacy global role behavior.
 
-Scopes are stored in a separate SQLite table and never include the raw token. The deployment create and failed-deployment retry APIs enforce the scopes server-side; denied actions are written to the audit log. Private-key export and token/audit administration remain Bootstrap-Admin-only.
-
-The current scope enforcement covers Nginx/IIS deployment creation and deployment retry. It does not yet provide resource-scoped read access to certificate metadata, renewal policies, or audit records.
-
+Scopes are stored separately from token hashes and validated against existing resources. Domain-scoped tokens can probe only explicitly assigned domains and cannot create new domains. Private-key export and token/audit administration remain Bootstrap-Admin-only.
 
 ## Scoped Operator read isolation
 
-Resource-scoped Operator tokens are filtered server-side on read APIs:
+Resource-scoped tokens are filtered server-side on read APIs:
 
-- Managed certificate lists and certificate detail/version endpoints.
-- Domain inventory and discovered certificate inventory associated with the allowed managed-certificate domains (including wildcard names).
-- Agent inventory.
-- Nginx/IIS deployment history and Agent task history.
-- Renewal policy lists, including filtering deployment targets by Agent scope.
-- Notification events by certificate.
-- Probe job detail by its certificate-associated domain.
+- Managed certificate lists, details, and version history by certificate scope.
+- Domain inventory, discovered public-certificate inventory, and job detail by domain scope and, when configured, certificate scope.
+- Agent inventory by Agent scope.
+- Nginx/IIS deployment history and Agent task history by the configured Agent and certificate scopes.
+- Renewal policy lists and deployment targets by certificate and Agent scopes.
+- Notification events by certificate scope.
 
-Certificate renewal and renewal-policy changes require the certificate scope. Renewal-policy deployment targets must also match the token's Agent scope. Scoped Operators cannot create/probe global domains or perform unrestricted ACME issuance/certificate import. Bootstrap Admin and legacy unscoped roles preserve their existing behavior.
-
-This increment does not introduce a separate domain-ID scope. Domain visibility is derived from the DNS names of managed certificates assigned to the token.
+Certificate renewal and renewal-policy changes require the certificate scope. Renewal-policy deployment targets must also match the token's Agent scope. Domain probing requires an explicit domain-ID assignment; scoped tokens cannot create domains or perform unrestricted ACME issuance/certificate import. Bootstrap Admin and legacy unscoped roles preserve their existing behavior.
