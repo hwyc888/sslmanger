@@ -96,13 +96,17 @@ func stageUpdate(dataDir string) error {
 		return err
 	}
 	if err = copyFileAtomic(staged, current, 0755); err != nil {
-		_ = copyFileAtomic(previous, current, currentInfo.Mode().Perm())
+		if restoreErr := copyFileAtomic(previous, current, currentInfo.Mode().Perm()); restoreErr != nil {
+			return fmt.Errorf("replace Agent binary: %w; restore previous binary: %v", err, restoreErr)
+		}
 		_ = os.Remove(statePath(dataDir))
 		_ = os.Remove(previous)
 		return fmt.Errorf("replace Agent binary: %w", err)
 	}
 	if err = verifyAgentBinary(current, payload.Version, payload.SHA256); err != nil {
-		_ = copyFileAtomic(previous, current, currentInfo.Mode().Perm())
+		if restoreErr := copyFileAtomic(previous, current, currentInfo.Mode().Perm()); restoreErr != nil {
+			return fmt.Errorf("verify replaced Agent binary: %w; restore previous binary: %v", err, restoreErr)
+		}
 		_ = os.Remove(statePath(dataDir))
 		_ = os.Remove(previous)
 		return fmt.Errorf("verify replaced Agent binary: %w", err)
