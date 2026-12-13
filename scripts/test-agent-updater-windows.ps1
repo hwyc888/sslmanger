@@ -154,6 +154,10 @@ exit /b %ERRORLEVEL%
   Stop-Service -Name $serviceName -Force
   Wait-ServiceState $serviceName 'Stopped'
   Copy-Item -LiteralPath $AgentBinaryPath -Destination $agentPath -Force
+  $watchdogCurrentVersion = (& $agentPath version | Out-String).Trim()
+  if ($watchdogCurrentVersion -notmatch 'SSLGuard Agent 0.7.0') {
+    throw "Watchdog test did not stage the expected new Agent binary. Actual output: $watchdogCurrentVersion"
+  }
   Copy-Item -LiteralPath $PreviousAgentBinaryPath -Destination (Join-Path $updatesDir 'previous-agent.exe') -Force
   [System.IO.File]::WriteAllText(
     (Join-Path $updatesDir 'state.json'),
