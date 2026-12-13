@@ -98,7 +98,7 @@ $env:PROGRAMDATA = $ProgramDataPath
 exit $LASTEXITCODE
 '@ | Set-Content -LiteralPath $rollbackScript -Encoding UTF8
   $failureCommand = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" -UpdaterPath "{1}" -ProgramDataPath "{2}"' -f $rollbackScript, $updaterPath, $testRoot
-  & sc.exe failure $serviceName reset= 60 command= ('"{0}"' -f $failureCommand) actions= run/1000 | Out-Null
+  & sc.exe failure $serviceName reset= 60 command= $failureCommand actions= run/1000 | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'Failed to configure Agent SCM failure actions and rollback command.' }
   & sc.exe failureflag $serviceName 1 | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'Failed to enable Agent SCM failure recovery for service exits.' }
