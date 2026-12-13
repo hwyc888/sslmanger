@@ -38,6 +38,10 @@ if ($PurgeData -and (Test-Path -LiteralPath $effectiveDataDir)) {
   if (-not $effectiveDataDir.StartsWith($protectedDataRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
     throw "Server data purge is limited to paths under $protectedDataRoot."
   }
+  & takeown.exe /F $effectiveDataDir /R /D Y | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Failed to take ownership of the server data directory for explicit purge.' }
+  & icacls.exe $effectiveDataDir /grant '*S-1-5-32-544:(OI)(CI)F' /T /C | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Failed to grant Administrators access for explicit purge.' }
   Remove-Item -LiteralPath $effectiveDataDir -Recurse -Force
   Write-Host "Server data was purged from $effectiveDataDir."
 } else {
