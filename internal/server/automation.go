@@ -33,6 +33,7 @@ type renewalPolicyUpdate struct {
 func (s *Server) handleListRenewalPolicies(w http.ResponseWriter, r *http.Request) {
 	items, err := s.store.GetRenewalPolicies()
 	if err != nil {
+		s.recordAudit(r, "renewal_policy.list", "renewal-policies", "failed")
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
@@ -59,6 +60,7 @@ func (s *Server) handleListRenewalPolicies(w http.ResponseWriter, r *http.Reques
 		}
 		items = filtered
 	}
+	s.recordAudit(r, "renewal_policy.list", "renewal-policies", "success")
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
@@ -311,6 +313,7 @@ func (s *Server) handleTestNotification(w http.ResponseWriter, r *http.Request) 
 func (s *Server) handleListNotificationEvents(w http.ResponseWriter, r *http.Request) {
 	items, err := s.store.ListNotificationEvents(50)
 	if err != nil {
+		s.recordAudit(r, "notification.events.read", "notification-events", "failed")
 		writeError(w, http.StatusInternalServerError, "notification_events_read_failed", err.Error())
 		return
 	}
@@ -320,6 +323,7 @@ func (s *Server) handleListNotificationEvents(w http.ResponseWriter, r *http.Req
 		for _, item := range items { if certificateScopeAllows(identity, item.CertificateID) { filtered = append(filtered, item) } }
 		items = filtered
 	}
+	s.recordAudit(r, "notification.events.read", "notification-events", "success")
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
