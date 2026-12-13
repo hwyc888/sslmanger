@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"path/filepath"
 	"time"
 
@@ -99,7 +100,7 @@ CREATE TABLE IF NOT EXISTS access_tokens (
 CREATE INDEX IF NOT EXISTS idx_access_tokens_active ON access_tokens(revoked_at,expires_at);
 CREATE TABLE IF NOT EXISTS access_token_scopes (
  token_id TEXT NOT NULL REFERENCES access_tokens(id) ON DELETE CASCADE,
- scope_type TEXT NOT NULL CHECK(scope_type IN ('agent','certificate')),
+ scope_type TEXT NOT NULL CHECK(scope_type IN ('agent','certificate','domain')),
  resource_id TEXT NOT NULL,
  PRIMARY KEY(token_id,scope_type,resource_id)
 );
@@ -195,7 +196,45 @@ CREATE TABLE IF NOT EXISTS notification_events (
 );
 CREATE INDEX IF NOT EXISTS idx_notification_events_pending ON notification_events(status,next_attempt_at,created_at);
 `)
-	return err
+	if err != nil {
+		return err
+	}
+	return migrateAccessTokenScopeTypes(db)
+}
+
+func migrateAccessTokenScopeTypes(db *sql.DB) error {
+	var schema string
+	err := db.QueryRow("SELECT sql FROM sqlite_master WHERE type='table' AND name='access_token_scopes'").Scan(&schema)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if strings.Contains(strings.ToLower(schema), "'domain'") {
+		return nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("ALTER TABLE access_token_scopes RENAME TO access_token_scopes_legacy"); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("CREATE TABLE access_token_scopes (token_id TEXT NOT NULL REFERENCES access_tokens(id) ON DELETE CASCADE, scope_type TEXT NOT NULL CHECK(scope_type IN ('agent','certificate','domain')), resource_id TEXT NOT NULL, PRIMARY KEY(token_id,scope_type,resource_id))"); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("INSERT INTO access_token_scopes(token_id,scope_type,resource_id) SELECT token_id,scope_type,resource_id FROM access_token_scopes_legacy"); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("DROP TABLE access_token_scopes_legacy"); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("CREATE INDEX IF NOT EXISTS idx_access_token_scopes_lookup ON access_token_scopes(token_id,scope_type,resource_id)"); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) CreateDomain(d domain.Domain) error {
