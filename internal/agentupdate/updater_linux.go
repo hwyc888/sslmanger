@@ -147,9 +147,19 @@ func prepareStartup(dataDir string) error {
 }
 
 func confirmUpdate(dataDir string) error {
+	_, payload, err := verifyPending(dataDir)
+	if err != nil {
+		return err
+	}
+	currentVersion, err := currentBinaryVersion(filepath.Join(dataDir, "bin", "sslguard-agent"))
+	if err != nil {
+		return err
+	}
+	if currentVersion != payload.Version {
+		return fmt.Errorf("running Agent version %s does not match pending version %s", currentVersion, payload.Version)
+	}
 	info, err := os.Lstat(statePath(dataDir))
 	if errors.Is(err, os.ErrNotExist) {
-		cleanupUpdateFiles(dataDir)
 		return nil
 	}
 	if err != nil {
@@ -163,20 +173,14 @@ func confirmUpdate(dataDir string) error {
 		return err
 	}
 	var state updateState
-	if err = json.Unmarshal(data, &state); err != nil || state.Version == "" {
+	if err = json.Unmarshal(data, &state); err != nil || state.Version != payload.Version {
 		return errors.New("Agent update confirmation state is invalid")
-	}
-	currentVersion, err := currentBinaryVersion(filepath.Join(dataDir, "bin", "sslguard-agent"))
-	if err != nil {
-		return err
-	}
-	if currentVersion != state.Version {
-		return fmt.Errorf("running Agent version %s does not match pending version %s", currentVersion, state.Version)
 	}
 	if err = os.Remove(statePath(dataDir)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	cleanupUpdateFiles(dataDir)
+	_ = os.Remove(previousBinaryPath(dataDir))
+	_ = os.Remove(stagedBinaryPath(dataDir))
 	return nil
 }
 
