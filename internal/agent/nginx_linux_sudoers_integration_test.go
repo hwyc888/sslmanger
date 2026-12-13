@@ -14,7 +14,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
-	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -202,4 +201,3 @@ func newTrustedNginxBundle(t *testing.T, hostname string) (certificateBundle, []
 	}, caPEM
 }
 
-var _ = errors.Is
