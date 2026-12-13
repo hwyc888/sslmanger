@@ -1,0 +1,114 @@
+#!/usr/bin/env sh
+set -eu
+
+BIN_SOURCE="${1:-./sslguard-server}"
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+INSTALL_SCRIPT="$SCRIPT_DIR/install-server-linux.sh"
+UNINSTALL_SCRIPT="$SCRIPT_DIR/uninstall-server-linux.sh"
+SERVICE="sslguard-server.service"
+DATA_DIR="/var/lib/sslguard-server"
+ENV_FILE="/etc/sslguard/server.env"
+PORT=18443
+MARKER="$DATA_DIR/upgrade-preservation-marker.txt"
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "Run this acceptance test as root (sudo)." >&2
+  exit 1
+fi
+if [ ! -f "$BIN_SOURCE" ]; then
+  echo "Server binary not found: $BIN_SOURCE" >&2
+  exit 1
+fi
+if ! command -v systemctl >/dev/null 2>&1 || ! systemctl is-system-running >/dev/null 2>&1; then
+  echo "A running systemd system manager is required." >&2
+  exit 1
+fi
+if systemctl cat "$SERVICE" >/dev/null 2>&1; then
+  echo "$SERVICE already exists; refusing to alter an unrelated service." >&2
+  exit 1
+fi
+
+cleanup() {
+  "$UNINSTALL_SCRIPT" --purge-data >/dev/null 2>&1 || true
+}
+trap cleanup EXIT HUP INT TERM
+
+"$INSTALL_SCRIPT" "$BIN_SOURCE"
+sed -i "s|^SSLGUARD_LISTEN=.*|SSLGUARD_LISTEN=127.0.0.1:$PORT|" "$ENV_FILE"
+sed -i 's|^SSLGUARD_HTTP01_PORT=.*|SSLGUARD_HTTP01_PORT=18080|' "$ENV_FILE"
+systemctl daemon-reload
+systemctl enable --now "$SERVICE"
+
+wait_for_health() {
+  attempt=0
+  while [ "$attempt" -lt 30 ]; do
+    if systemctl is-active --quiet "$SERVICE" &&
+      curl --fail --silent --show-error --insecure --max-time 2 "https://127.0.0.1:$PORT/healthz" 2>/dev/null | grep -F '"status":"ok"' >/dev/null; then
+      return 0
+    fi
+    attempt=$((attempt + 1))
+    sleep 1
+  done
+  systemctl status "$SERVICE" --no-pager || true
+  journalctl -u "$SERVICE" -n 80 --no-pager || true
+  echo "SSLGuard Server did not become healthy on port $PORT." >&2
+  return 1
+}
+
+wait_for_health
+systemctl is-enabled --quiet "$SERVICE"
+printf '%s\n' 'preserve-this-data' > "$MARKER"
+
+# Upgrade an active service and verify the data directory is unchanged.
+"$INSTALL_SCRIPT" "$BIN_SOURCE"
+wait_for_health
+if [ ! -f "$MARKER" ]; then
+  echo "Active-service upgrade did not preserve server data." >&2
+  exit 1
+fi
+
+# An upgrade must not start a service that was already stopped.
+systemctl stop "$SERVICE"
+if systemctl is-active --quiet "$SERVICE"; then
+  echo "Service did not stop before inactive-upgrade test." >&2
+  exit 1
+fi
+"$INSTALL_SCRIPT" "$BIN_SOURCE"
+if systemctl is-active --quiet "$SERVICE"; then
+  echo "Upgrade unexpectedly started a previously stopped service." >&2
+  exit 1
+fi
+systemctl start "$SERVICE"
+wait_for_health
+
+# Default uninstall removes service files but preserves data and settings.
+"$UNINSTALL_SCRIPT"
+if systemctl cat "$SERVICE" >/dev/null 2>&1; then
+  echo "Default uninstall left the systemd unit installed." >&2
+  exit 1
+fi
+if [ ! -f "$MARKER" ] || [ ! -f "$ENV_FILE" ]; then
+  echo "Default uninstall did not preserve server data and environment settings." >&2
+  exit 1
+fi
+if [ -e /usr/local/bin/sslguard-server ]; then
+  echo "Default uninstall left the server binary installed." >&2
+  exit 1
+fi
+
+# Reinstall against the preserved state, then explicitly purge it.
+"$INSTALL_SCRIPT" "$BIN_SOURCE"
+systemctl enable --now "$SERVICE"
+wait_for_health
+"$UNINSTALL_SCRIPT" --purge-data
+if [ -e "$DATA_DIR" ] || [ -e "$ENV_FILE" ] || [ -e /etc/sslguard/server ]; then
+  echo "Explicit purge did not remove the selected server state." >&2
+  exit 1
+fi
+if ! id sslguard-server >/dev/null 2>&1 || ! getent group sslguard-server >/dev/null 2>&1; then
+  echo "Uninstall unexpectedly removed the dedicated service identity." >&2
+  exit 1
+fi
+
+trap - EXIT HUP INT TERM
+echo "Linux systemd install, HTTPS health, active/inactive upgrade, uninstall preservation, reinstall, and explicit purge acceptance passed."
