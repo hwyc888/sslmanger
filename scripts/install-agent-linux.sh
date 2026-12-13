@@ -2,7 +2,7 @@
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-BIN_SOURCE="${1:-$SCRIPT_DIR/sslguard-agent}"
+BIN_SOURCE="${1:-./sslguard-agent}"
 INSTALL_DIR="/usr/local/bin"
 DATA_DIR="/var/lib/sslguard-agent"
 SUDOERS_FILE="/etc/sudoers.d/sslguard-nginx"
@@ -42,19 +42,20 @@ else
   usermod --gid sslguard sslguard
 fi
 
+sudoers_tmp=$(mktemp)
 was_active=0
 if systemctl is-active --quiet sslguard-agent.service; then
   was_active=1
   systemctl stop sslguard-agent.service
 fi
-sudoers_tmp=$(mktemp)
 cleanup() {
   rm -f "$sudoers_tmp"
   if [ "$was_active" -eq 1 ]; then
     systemctl start sslguard-agent.service >/dev/null 2>&1 || true
   fi
 }
-trap cleanup EXIT HUP INT TERM
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 
 install -d -m 0755 "$INSTALL_DIR"
 install -d -o sslguard -g sslguard -m 0700 "$DATA_DIR"
