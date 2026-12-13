@@ -1,0 +1,129 @@
+# Production acceptance runbook
+
+This runbook closes the gap between automated CI acceptance and acceptance in an operator-owned environment. Record the results before calling a deployment production-ready or creating a V1.0 release candidate.
+
+**Important:** CI uses Pebble, isolated Nginx/IIS test hosts, and test credentials. It does not prove that a customer domain, production CA account, mail provider, Webhook receiver, firewall, or target server is configured correctly. Do not mark a production gate complete based only on CI.
+
+## 1. Release and environment baseline
+
+- [ ] Confirm the target release commit is merged into `main` and the main-branch GitHub Actions run is green.
+- [ ] Record the Server and Agent versions, OS versions, database location, and intended deployment targets.
+- [ ] Use a dedicated staging domain and isolated staging hosts for first acceptance. Do not test rollback or invalid certificates against a production site.
+- [ ] Confirm inbound/outbound firewall rules, DNS ownership, time synchronization, and the control-center TLS endpoint.
+- [ ] Run `sslguard-server --check-config` with the effective service arguments. Linux systemd runs it automatically before startup; the Windows Server installer runs it before service replacement.
+- [ ] Confirm the control-center data directory, `vault.key`, Agent CA private key, bootstrap administrator token, and backup passphrases are protected.
+- [ ] Create and verify an encrypted backup before the first production onboarding or migration.
+
+Record only non-secret evidence. Never attach bearer tokens, EAB HMAC values, DNS API tokens, SMTP passwords, Webhook bearer tokens, private keys, or PFX passwords to tickets or acceptance reports.
+
+## 2. ACME and commercial certificate acceptance
+
+### ACME staging
+
+- [ ] Select a domain the operator controls and confirm its public DNS records.
+- [ ] For HTTP-01, confirm the CA validation path can reach TCP port 80 on the SSLGuard challenge responder or the configured reverse proxy. A custom local `--http-01-port` does not change the CA's public port requirement.
+- [ ] For DNS-01, use a Cloudflare API token with only the required `Zone:Read` and `DNS:Edit` permissions.
+- [ ] Issue a staging certificate and confirm the SAN set, issuer, serial number, fingerprint, validity dates, and certificate/private-key match.
+- [ ] Confirm the ACME account and certificate private key are encrypted in the local Vault and are not returned by management APIs.
+- [ ] Trigger a staging renewal and verify that the managed certificate ID remains stable and the previous certificate version is retained.
+- [ ] If the CA requires External Account Binding, use provider-issued EAB credentials and verify initial account registration plus a later renewal using the persisted account.
+
+Pebble CI verifies RFC 8555 account registration, HTTP-01 validation, issuance, encrypted persistence, renewal, version history, and a separate mandatory-EAB profile. Pebble test EAB values are public fixtures and must never be used with a production CA.
+
+### Production CA
+
+- [ ] After staging passes, repeat issuance with the authorized production CA account and the operator-owned domain.
+- [ ] Confirm the production certificate chain is trusted by the intended clients and contains every required hostname.
+- [ ] Confirm the CA's account, rate-limit, validation, renewal, and revocation policies are understood.
+- [ ] Enable automatic renewal only after the production renewal window and recovery process are agreed.
+- [ ] Confirm a successful production renewal creates a version snapshot and the expected deployment tasks are queued.
+
+**Commercial CA boundary:** SSLGuard can import and manage manually purchased PEM/PFX certificates, validate their private keys, preserve versions, and deploy them. Provider-specific commercial CA purchase/renewal APIs are not connected. Manually imported certificates are not automatically renewed; they must be renewed with the provider and re-imported.
+
+## 3. SMTP and Webhook acceptance
+
+### SMTP
+
+- [ ] Configure a real SMTP hostname, port, sender, and recipient list.
+- [ ] Confirm the provider advertises STARTTLS. SSLGuard requires STARTTLS; implicit-TLS-only SMTP on port 465 is not supported in this release.
+- [ ] Configure authentication only when required and confirm the password is stored in the Vault.
+- [ ] Send a test notification from the console and confirm delivery at the intended mailbox.
+- [ ] Trigger a staging expiry or renewal event and verify the expected message, deduplication, and retry behavior.
+
+### Webhook
+
+- [ ] Configure an HTTPS endpoint controlled by the operator.
+- [ ] Add a Bearer token only if the receiver requires it; verify that the settings API never returns the token.
+- [ ] Send a test notification and confirm the receiver processes the event.
+- [ ] Confirm the receiver honors the `Idempotency-Key` header because delivery is at-least-once and retries can produce duplicates.
+- [ ] Exercise a controlled receiver failure in staging and verify bounded retry behavior and the final delivery event.
+
+Record provider response codes and event IDs, but redact authorization headers and credentials.
+
+## 4. Linux Nginx deployment acceptance
+
+- [ ] Use a real Linux host with systemd and the supported Nginx service named `nginx`.
+- [ ] Install the Agent and verify that it runs as the unprivileged `sslguard` user.
+- [ ] Verify the sudoers allowlist permits only the documented Nginx configuration-test and reload commands.
+- [ ] Prepare the Nginx virtual host manually with the fixed SSLGuard certificate and key paths. SSLGuard does not edit Nginx virtual-host configuration.
+- [ ] Enroll the Agent over mTLS and verify its heartbeat and task polling.
+- [ ] Deploy a certificate whose chain is trusted by the host's normal TLS trust store; staging or otherwise untrusted certificates fail normal TLS verification.
+- [ ] Verify `nginx -t`, service reload, served SNI hostname, and live leaf-certificate SHA-256 fingerprint.
+- [ ] On an isolated staging host, attempt a deployment with an untrusted replacement and verify that the Agent restores the previous files and reloads the previous certificate.
+- [ ] Review deployment history, rollback result, backup location, and file permissions.
+
+The Nginx integration has hosted CI coverage, including a real Nginx instance and the unprivileged Agent/sudoers/systemd path. The operator must still validate its actual host, firewall, virtual host, trust store, and service policy.
+
+## 5. Windows IIS deployment acceptance
+
+- [ ] Use Windows Server 2019 or newer with IIS and IIS Management Tools installed.
+- [ ] Confirm the Windows Agent service runs as LocalSystem.
+- [ ] Pre-create the exact IIS site and HTTPS hostname/port binding. Enable SNI for host-header bindings.
+- [ ] Enroll the Agent over mTLS and verify heartbeat and task polling.
+- [ ] Deploy a certificate trusted by the target Windows host and verify the LocalMachine\\My import, exact binding association, SNI flag, and served TLS fingerprint.
+- [ ] On an isolated staging site, attempt an untrusted replacement and verify that the previous certificate hash, store, and SSL flags are restored.
+- [ ] Review deployment history and certificate-store retention. Rollback intentionally does not delete a certificate that may be shared by another binding or service.
+
+CI exercises real IIS PFX import, SNI binding, TLS verification, untrusted-certificate rejection, and rollback on a Windows Server runner. Repeat the workflow on the exact production Windows Server/IIS version and configuration before rollout.
+
+## 6. Backup, restore, and Vault rotation
+
+- [ ] Stop the SSLGuard Server before creating an offline backup.
+- [ ] Store the encrypted backup outside the data directory and keep the passphrase file separate.
+- [ ] Confirm the backup includes the SQLite database, `vault.key`, Agent CA identity files, and Vault-encrypted records.
+- [ ] Restore to a new, non-existing directory. Do not restore over the live data directory.
+- [ ] Start a staging instance against the restored directory and verify database integrity, certificate metadata, private-key export, ACME account use, and Agent identity continuity.
+- [ ] For Vault rotation, create and retain the pre-rotation backup, rotate into a separate new data directory, validate the new key, and verify certificate export/renewal and Agent connectivity before cutover.
+- [ ] Keep the original data directory and pre-rotation backup protected until post-cutover acceptance is complete.
+
+Never delete the original directory or backup as part of the acceptance test. Losing `vault.key` or the backup passphrase makes protected secrets unrecoverable.
+
+## 7. Security, RBAC, and approvals
+
+- [ ] Verify Bootstrap Admin, Operator, and Viewer behavior using separate test tokens.
+- [ ] Confirm Viewer is read-only and cannot access Bootstrap-Admin-only token administration, audit logs, or private-key export.
+- [ ] Create a scoped Operator token and verify allowed Agent/certificate/domain operations.
+- [ ] Verify an out-of-scope `agent.ping` request returns HTTP 403 and writes an audit denial without disclosing whether an unknown Agent ID exists.
+- [ ] Submit a sensitive Operator action and verify it remains pending until Bootstrap Admin approval; test both approval and rejection in staging.
+- [ ] Verify revoked/expired requester tokens cannot execute pending approvals.
+- [ ] Inspect audit logs and confirm they contain actor, resource identifiers, and outcomes but no credentials, raw tokens, private keys, EAB secrets, or PFX passwords.
+
+See `SECURITY_ACCEPTANCE.md`, `SCOPED_ACCESS_TOKENS.md`, and `APPROVAL_WORKFLOW.md` for the automated policy and recovery coverage.
+
+## 8. Evidence and release gate
+
+Record each gate as **Pass**, **Fail**, or **Not run** with the environment, software version, date, operator, and a link to sanitized evidence. Do not mark a gate Pass based on a source-code review alone.
+
+| Acceptance area | Automated CI evidence | Operator-owned production evidence |
+|---|---|---|
+| Go tests, Vet, UI build, Windows/Linux builds | Required CI jobs | Main-branch CI run |
+| RBAC, scopes, approvals, audit, backup/rotation tests | Security and package tests | Role/scope checks against intended operating policy |
+| ACME and EAB | Pebble issuance/renewal and mandatory-EAB profiles | Authorized production CA account and controlled domain |
+| Linux Nginx | Real Nginx and rollback smoke tests | Actual Linux host, vhost, firewall, trust store |
+| Windows IIS | Real IIS PFX/SNI/rollback smoke test | Actual target Windows Server/IIS environment |
+| SMTP and Webhook | Code-path and unit coverage | Real mail provider and receiving HTTPS endpoint |
+| Backup and restore | Automated integrity and Vault tests | Operator backup, restore, and cutover rehearsal |
+
+A V1.0 release candidate must not be declared production-accepted until every gate required by its release scope has operator-owned evidence. If a gate cannot be run, document it as pending and narrow the release claims accordingly.
+
+Follow `RELEASE_PROCESS.md` for version updates, annotated tags, Sigstore checksum verification, and GitHub build-provenance attestations.
