@@ -43,7 +43,7 @@ func TestLinuxUpdaterRollsBackAfterSecondUnconfirmedStart(t *testing.T) {
 	}
 	task := SignedTask{
 		ID: "linux-upgrade-task", AgentID: "agent-linux", Kind: "agent.upgrade",
-		Payload: payload, CreatedAt: time.Date(2026, 12, 13, 7, 10, 0, 0, time.UTC),
+		Payload: payload, LeaseToken: "lease-linux-upgrade", CreatedAt: time.Date(2026, 12, 13, 7, 10, 0, 0, time.UTC),
 	}
 	task.Signature, err = security.SignAgentTask(privateKey, task.ID, task.AgentID, task.Kind, task.Payload, task.CreatedAt)
 	if err != nil {
