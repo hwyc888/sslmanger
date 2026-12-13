@@ -102,8 +102,12 @@ exit $LASTEXITCODE
   if ($LASTEXITCODE -ne 0) { throw 'Failed to configure Agent SCM failure actions.' }
   & sc.exe failureflag $serviceName 1 | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'Failed to enable Agent SCM failure recovery for service exits.' }
-  & sc.exe failurecommand $serviceName $failureCommand | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw 'Failed to configure Agent SCM rollback command.' }
+  $failureCommandOutput = & sc.exe failurecommand $serviceName $failureCommand 2>&1
+  $failureCommandExitCode = $LASTEXITCODE
+  if ($failureCommandExitCode -ne 0) {
+    $failureCommandOutput | ForEach-Object { Write-Host $_ }
+    throw "Failed to configure Agent SCM rollback command (exit $failureCommandExitCode): $failureCommand"
+  }
   $configuredFailureCommand = (& sc.exe qfailurecommand $serviceName | Out-String)
   if ($configuredFailureCommand -notmatch [regex]::Escape($rollbackScript)) {
     throw "SCM rollback command was not configured as expected: $configuredFailureCommand"
