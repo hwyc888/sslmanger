@@ -246,8 +246,8 @@ func verifyPending(dataDir string) (pendingUpdate, UpdatePayload, error) {
 	if err != nil {
 		return pendingUpdate{}, UpdatePayload{}, err
 	}
-	if pending.Task.AgentID != config.AgentID || pending.Task.Kind != "agent.upgrade" {
-		return pendingUpdate{}, UpdatePayload{}, errors.New("pending Agent update is addressed to a different Agent or task kind")
+	if pending.Task.ID == "" || pending.Task.LeaseToken == "" || pending.Task.AgentID != config.AgentID || pending.Task.Kind != "agent.upgrade" {
+		return pendingUpdate{}, UpdatePayload{}, errors.New("pending Agent update task identity or lease is invalid")
 	}
 	publicKey, err := security.DecodeAgentTaskSigningPublicKey(config.TaskSigningPublicKey)
 	if err != nil {
