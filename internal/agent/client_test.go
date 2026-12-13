@@ -193,7 +193,7 @@ func TestExecuteTaskTreatsAlreadyInstalledUpgradeAsIdempotent(t *testing.T) {
 	createdAt := time.Now().UTC()
 	task := agentTask{
 		ID: "upgrade-same-version", AgentID: "agent-1", Kind: "agent.upgrade",
-		Payload: payload, CreatedAt: createdAt,
+		Payload: payload, CreatedAt: createdAt, LeaseToken: "lease-upgrade-same-version",
 	}
 	task.Signature, err = security.SignAgentTask(privateKey, task.ID, task.AgentID, task.Kind, task.Payload, task.CreatedAt)
 	if err != nil {
