@@ -103,3 +103,75 @@ func TestAgentTaskQueueRequiresAdminAndMtlSForDelivery(t *testing.T) {
 		t.Fatalf("unexpected listed tasks: %#v", listBody.Items)
 	}
 }
+
+func TestScopedOperatorCanCreateAgentTasksOnlyWithinAgentScope(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "scoped-agent-tasks.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	now := time.Now().UTC()
+	for _, item := range []domain.Agent{
+		{ID: "agent-allowed", Name: "Allowed Agent", OS: "linux", Arch: "amd64", LastSeen: now, CreatedAt: now},
+		{ID: "agent-outside", Name: "Outside Agent", OS: "linux", Arch: "amd64", LastSeen: now, CreatedAt: now},
+	} {
+		if err := store.CreateAgent(item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.CreateAccessToken(domain.AccessToken{
+		ID: "scoped-operator", Name: "Scoped Operator", Role: "operator",
+		AgentIDs: []string{"agent-allowed"}, Scoped: true, CreatedAt: now,
+	}, security.TokenHash("scoped-operator-secret")); err != nil {
+		t.Fatal(err)
+	}
+
+	app := New(store, "bootstrap-secret", "enrollment-secret", filepath.Join(dir, "enrollment.token"), nil, false, "test")
+	request := func(agentID string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/"+agentID+"/tasks", strings.NewReader(`{"kind":"agent.ping"}`))
+		req.Header.Set("Authorization", "Bearer scoped-operator-secret")
+		res := httptest.NewRecorder()
+		app.Handler().ServeHTTP(res, req)
+		return res
+	}
+
+	if res := request("agent-allowed"); res.Code != http.StatusCreated {
+		t.Fatalf("in-scope Agent task creation status=%d body=%s", res.Code, res.Body.String())
+	}
+	if res := request("agent-outside"); res.Code != http.StatusForbidden {
+		t.Fatalf("out-of-scope Agent task creation status=%d body=%s", res.Code, res.Body.String())
+	}
+	if res := request("agent-unknown"); res.Code != http.StatusForbidden {
+		t.Fatalf("unknown out-of-scope Agent task creation status=%d body=%s; want scope denial before resource lookup", res.Code, res.Body.String())
+	}
+
+	tasks, err := store.ListAgentTasks(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks) != 1 || tasks[0].AgentID != "agent-allowed" {
+		t.Fatalf("out-of-scope Agent task was created: %#v", tasks)
+	}
+
+	audit, err := store.ListAuditLogs(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	denials := map[string]bool{}
+	for _, item := range audit {
+		if item.Action == "access.denied" && item.Result == "agent_scope_denied" {
+			denials[item.Resource] = item.Actor == "operator:Scoped Operator"
+		}
+	}
+	for _, resource := range []string{
+		"/api/v1/agents/agent-outside/tasks",
+		"/api/v1/agents/agent-unknown/tasks",
+	} {
+		if !denials[resource] {
+			t.Errorf("missing scoped-access denial audit for %s", resource)
+		}
+	}
+}
