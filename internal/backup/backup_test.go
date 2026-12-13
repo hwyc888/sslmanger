@@ -176,6 +176,19 @@ func createBackupFixture(t *testing.T) string {
 		store.Close()
 		t.Fatal(err)
 	}
+	approvalPayload, err := vault.Encrypt("approval:approval-backup-test", []byte(`{"domains":["example.com"],"dnsApiToken":"approval-dns-token"}`))
+	if err != nil {
+		store.Close()
+		t.Fatal(err)
+	}
+	if err := store.CreateApprovalRequest(domain.ApprovalRequest{
+		ID: "approval-backup-test", Action: "acme.issue", Resource: "example.com", Summary: "ACME issuance",
+		RequesterID: "operator-backup-test", RequesterName: "Backup Test", Status: "pending",
+		CreatedAt: now, ExpiresAt: now.Add(time.Hour), PayloadEncrypted: approvalPayload,
+	}); err != nil {
+		store.Close()
+		t.Fatal(err)
+	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -196,6 +209,9 @@ func assertRestoredSecrets(t *testing.T, dataDir string) {
 	service := acme.New(store, vault, 80)
 	if err := service.ValidateStoredSecrets(); err != nil {
 		t.Fatalf("validate restored ACME and certificate secrets: %v", err)
+	}
+	if err := store.ValidateApprovalPayloads(vault); err != nil {
+		t.Fatalf("validate restored approval payloads: %v", err)
 	}
 	bundle, err := service.GetBundle("certificate-backup-test")
 	if err != nil {

@@ -163,6 +163,10 @@ func rotationCiphertexts(t *testing.T, dataDir string) []rotationSecret {
 	if err != nil {
 		t.Fatal(err)
 	}
+	approval, err := store.GetApprovalRequest("approval-backup-test")
+	if err != nil {
+		t.Fatal(err)
+	}
 	keyPurpose := security.ManagedCertificatePrivateKeyPurpose(cert.ID)
 	dnsPurpose := security.ManagedCertificateDNSCredentialPurpose(cert.ID)
 	return []rotationSecret{
@@ -172,5 +176,6 @@ func rotationCiphertexts(t *testing.T, dataDir string) []rotationSecret {
 		{dnsPurpose, versions[0].DNSCredentialEncrypted},
 		{security.ACMEAccountKeyPurpose(accounts[0].CAURL, accounts[0].Email), accounts[0].PrivateKeyEncrypted},
 		{security.NotificationSettingsPurpose, notification},
+		{"approval:"+approval.ID, approval.PayloadEncrypted},
 	}
 }

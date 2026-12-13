@@ -98,6 +98,7 @@ func main() {
 	app := server.New(store, adminToken, enrollToken, filepath.Join(*dataDir, "enrollment.token"), ca, *allowPrivate, version)
 	app.SetACMEService(acme.New(store, vault, *http01Port))
 	app.SetNotificationService(notifications.New(store, vault))
+	app.SetApprovalVault(vault)
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: clientRoots}
 	httpServer := &http.Server{Addr: *listen, Handler: app.Handler(), TLSConfig: tlsConfig, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 1 << 20}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

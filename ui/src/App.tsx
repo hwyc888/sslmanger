@@ -13,6 +13,7 @@ type NotificationSettings = { enabled: boolean; smtpHost: string; smtpPort: numb
 type NotificationEvent = { id: string; certificateId: string; eventType: string; status: string; attempts: number; createdAt: string; sentAt?: string; lastError?: string }
 type AccessSession = { id: string; name: string; role: 'admin' | 'operator' | 'viewer' }
 type AccessToken = { id: string; name: string; role: 'operator' | 'viewer'; agentIds?: string[]; certificateIds?: string[]; domainIds?: string[]; scoped?: boolean; createdAt: string; expiresAt?: string; lastUsedAt?: string; revokedAt?: string }
+type ApprovalRequest = { id: string; action: string; targetId?: string; resource: string; summary: string; requesterId: string; requesterName: string; status: 'pending' | 'processing' | 'approved' | 'rejected' | 'expired' | 'failed'; createdAt: string; expiresAt: string; reviewedBy?: string; reviewedAt?: string; reviewComment?: string; resultId?: string; error?: string }
 type AuditEntry = { id: string; actor: string; action: string; resource: string; result: string; createdAt: string }
 
 const api = async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
@@ -34,6 +35,8 @@ export default function App() {
   const [authenticated, setAuthenticated] = useState(Boolean(sessionStorage.getItem('sslguard-token')))
   const [session, setSession] = useState<AccessSession | null>(null)
   const [accessTokens, setAccessTokens] = useState<AccessToken[]>([])
+  const [approvals, setApprovals] = useState<ApprovalRequest[]>([])
+  const [approvalBusyId, setApprovalBusyId] = useState('')
   const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([])
   const [accessTokenName, setAccessTokenName] = useState('')
   const [accessTokenRole, setAccessTokenRole] = useState<'operator' | 'viewer'>('viewer')
@@ -115,7 +118,7 @@ export default function App() {
     try {
       const identity = await api<AccessSession>('/api/v1/session')
       setSession(identity)
-      const [d, c, m, a, t, p, deployments] = await Promise.all([
+      const [d, c, m, a, t, p, deployments, approvalResult] = await Promise.all([
         api<{ items: Domain[] }>('/api/v1/domains'),
         api<{ items: Certificate[] }>('/api/v1/certificates'),
         api<{ items: ManagedCertificate[] }>('/api/v1/managed-certificates'),
@@ -123,9 +126,10 @@ export default function App() {
         api<{ items: AgentTask[] }>('/api/v1/agent-tasks'),
         api<{ items: RenewalPolicy[] }>('/api/v1/renewal-policies'),
         api<{ items: DeploymentTask[] }>('/api/v1/deployments?limit=100'),
+        api<{ items: ApprovalRequest[] }>('/api/v1/approvals'),
       ])
       setDomains(d.items); setCertificates(c.items); setManagedCertificates(m.items); setAgents(a.items); setAgentTasks(t.items); setDeploymentTasks(deployments.items)
-      setRenewalPolicies(p.items)
+      setRenewalPolicies(p.items); setApprovals(approvalResult.items)
       if (identity.role === 'viewer') {
         setNotificationSettings(null); setNotificationEvents([])
       } else {
@@ -175,6 +179,25 @@ export default function App() {
     .sort((a, b) => a.days - b.days)
   const isAdmin = session?.role === 'admin'
   const canOperate = isAdmin || session?.role === 'operator'
+  function approvalNotice(result: { approval?: ApprovalRequest }) {
+    if (!result.approval) return false
+    setNotice('操作已提交审批（' + result.approval.id + '），等待 Bootstrap Admin 审批。')
+    return true
+  }
+  async function reviewApproval(id: string, decision: 'approve' | 'reject') {
+    setApprovalBusyId(id); setError(''); setNotice('')
+    try {
+      const result = await api<{ approval: ApprovalRequest; execution?: { token?: string; expiresAt?: string } }>(`/api/v1/approvals/${encodeURIComponent(id)}/${decision}`, {
+        method: 'POST', body: JSON.stringify(decision === 'reject' ? { comment: 'Rejected by Bootstrap Admin' } : {}),
+      })
+      if (decision === 'reject') setNotice('审批申请已拒绝。')
+      else if (result.approval.status === 'failed') setNotice('审批已处理，但操作执行失败：' + (result.approval.error || '请检查审计记录。'))
+      else if (result.execution?.token) setNotice('审批已通过。一次性 Agent 注册令牌（15 分钟有效）：' + result.execution.token)
+      else setNotice('审批已通过，操作已执行。')
+      await refresh()
+    } catch (e) { setError(e instanceof Error ? e.message : '审批处理失败') }
+    finally { setApprovalBusyId('') }
+  }
   const deploymentSummary = useMemo(() => {
     const latestTargets = new Map<string, DeploymentTask>()
     for (const task of deploymentTasks) {
@@ -196,10 +219,11 @@ export default function App() {
   async function retryDeploymentTask(taskId: string) {
     setRetryingDeploymentTaskId(taskId); setError(''); setNotice('')
     try {
-      const result = await api<{ task: DeploymentTask }>('/api/v1/deployments/' + taskId + '/retry', {
+      const result = await api<{ task?: DeploymentTask; approval?: ApprovalRequest }>('/api/v1/deployments/' + taskId + '/retry', {
         method: 'POST', body: '{}',
       })
-      setNotice('已创建新的部署任务 ' + result.task.id + '。原失败记录保留，可在部署历史中追踪。')
+      if (approvalNotice(result)) { await refresh(); return }
+      if (result.task) setNotice('已创建新的部署任务 ' + result.task.id + '。原失败记录保留，可在部署历史中追踪。')
       await refresh()
     } catch (e) { setError(e instanceof Error ? e.message : '重新部署失败') }
     finally { setRetryingDeploymentTaskId('') }
@@ -219,7 +243,7 @@ export default function App() {
   }
   function logout() {
     sessionStorage.removeItem('sslguard-token')
-    setAuthenticated(false); setSession(null); setAccessTokens([]); setAuditLogs([]); setCreatedAccessToken('')
+    setAuthenticated(false); setSession(null); setAccessTokens([]); setApprovals([]); setAuditLogs([]); setCreatedAccessToken('')
     setDomains([]); setCertificates([]); setManagedCertificates([]); setAgents([]); setAgentTasks([]); setNotificationSettings(null)
   }
   async function addDomain(e: FormEvent) {
@@ -234,12 +258,14 @@ export default function App() {
     e.preventDefault(); setAcmeLoading(true); setError(''); setNotice('')
     const names = acmeDomains.split(/[\s,;]+/).map(v => v.trim()).filter(Boolean)
     try {
-      const result = await api<{ jobId: string }>('/api/v1/acme/issue', { method: 'POST', body: JSON.stringify({
+      const result = await api<{ jobId?: string; approval?: ApprovalRequest }>('/api/v1/acme/issue', { method: 'POST', body: JSON.stringify({
         domains: names, email: acmeEmail.trim(), ca: acmeCA, challenge: acmeChallenge,
         ...(acmeChallenge === 'dns-01' ? { dnsProvider: 'cloudflare', dnsApiToken: cloudflareToken } : {}),
         ...(acmeEABKid && acmeEABHMAC ? { eabKid: acmeEABKid, eabHmacKey: acmeEABHMAC } : {}),
       }) })
-      setCloudflareToken(''); setAcmeEABKid(''); setAcmeEABHMAC(''); setNotice(`证书申请任务 ${result.jobId} 已创建。可在任务状态中查看结果。`); await refresh()
+      setCloudflareToken(''); setAcmeEABKid(''); setAcmeEABHMAC('')
+      if (approvalNotice(result)) { await refresh(); return }
+      setNotice(`证书申请任务 ${result.jobId} 已创建。可在任务状态中查看结果。`); await refresh()
     } catch (e) { setError(e instanceof Error ? e.message : '证书申请失败') }
     finally { setAcmeLoading(false) }
   }
@@ -253,10 +279,11 @@ export default function App() {
       for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
       const pfxBase64 = btoa(binary)
       const names = pfxDomains.split(/[\s,;]+/).map(v => v.trim()).filter(Boolean)
-      const result = await api<ManagedCertificate>('/api/v1/managed-certificates/import', {
+      const result = await api<ManagedCertificate & { approval?: ApprovalRequest }>('/api/v1/managed-certificates/import', {
         method: 'POST',
         body: JSON.stringify({ domains: names, pfxBase64, pfxPassword, replaceId: pfxReplaceId || undefined }),
       })
+      if (approvalNotice(result)) { setPfxPassword(''); setPfxFile(null); setPfxInputKey(v => v + 1); await refresh(); return }
       setNotice(pfxReplaceId ? '商业证书已更新，旧版本已保留在证书历史中。' : 'PFX 证书 ' + result.id + ' 已导入并托管。')
       setPfxDomains(''); setPfxPassword(''); setPfxFile(null); setPfxReplaceId(''); setPfxInputKey(v => v + 1)
       await refresh()
@@ -278,7 +305,7 @@ export default function App() {
         pemIssuerFile ? pemIssuerFile.text() : Promise.resolve(''),
       ])
       const names = pemDomains.split(/[\s,;]+/).map(v => v.trim()).filter(Boolean)
-      const result = await api<ManagedCertificate>('/api/v1/managed-certificates/import', {
+      const result = await api<ManagedCertificate & { approval?: ApprovalRequest }>('/api/v1/managed-certificates/import', {
         method: 'POST',
         body: JSON.stringify({
           domains: names,
@@ -288,6 +315,7 @@ export default function App() {
           replaceId: pemReplaceId || undefined,
         }),
       })
+      if (approvalNotice(result)) { setPemCertificateFile(null); setPemPrivateKeyFile(null); setPemIssuerFile(null); setPemInputKey(v => v + 1); await refresh(); return }
       setNotice(pemReplaceId ? 'PEM 商业证书已更新，旧版本已保留在证书历史中。' : 'PEM 证书 ' + result.id + ' 已导入并托管。')
       setPemDomains(''); setPemReplaceId(''); setPemCertificateFile(null); setPemPrivateKeyFile(null); setPemIssuerFile(null); setPemInputKey(v => v + 1)
       await refresh()
@@ -338,7 +366,7 @@ export default function App() {
   async function saveRenewalPolicy(e: FormEvent) {
     e.preventDefault(); setPolicySaving(true); setError(''); setNotice('')
     try {
-      const result = await api<RenewalPolicy>('/api/v1/managed-certificates/' + policyCertificateId + '/renewal-policy', {
+      const result = await api<RenewalPolicy & { approval?: ApprovalRequest }>('/api/v1/managed-certificates/' + policyCertificateId + '/renewal-policy', {
         method: 'PUT',
         body: JSON.stringify({
           enabled: policyEnabled,
@@ -347,6 +375,7 @@ export default function App() {
           deploymentTargets: policyDeploymentTargets,
         }),
       })
+      if (approvalNotice(result)) { await refresh(); return }
       setRenewalPolicies(items => [...items.filter(item => item.certificateId !== result.certificateId), result])
       setPolicyDeploymentTargets(result.deploymentTargets || [])
       setNotice(policyEnabled ? (policyDeploymentTargets.length > 0 ? '自动续期和多目标自动部署策略已保存。' : '自动续期策略已启用。') : '自动续期策略已关闭。')
@@ -357,7 +386,7 @@ export default function App() {
   async function saveNotificationSettings(e: FormEvent) {
     e.preventDefault(); setNotificationSaving(true); setError(''); setNotice('')
     try {
-      const result = await api<NotificationSettings>('/api/v1/notifications/settings', {
+      const result = await api<NotificationSettings & { approval?: ApprovalRequest }>('/api/v1/notifications/settings', {
         method: 'PUT',
         body: JSON.stringify({
           enabled: notifyEnabled,
@@ -371,6 +400,7 @@ export default function App() {
           webhookToken,
         }),
       })
+      if (approvalNotice(result)) { setSmtpPassword(''); setWebhookToken(''); await refresh(); return }
       setNotificationSettings(result); setSmtpPassword(''); setWebhookToken('')
       setNotice('通知配置已加密保存。')
       await refresh()
@@ -390,7 +420,8 @@ export default function App() {
 
   async function createEnrollmentToken() {
     try {
-      const result = await api<{ token: string; expiresAt: string }>('/api/v1/agent/enrollment-tokens', { method: 'POST', body: '{}' })
+      const result = await api<{ token?: string; expiresAt?: string; approval?: ApprovalRequest }>('/api/v1/agent/enrollment-tokens', { method: 'POST', body: '{}' })
+      if (approvalNotice(result)) { await refresh(); return }
       setNotice(`一次性注册令牌（15 分钟有效）：${result.token}`)
     } catch (e) { setError(e instanceof Error ? e.message : '创建令牌失败') }
   }
@@ -411,7 +442,7 @@ export default function App() {
     e.preventDefault()
     setNginxLoading(true); setError(''); setNotice('')
     try {
-      const result = await api<{ task: AgentTask }>('/api/v1/agents/' + nginxAgentId + '/deployments/nginx', {
+      const result = await api<{ task?: AgentTask; approval?: ApprovalRequest }>('/api/v1/agents/' + nginxAgentId + '/deployments/nginx', {
         method: 'POST',
         body: JSON.stringify({
           certificateId: nginxCertificateId,
@@ -420,7 +451,8 @@ export default function App() {
           verifyPort: Number(nginxVerifyPort),
         }),
       })
-      setNotice('Nginx 部署任务已创建：' + result.task.id + '。Agent 将先备份证书，再执行配置检查、Reload 和 TLS 指纹核验。')
+      if (approvalNotice(result)) { await refresh(); return }
+      if (result.task) setNotice('Nginx 部署任务已创建：' + result.task.id + '。Agent 将先备份证书，再执行配置检查、Reload 和 TLS 指纹核验。')
       await refresh()
     } catch (e) { setError(e instanceof Error ? e.message : '创建 Nginx 部署任务失败') }
     finally { setNginxLoading(false) }
@@ -430,7 +462,7 @@ export default function App() {
     e.preventDefault()
     setIisLoading(true); setError(''); setNotice('')
     try {
-      const result = await api<{ task: AgentTask }>('/api/v1/agents/' + iisAgentId + '/deployments/iis', {
+      const result = await api<{ task?: AgentTask; approval?: ApprovalRequest }>('/api/v1/agents/' + iisAgentId + '/deployments/iis', {
         method: 'POST',
         body: JSON.stringify({
           certificateId: iisCertificateId,
@@ -441,14 +473,15 @@ export default function App() {
           verifyPort: Number(iisVerifyPort),
         }),
       })
-      setNotice('IIS 部署任务已创建：' + result.task.id + '。Windows Agent 将导入证书、更新指定站点绑定并执行 TLS 指纹验证；失败时恢复原绑定。')
+      if (approvalNotice(result)) { await refresh(); return }
+      if (result.task) setNotice('IIS 部署任务已创建：' + result.task.id + '。Windows Agent 将导入证书、更新指定站点绑定并执行 TLS 指纹验证；失败时恢复原绑定。')
       await refresh()
     } catch (e) { setError(e instanceof Error ? e.message : '创建 IIS 部署任务失败') }
     finally { setIisLoading(false) }
   }
 
   async function renewManaged(id: string) {
-    try { const result = await api<{ jobId: string }>(`/api/v1/managed-certificates/${id}/renew`, { method: 'POST', body: '{}' }); setNotice(`续期任务 ${result.jobId} 已创建。`); await refresh() }
+    try { const result = await api<{ jobId?: string; approval?: ApprovalRequest }>(`/api/v1/managed-certificates/${id}/renew`, { method: 'POST', body: '{}' }); if (approvalNotice(result)) { await refresh(); return }; setNotice(`续期任务 ${result.jobId} 已创建。`); await refresh() }
     catch (e) { setError(e instanceof Error ? e.message : '续期失败') }
   }
   async function downloadManaged(id: string) {
@@ -503,7 +536,7 @@ export default function App() {
   if (!authenticated) return <main className="login-shell"><section className="login-card"><div className="brand-mark">SG</div><p className="eyebrow">CERTIFICATE OPERATIONS</p><h1>SSLGuard</h1><p className="muted">SSL/TLS 证书集中监控与自动化管理</p><label>访问令牌</label><input type="password" value={token} onChange={e => setToken(e.target.value)} placeholder="输入 Bootstrap Admin / Operator / Viewer 令牌" onKeyDown={e => e.key === 'Enter' && void login()} /><button className="primary full" onClick={() => void login()} disabled={!token.trim()}>进入控制台</button>{error && <div className="alert error">{error}</div>}<p className="hint">令牌仅保存在当前浏览器会话中。请勿将令牌分享给他人。</p></section></main>
 
   return <div className="app-shell">
-    <aside className="sidebar"><div className="brand"><div className="brand-mark">SG</div><div><strong>SSLGuard</strong><small>Certificate Manager</small></div></div><nav><span className="nav-label">管理中心</span><a className="active" href="#">▦　控制台总览</a><a href="#managed-certificates">◇　证书管理</a>{canOperate && <><a href="#renewal-settings">↻　自动续期</a><a href="#notification-settings">◉　告警通知</a></>}<a href="#notification-events">≡　通知记录</a><a>▣　服务器管理</a><a>⌘　Agent 管理</a><a>⇧　部署任务</a>{isAdmin && <><a href="#access-control">♙　访问权限</a><a href="#audit-logs">≡　审计记录</a></>}<span className="nav-label spaced">系统管理</span><a>⚙　服务商配置</a></nav><div className="sidebar-bottom"><span className="online-dot"/> 控制中心已连接</div></aside>
+    <aside className="sidebar"><div className="brand"><div className="brand-mark">SG</div><div><strong>SSLGuard</strong><small>Certificate Manager</small></div></div><nav><span className="nav-label">管理中心</span><a className="active" href="#">▦　控制台总览</a><a href="#managed-certificates">◇　证书管理</a>{canOperate && <><a href="#renewal-settings">↻　自动续期</a><a href="#notification-settings">◉　告警通知</a></>}<a href="#notification-events">≡　通知记录</a>{session?.role !== 'viewer' && <a href="#approvals">✓　操作审批</a>}<a>▣　服务器管理</a><a>⌘　Agent 管理</a><a>⇧　部署任务</a>{isAdmin && <><a href="#access-control">♙　访问权限</a><a href="#audit-logs">≡　审计记录</a></>}<span className="nav-label spaced">系统管理</span><a>⚙　服务商配置</a></nav><div className="sidebar-bottom"><span className="online-dot"/> 控制中心已连接</div></aside>
     <main className="main-content"><header className="topbar"><div><p className="eyebrow">OVERVIEW</p><h1>证书管理总览</h1></div><div className="top-actions"><span className="role-pill">{session ? roleLabel(session.role) : "身份验证中"}</span><span className="server-state"><i/>系统运行中</span><button className="ghost" onClick={logout}>退出</button></div></header>
       {error && <div className="alert error">{error}</div>}{notice && <div className="alert success">{notice}</div>}
       <section className="stats-grid"><Stat label="管理域名" value={domains.length} hint="已登记的监控目标"/><Stat label="已发现证书" value={certificates.length + managedCertificates.length} hint="公开探测 + 托管证书"/><Stat label="30 天内到期" value={expiring} hint="需要关注" tone="warning"/><Stat label="已过期" value={expired} hint="需要紧急处理" tone="danger"/></section>
@@ -631,6 +664,20 @@ export default function App() {
       </form></section>
 <section id="notification-events" className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">NOTIFICATION DELIVERY LOG</p><h2>通知投递记录</h2></div><span className="muted">最近 {notificationEvents.length} 条</span></div><div className="table-wrap"><table><thead><tr><th>事件</th><th>状态</th><th>尝试次数</th><th>创建时间</th><th>错误信息</th></tr></thead><tbody>{notificationEvents.map(event => <tr key={event.id}><td><strong>{event.eventType}</strong><small>{event.certificateId.slice(0,12)}</small></td><td><Status value={event.status}/></td><td>{event.attempts}/10</td><td>{date(event.createdAt)}</td><td>{event.lastError || '—'}</td></tr>)}{notificationEvents.length===0&&<tr><td colSpan={5} className="empty">暂无通知投递记录。启用通知后，系统会在到期或续期事件发生时创建记录。</td></tr>}</tbody></table></div></section>
 </>}
+      {session?.role !== 'viewer' && <section id="approvals" className="panel cert-panel">
+        <div className="panel-head"><div><p className="eyebrow">DUAL CONTROL · SECURITY</p><h2>敏感操作审批</h2></div><span className="muted">{approvals.length} 条申请 · 24 小时内有效</span></div>
+        <div className="table-wrap"><table><thead><tr><th>操作 / 资源</th><th>申请人</th><th>申请时间</th><th>状态</th><th>结果 / 说明</th><th>审批</th></tr></thead><tbody>
+          {approvals.map(item => <tr key={item.id}>
+            <td><strong>{item.action}</strong><small>{item.summary}</small><small>{item.resource}</small></td>
+            <td>{item.requesterName || item.requesterId}</td>
+            <td>{date(item.createdAt)}<small>截止 {date(item.expiresAt)}</small></td>
+            <td><Status value={item.status}/></td>
+            <td>{item.error || item.reviewComment || (item.resultId ? '结果：' + item.resultId : '—')}</td>
+            <td>{isAdmin && item.status === 'pending' ? <><button type="button" className="link-button" disabled={approvalBusyId === item.id} onClick={() => void reviewApproval(item.id, 'approve')}>{approvalBusyId === item.id ? '处理中…' : '批准并执行'}</button><button type="button" className="link-button" disabled={approvalBusyId === item.id} onClick={() => void reviewApproval(item.id, 'reject')}>拒绝</button></> : '—'}</td>
+          </tr>)}
+          {approvals.length === 0 && <tr><td colSpan={6} className="empty">暂无审批申请。Operator 发起证书续期、部署、证书导入 / 签发或自动化配置变更时，申请会显示在这里。</td></tr>}
+        </tbody></table></div>
+      </section>}
       {isAdmin && <>
       <section id="access-control" className="panel acme-panel">
         <div className="panel-head"><div><p className="eyebrow">ACCESS CONTROL</p><h2>访问令牌管理</h2></div><span className="muted">当前身份：{session ? session.name + ' · ' + roleLabel(session.role) : '—'}</span></div>

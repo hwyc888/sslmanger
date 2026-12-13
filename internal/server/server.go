@@ -24,6 +24,7 @@ type Server struct {
 	version             string
 	acmeService         *acme.Service
 	notificationService *notifications.Service
+	approvalVault       *security.Vault
 }
 
 func New(store *storage.Store, adminToken, enrollmentToken, enrollmentTokenPath string, ca *security.Authority, allowPrivateProbe bool, version string) *Server {
@@ -33,6 +34,8 @@ func New(store *storage.Store, adminToken, enrollmentToken, enrollmentTokenPath 
 func (s *Server) SetACMEService(service *acme.Service) { s.acmeService = service }
 
 func (s *Server) SetNotificationService(service *notifications.Service) { s.notificationService = service }
+
+func (s *Server) SetApprovalVault(vault *security.Vault) { s.approvalVault = vault }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -76,6 +79,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/notifications/test", s.requireAdmin(http.HandlerFunc(s.handleTestNotification)))
 	mux.Handle("GET /api/v1/notifications/events", s.requireOperator(http.HandlerFunc(s.handleListNotificationEvents)))
 
+	mux.Handle("GET /api/v1/approvals", s.requireAdmin(http.HandlerFunc(s.handleListApprovals)))
+	mux.Handle("POST /api/v1/approvals/{id}/approve", s.requireOwner(http.HandlerFunc(s.handleApproveApproval)))
+	mux.Handle("POST /api/v1/approvals/{id}/reject", s.requireOwner(http.HandlerFunc(s.handleRejectApproval)))
 	mux.Handle("GET /api/v1/session", s.requireAdmin(http.HandlerFunc(s.handleGetSession)))
 	mux.Handle("GET /api/v1/access-tokens", s.requireOwner(http.HandlerFunc(s.handleListAccessTokens)))
 	mux.Handle("POST /api/v1/access-tokens", s.requireOwner(http.HandlerFunc(s.handleCreateAccessToken)))

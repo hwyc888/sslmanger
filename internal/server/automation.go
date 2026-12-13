@@ -126,6 +126,9 @@ func (s *Server) handleSaveRenewalPolicy(w http.ResponseWriter, r *http.Request)
 			break
 		}
 	}
+	req.DeploymentTargets = normalized
+	req.AutoDeploy = len(normalized) > 0
+	if s.submitApproval(w, r, "renewal_policy.update", id, id, "Update automatic renewal policy for "+strings.Join(cert.Domains, ", "), req) { return }
 	if err = s.store.SaveRenewalPolicy(policy); err != nil {
 		writeError(w, http.StatusInternalServerError, "renewal_policy_save_failed", err.Error())
 		return
@@ -276,6 +279,7 @@ func (s *Server) handleSaveNotificationSettings(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
+	if s.submitApproval(w, r, "notification.settings.update", "", "notification settings", "Update SMTP and Webhook notification settings", req) { return }
 	settings, err := s.notificationService.SaveSettings(req)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "notification_settings_invalid", err.Error())

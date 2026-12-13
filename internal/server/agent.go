@@ -254,6 +254,7 @@ func (s *Server) handleCreateNginxDeployment(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusInternalServerError, "task_payload_error", err.Error())
 		return
 	}
+	if s.submitApproval(w, r, "deployment.nginx", agentID, agentID+"/"+cert.ID, "Deploy "+strings.Join(cert.Domains, ", ")+" to Nginx Agent "+agent.Name, req) { return }
 	id, err := security.NewID()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "id_error", err.Error())
@@ -286,6 +287,11 @@ func (s *Server) handleCreateIISDeployment(w http.ResponseWriter, r *http.Reques
 	if !s.requireDeploymentScope(w, r, agentID, req.CertificateID) {
 		return
 	}
+	if _, err := s.validateIISDeployment(agentID, req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_deployment_target", err.Error())
+		return
+	}
+	if s.submitApproval(w, r, "deployment.iis", agentID, agentID+"/"+req.CertificateID+"/"+req.SiteName, "Deploy certificate "+req.CertificateID+" to IIS site "+req.SiteName, req) { return }
 	task, err := s.queueIISDeploymentTask(agentID, req)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -518,6 +524,7 @@ func (s *Server) handleRetryDeployment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "unsupported_deployment_kind", "only Nginx and IIS deployment tasks can be retried")
 		return
 	}
+	if s.submitApproval(w, r, "deployment.retry", original.ID, original.ID, "Retry failed deployment "+original.ID, map[string]any{}) { return }
 	retryID, err := security.NewID()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "id_error", err.Error())
@@ -620,6 +627,7 @@ func (s *Server) handleCompleteAgentTask(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleCreateEnrollmentToken(w http.ResponseWriter, r *http.Request) {
+	if s.submitApproval(w, r, "agent.enrollment_token.create", "", "Agent enrollment", "Create a one-time Agent enrollment token", map[string]any{}) { return }
 	token, err := security.RandomToken()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "token_error", err.Error())

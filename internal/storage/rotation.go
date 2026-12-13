@@ -16,6 +16,13 @@ func (s *Store) ReencryptVaultSecrets(oldVault, newVault *security.Vault) error 
 	if oldVault.KeyID() == "" || newVault.KeyID() == "" || oldVault.KeyID() == newVault.KeyID() {
 		return fmt.Errorf("a distinct initialized Vault key is required")
 	}
+	var emptyPending int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM approval_requests WHERE status IN ('pending','processing') AND length(payload_encrypted)=0").Scan(&emptyPending); err != nil {
+		return err
+	}
+	if emptyPending > 0 {
+		return fmt.Errorf("%d active approval requests have no encrypted payload", emptyPending)
+	}
 
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -161,7 +168,72 @@ SET private_key_encrypted=?,dns_credential_encrypted=? WHERE id=?`,
 		}
 	}
 
+	type approvalRow struct {
+		id string
+		payload []byte
+	}
+	approvalRows, err := tx.Query("SELECT id,payload_encrypted FROM approval_requests WHERE length(payload_encrypted)>0 ORDER BY id")
+	if err != nil {
+		return err
+	}
+	approvals := make([]approvalRow, 0)
+	for approvalRows.Next() {
+		var item approvalRow
+		if err := approvalRows.Scan(&item.id, &item.payload); err != nil {
+			approvalRows.Close()
+			return err
+		}
+		approvals = append(approvals, item)
+	}
+	if err := approvalRows.Err(); err != nil {
+		approvalRows.Close()
+		return err
+	}
+	if err := approvalRows.Close(); err != nil {
+		return err
+	}
+	for _, item := range approvals {
+		payload, err := reencryptVaultValue(oldVault, newVault, "approval:"+item.id, item.payload)
+		if err != nil {
+			return fmt.Errorf("reencrypt approval request %s: %w", item.id, err)
+		}
+		if _, err := tx.Exec("UPDATE approval_requests SET payload_encrypted=? WHERE id=?", payload, item.id); err != nil {
+			return err
+		}
+	}
+
 	return tx.Commit()
+}
+
+func (s *Store) ValidateApprovalPayloads(vault *security.Vault) error {
+	if vault == nil {
+		return fmt.Errorf("Vault is required")
+	}
+	var emptyPending int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM approval_requests WHERE status IN ('pending','processing') AND length(payload_encrypted)=0").Scan(&emptyPending); err != nil {
+		return err
+	}
+	if emptyPending > 0 {
+		return fmt.Errorf("%d active approval requests have no encrypted payload", emptyPending)
+	}
+	rows, err := s.db.Query("SELECT id,payload_encrypted FROM approval_requests WHERE length(payload_encrypted)>0 ORDER BY id")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var ciphertext []byte
+		if err := rows.Scan(&id, &ciphertext); err != nil {
+			return err
+		}
+		plaintext, err := vault.Decrypt("approval:"+id, ciphertext)
+		if err != nil {
+			return fmt.Errorf("validate approval request %s: %w", id, err)
+		}
+		zeroVaultPlaintext(plaintext)
+	}
+	return rows.Err()
 }
 
 func reencryptVaultValue(oldVault, newVault *security.Vault, purpose string, ciphertext []byte) ([]byte, error) {
