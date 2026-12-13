@@ -105,6 +105,7 @@ func TestCreateAgentUpgradeRejectsInvalidTargetAndDigest(t *testing.T) {
 	for _, item := range []domain.Agent{
 		{ID: "agent-linux", Name: "linux", OS: "linux", Arch: "amd64", Version: "0.7.0", LastSeen: now, CreatedAt: now},
 		{ID: "agent-arm", Name: "arm", OS: "linux", Arch: "arm64", Version: "0.7.0", LastSeen: now, CreatedAt: now},
+		{ID: "agent-old", Name: "old", OS: "linux", Arch: "amd64", Version: "0.6.9", LastSeen: now, CreatedAt: now},
 	} {
 		if err := store.CreateAgent(item); err != nil {
 			t.Fatal(err)
@@ -122,6 +123,7 @@ func TestCreateAgentUpgradeRejectsInvalidTargetAndDigest(t *testing.T) {
 		{name: "same version", agentID: "agent-linux", body: `{"version":"0.7.0","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`, want: http.StatusConflict},
 		{name: "older version", agentID: "agent-linux", body: `{"version":"0.6.9","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`, want: http.StatusConflict},
 		{name: "unsupported architecture", agentID: "agent-arm", body: `{"version":"0.8.0","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`, want: http.StatusBadRequest},
+		{name: "updater bootstrap required", agentID: "agent-old", body: `{"version":"0.8.0","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`, want: http.StatusConflict},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
