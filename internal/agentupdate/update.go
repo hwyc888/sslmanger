@@ -38,6 +38,7 @@ type SignedTask struct {
 	Payload   json.RawMessage `json:"payload"`
 	CreatedAt time.Time       `json:"createdAt"`
 	Signature string          `json:"signature"`
+	LeaseToken string          `json:"leaseToken,omitempty"`
 }
 
 type UpdatePayload struct {
@@ -145,8 +146,40 @@ func HasPending(dataDir string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
+func NeedsConfirmation(dataDir string) bool {
+	info, err := os.Lstat(statePath(dataDir))
+	return err == nil && info.Mode().IsRegular()
+}
+
+func PendingTask(dataDir string) (SignedTask, UpdatePayload, error) {
+	pending, payload, err := verifyPending(dataDir)
+	return pending.Task, payload, err
+}
+
 func Confirm(dataDir string) error {
 	return runHelper(dataDir, "confirm")
+}
+
+func Cleanup(dataDir string) error {
+	if NeedsConfirmation(dataDir) {
+		return errors.New("cannot remove Agent update metadata before confirmation")
+	}
+	if err := os.Remove(pendingPath(dataDir)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	_ = os.Remove(stagedBinaryPath(dataDir))
+	return nil
+}
+
+func Cancel(dataDir string) error {
+	if NeedsConfirmation(dataDir) {
+		return errors.New("cannot cancel an Agent update after binary replacement has started")
+	}
+	if err := os.Remove(pendingPath(dataDir)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	_ = os.Remove(stagedBinaryPath(dataDir))
+	return nil
 }
 
 func Launch(dataDir string) error {
