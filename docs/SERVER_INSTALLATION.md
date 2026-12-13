@@ -33,7 +33,7 @@ Keep `SSLGUARD_ALLOW_PRIVATE_PROBES=false` unless private-network probing is exp
 
 ## Configuration preflight
 
-The systemd unit runs a read-only `--check-config` preflight before every service start, using the same values from `/etc/sslguard/server.env`. It checks listener and HTTP-01 ports, server names when using the generated certificate, the data-directory type, and custom TLS certificate/key matching, validity dates, Subject Alternative Names, and server-auth usage.
+The systemd unit runs a read-only `--check-config` preflight before every service start, using the same values from `/etc/sslguard/server.env`. It checks listener and HTTP-01 ports, server names when using the generated certificate, the data-directory type, and custom TLS certificate/key matching, validity dates, Subject Alternative Names, and server-auth EKU when specified.
 
 You can also run the check manually after editing the environment file. Pass the same values configured in that file:
 
