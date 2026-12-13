@@ -389,7 +389,7 @@ jobs:
 
       - name: Generate SHA-256 checksums
         working-directory: dist/release
-        run: sha256sum *.zip *.tar.gz > SHA256SUMS
+        run: sha256sum *.zip *.tar.gz sslguard-agent-* > SHA256SUMS
 
       - name: Install Cosign
         uses: sigstore/cosign-installer@v3.8.2
