@@ -12,7 +12,11 @@ import (
 	"time"
 )
 
-const AgentTaskSigningKeyFile = "task-signing.key"
+const (
+	AgentTaskSigningKeyFile = "task-signing.key"
+	AgentTaskSigningProtocolHeader = "X-SSLGuard-Agent-Task-Signing"
+	AgentTaskSigningProtocolVersion = "ed25519-v1"
+)
 
 type agentTaskSigningEnvelope struct {
 	Version   int    `json:"version"`
