@@ -23,13 +23,37 @@ The site name is the exact IIS site name (for example, `Default Web Site`). The 
 
 ## Install and enroll the Windows Agent
 
-Run the installer from an elevated PowerShell session after enrollment:
+Run the installer from an elevated PowerShell session for the first installation:
 
 ```powershell
 .\install-agent-windows.ps1 -BinaryPath .\sslguard-agent.exe -ConfigPath C:\ProgramData\SSLGuard\Agent\agent.json
 ```
 
 The installer creates the `SSLGuardAgent` Windows service using the default LocalSystem account and starts it automatically. Do not change the service to an unprivileged identity unless the certificate private-key ACL and IIS configuration permissions have been deliberately provisioned and tested.
+
+### Upgrade and uninstall
+
+For upgrades, rerun the installer with the new binary. The existing Agent config and mTLS identity are preserved if `-ConfigPath` is omitted:
+
+```powershell
+.\install-agent-windows.ps1 -BinaryPath .\sslguard-agent.exe
+```
+
+If the service was running, the installer stops it, replaces the binary, updates the service path, and starts it again. If it was stopped, that state is preserved.
+
+To remove the Windows service and Program Files binaries:
+
+```powershell
+.\uninstall-agent-windows.ps1
+```
+
+Uninstall preserves `C:\ProgramData\SSLGuard\Agent` and certificates in LocalMachine\My. To also remove the Agent identity and config, explicitly run `-PurgeData`:
+
+```powershell
+.\uninstall-agent-windows.ps1 -PurgeData
+```
+
+The LocalMachine certificate store is never purged automatically because certificates may be shared with other Windows services or bindings.
 
 ## Create an IIS deployment
 
