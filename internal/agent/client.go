@@ -235,7 +235,9 @@ func poll(ctx context.Context, client *http.Client, cfg *Config, configPath stri
 		return errors.New("Agent configuration is required")
 	}
 	var response taskPollResponse
-	if err := postJSON(ctx, client, cfg.ServerURL+"/api/v1/agent/tasks/poll", map[string]string{}, &response); err != nil {
+	if err := postJSONWithHeaders(ctx, client, cfg.ServerURL+"/api/v1/agent/tasks/poll", map[string]string{}, map[string]string{
+		security.AgentTaskSigningProtocolHeader: security.AgentTaskSigningProtocolVersion,
+	}, &response); err != nil {
 		return err
 	}
 	serverPublicKey, err := security.DecodeAgentTaskSigningPublicKey(response.TaskSigningPublicKey)
@@ -351,6 +353,10 @@ func fetchTaskCertificate(ctx context.Context, client *http.Client, cfg Config, 
 }
 
 func postJSON(ctx context.Context, client *http.Client, url string, payload any, out any) error {
+	return postJSONWithHeaders(ctx, client, url, payload, nil, out)
+}
+
+func postJSONWithHeaders(ctx context.Context, client *http.Client, url string, payload any, headers map[string]string, out any) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return err
@@ -360,6 +366,9 @@ func postJSON(ctx context.Context, client *http.Client, url string, payload any,
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
