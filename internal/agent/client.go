@@ -210,7 +210,7 @@ func Run(ctx context.Context, configPath string) error {
 	backoff := 2 * time.Second
 	for {
 		if err := heartbeat(ctx, client, cfg); err != nil {
-			if pendingUpgrade && time.Now().After(startupDeadline) {
+			if pendingNeedsConfirmation && time.Now().After(startupDeadline) {
 				return fmt.Errorf("updated Agent did not reconnect within 90 seconds: %w", err)
 			}
 			slog.Warn("agent heartbeat failed; will retry", "error", err, "retryIn", backoff)
@@ -224,7 +224,7 @@ func Run(ctx context.Context, configPath string) error {
 			if errors.Is(err, errAgentUpgradeRestart) {
 				return err
 			}
-			if pendingUpgrade && time.Now().After(startupDeadline) {
+			if pendingNeedsConfirmation && time.Now().After(startupDeadline) {
 				return fmt.Errorf("updated Agent did not complete its first task poll within 90 seconds: %w", err)
 			}
 			slog.Warn("agent task poll failed; will retry", "error", err, "retryIn", backoff)
