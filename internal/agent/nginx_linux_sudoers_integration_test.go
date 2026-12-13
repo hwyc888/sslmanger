@@ -108,8 +108,6 @@ func TestDeployNginxThroughRestrictedSudoers(t *testing.T) {
 	if err := verifyNginxTLS(ctx, "127.0.0.1", hostname, port, bundle.FingerprintSHA256); err != nil {
 		t.Fatalf("Nginx is not serving the restored trusted certificate: %v", err)
 	}
-
-
 }
 
 func newTrustedNginxBundle(t *testing.T, hostname string) (certificateBundle, []byte) {
