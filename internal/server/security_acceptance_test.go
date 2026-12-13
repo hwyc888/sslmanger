@@ -241,7 +241,7 @@ func TestSecurityAcceptanceHeadersOnAuthorizedAndUnauthorizedResponses(t *testin
 		}
 	}
 }
- 
+
 func TestSecurityAcceptanceSensitiveAdministrativeReadsAreAudited(t *testing.T) {
 	dir := t.TempDir()
 	store, err := storage.Open(filepath.Join(dir, "admin-reads.db"))
