@@ -47,6 +47,10 @@ func TestAgentTaskLeaseAndCompletionRequireCurrentLease(t *testing.T) {
 	if len(claimed) != 1 || claimed[0].Status != "leased" || claimed[0].Attempts != 1 || claimed[0].LeaseToken == "" || claimed[0].Signature != "signed-task-1" {
 		t.Fatalf("unexpected claimed tasks: %#v", claimed)
 	}
+	leasedTask, err := store.GetAgentTaskForLease("agent-1", "task-1", claimed[0].LeaseToken, now.Add(10*time.Second))
+	if err != nil || leasedTask.Signature != "signed-task-1" {
+		t.Fatalf("GetAgentTaskForLease = %#v, err=%v", leasedTask, err)
+	}
 
 	ok, err := store.CompleteAgentTask("agent-1", "task-1", "wrong-token", "succeeded", json.RawMessage("{\"ok\":true}"), "", now.Add(10*time.Second))
 	if err != nil {
