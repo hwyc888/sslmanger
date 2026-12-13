@@ -155,7 +155,8 @@ func (s *Server) taskInAccessScope(r *http.Request, task domain.AgentTask) bool 
 
 func (s *Server) handleListAccessTokens(w http.ResponseWriter,r *http.Request){
 	items,err:=s.store.ListAccessTokens()
-	if err!=nil{writeError(w,http.StatusInternalServerError,"storage_error",err.Error());return}
+	if err!=nil{s.recordAudit(r,"access_token.list","access-tokens","failed");writeError(w,http.StatusInternalServerError,"storage_error",err.Error());return}
+	s.recordAudit(r,"access_token.list","access-tokens","success")
 	writeJSON(w,http.StatusOK,map[string]any{"items":items})
 }
 
@@ -209,7 +210,8 @@ func (s *Server) handleRevokeAccessToken(w http.ResponseWriter,r *http.Request){
 
 func (s *Server) handleListAuditLogs(w http.ResponseWriter,r *http.Request){
 	items,err:=s.store.ListAuditLogs(200)
-	if err!=nil{writeError(w,http.StatusInternalServerError,"audit_read_failed",err.Error());return}
+	if err!=nil{s.recordAudit(r,"audit_log.read","audit-logs","failed");writeError(w,http.StatusInternalServerError,"audit_read_failed",err.Error());return}
+	s.recordAudit(r,"audit_log.read","audit-logs","success")
 	writeJSON(w,http.StatusOK,map[string]any{"items":items})
 }
 
