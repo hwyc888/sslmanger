@@ -2,8 +2,17 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
+	"math/big"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRunServerRequiresTLSCertificateAndKeyTogether(t *testing.T) {
@@ -18,4 +27,123 @@ func TestRunServerRejectsUnknownFlags(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "not defined") {
 		t.Fatalf("runServer error=%v, want unknown flag error", err)
 	}
+}
+
+func TestRunServerCheckConfigDoesNotCreateDataDir(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "not-created")
+	if err := runServer(context.Background(), []string{"--check-config", "--data-dir=" + dataDir}); err != nil {
+		t.Fatalf("check-config error=%v", err)
+	}
+	if _, err := os.Stat(dataDir); !os.IsNotExist(err) {
+		t.Fatalf("check-config changed data directory state: stat error=%v", err)
+	}
+}
+
+func TestRunServerCheckConfigRejectsInvalidPortsAndServerNames(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "listen port", args: []string{"--check-config", "--listen=127.0.0.1:70000"}, want: "--listen port"},
+		{name: "HTTP-01 port", args: []string{"--check-config", "--http-01-port=0"}, want: "--http-01-port"},
+		{name: "server name", args: []string{"--check-config", "--server-names=bad host"}, want: "invalid --server-names"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			err := runServer(context.Background(), test.args)
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("runServer error=%v, want error containing %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestValidateServerConfigRejectsExpiredTLSCertificate(t *testing.T) {
+	now := time.Now()
+	certPath, keyPath := writeTestTLSKeyPair(t, now.Add(-48*time.Hour), now.Add(-24*time.Hour))
+	_, err := validateServerConfig("127.0.0.1:8443", t.TempDir(), certPath, keyPath, "localhost", false, 80)
+	if err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Fatalf("validateServerConfig error=%v, want expired certificate error", err)
+	}
+}
+
+func TestValidateServerConfigAcceptsCurrentTLSCertificate(t *testing.T) {
+	now := time.Now()
+	certPath, keyPath := writeTestTLSKeyPair(t, now.Add(-time.Hour), now.Add(24*time.Hour))
+	warnings, err := validateServerConfig("127.0.0.1:8443", t.TempDir(), certPath, keyPath, "localhost", false, 80)
+	if err != nil {
+		t.Fatalf("validateServerConfig error=%v", err)
+	}
+	if !strings.Contains(strings.Join(warnings, "\n"), "does not verify certificate-chain trust") {
+		t.Fatalf("missing trust-chain limitation warning: %#v", warnings)
+	}
+}
+
+func TestValidateServerConfigWarnsForRemoteSelfSignedAndPrivateProbes(t *testing.T) {
+	warnings, err := validateServerConfig("0.0.0.0:8443", t.TempDir(), "", "", "localhost", true, 80)
+	if err != nil {
+		t.Fatalf("validateServerConfig error=%v", err)
+	}
+	joined := strings.Join(warnings, "\n")
+	for _, want := range []string{"self-signed certificate", "private IP probing is enabled"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing warning %q in %q", want, joined)
+		}
+	}
+}
+
+func TestValidateServerConfigRejectsMismatchedTLSKeyPair(t *testing.T) {
+	now := time.Now()
+	certPath, _ := writeTestTLSKeyPair(t, now.Add(-time.Hour), now.Add(24*time.Hour))
+	_, otherKeyPath := writeTestTLSKeyPair(t, now.Add(-time.Hour), now.Add(24*time.Hour))
+	_, err := validateServerConfig("127.0.0.1:8443", t.TempDir(), certPath, otherKeyPath, "localhost", false, 80)
+	if err == nil || !strings.Contains(err.Error(), "load server TLS certificate/key") {
+		t.Fatalf("validateServerConfig error=%v, want mismatched key-pair error", err)
+	}
+}
+
+func TestValidateServerConfigRejectsDataDirFile(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(dataDir, []byte("file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := validateServerConfig("127.0.0.1:8443", dataDir, "", "", "localhost", false, 80)
+	if err == nil || !strings.Contains(err.Error(), "--data-dir must refer to a directory") {
+		t.Fatalf("validateServerConfig error=%v, want data-directory error", err)
+	}
+}
+
+func writeTestTLSKeyPair(t *testing.T, notBefore, notAfter time.Time) (string, string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		NotBefore:    notBefore,
+		NotAfter:     notAfter,
+		DNSNames:     []string{"sslguard.example.com"},
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	certDER, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	certPath := filepath.Join(dir, "server.crt")
+	keyPath := filepath.Join(dir, "server.key")
+	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER}), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return certPath, keyPath
 }
