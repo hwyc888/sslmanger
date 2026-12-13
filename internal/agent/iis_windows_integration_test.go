@@ -108,10 +108,10 @@ $myStore.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWri
 try { $myStore.Add($leaf) } finally { $myStore.Close() }
 New-Website -Name ([string]$payload.siteName) -PhysicalPath ([string]$payload.physicalPath) -IPAddress '127.0.0.1' -Port ([int]$payload.httpPort) -HostHeader ([string]$payload.hostName) -Force | Out-Null
 New-WebBinding -Name ([string]$payload.siteName) -Protocol https -IPAddress '127.0.0.1' -Port ([int]$payload.httpsPort) -HostHeader ([string]$payload.hostName) -SslFlags 1 | Out-Null
-$binding = Get-WebBinding -Name ([string]$payload.siteName) -Protocol https -Port ([int]$payload.httpsPort -HostHeader ([string]$payload.hostName) | Select-Object -First 1
+$binding = Get-WebBinding -Name ([string]$payload.siteName) -Protocol https -Port ([int]$payload.httpsPort) -HostHeader ([string]$payload.hostName) | Select-Object -First 1
 if ($null -eq $binding) { throw 'The test IIS HTTPS binding was not created.' }
 $binding.AddSslCertificate($leaf.Thumbprint, 'My')
-Start-Website -Name ([string]$payload.siteName)
+Start-Website -Name ([string]$payload.siteName) | Out-Null
 [Console]::Out.WriteLine('{"status":"ready"}')
 `
 	if err := runIISIntegrationPowerShell(context.Background(), setupScript, setupPayload, nil); err != nil {
