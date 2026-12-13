@@ -285,3 +285,51 @@ func TestScopedOperatorCanCreateAgentTasksOnlyWithinAgentScope(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectedAgentTaskCompletionLeaseIsAudited(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "rejected-completion.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Now().UTC()
+	if err := store.CreateAgent(domain.Agent{
+		ID: "agent-lease-audit", Name: "lease-audit", OS: "linux", Arch: "amd64",
+		LastSeen: now, CreatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateAgentTask(domain.AgentTask{
+		ID: "task-lease-audit", AgentID: "agent-lease-audit", Kind: "agent.ping",
+		Payload: json.RawMessage("{}"), MaxAttempts: 2, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	app := New(store, "admin-secret", "enroll-secret", filepath.Join(dir, "enrollment.token"), nil, false, "test")
+	agentTLS := &tls.ConnectionState{
+		PeerCertificates: []*x509.Certificate{{Subject: pkix.Name{CommonName: "agent-lease-audit"}}},
+		VerifiedChains:   [][]*x509.Certificate{{{Subject: pkix.Name{CommonName: "agent-lease-audit"}}}},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/tasks/task-lease-audit/complete",
+		strings.NewReader(`{"leaseToken":"invalid-lease-token","status":"failed"}`))
+	req.TLS = agentTLS
+	res := httptest.NewRecorder()
+	app.Handler().ServeHTTP(res, req)
+	if res.Code != http.StatusConflict {
+		t.Fatalf("rejected task completion status=%d body=%s", res.Code, res.Body.String())
+	}
+
+	logs, err := store.ListAuditLogs(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range logs {
+		if item.Actor == "agent:agent-lease-audit" && item.Action == "agent.task.complete" &&
+			item.Resource == "task-lease-audit" && item.Result == "lease_denied" {
+			return
+		}
+	}
+	t.Fatalf("rejected Agent task completion lease was not audited: %#v", logs)
+}
