@@ -15,6 +15,10 @@ if (-not $currentPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Adm
 if (-not (Test-Path -LiteralPath $BinaryPath -PathType Leaf)) {
   throw "Agent binary not found: $BinaryPath"
 }
+$updaterSource = Join-Path (Split-Path -Parent $BinaryPath) 'sslguard-agent-updater.exe'
+if (-not (Test-Path -LiteralPath $updaterSource -PathType Leaf)) {
+  throw "Agent updater helper not found: $updaterSource"
+}
 if ($ConfigPath) {
   if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) { throw "Agent config not found: $ConfigPath" }
 } elseif (-not (Test-Path -LiteralPath $targetConfig -PathType Leaf)) {
@@ -33,6 +37,10 @@ $targetBinary = Join-Path $installDir 'sslguard-agent.exe'
 $tempBinary = Join-Path $installDir 'sslguard-agent.exe.new'
 Copy-Item -LiteralPath $BinaryPath -Destination $tempBinary -Force
 Move-Item -LiteralPath $tempBinary -Destination $targetBinary -Force
+$targetUpdater = Join-Path $installDir 'sslguard-agent-updater.exe'
+$tempUpdater = Join-Path $installDir 'sslguard-agent-updater.exe.new'
+Copy-Item -LiteralPath $updaterSource -Destination $tempUpdater -Force
+Move-Item -LiteralPath $tempUpdater -Destination $targetUpdater -Force
 if ($ConfigPath) {
   if (-not [System.StringComparer]::OrdinalIgnoreCase.Equals([System.IO.Path]::GetFullPath($ConfigPath), [System.IO.Path]::GetFullPath($targetConfig))) {
     Copy-Item -LiteralPath $ConfigPath -Destination $targetConfig -Force
