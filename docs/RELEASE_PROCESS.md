@@ -7,7 +7,7 @@ SSLGuard publishes versioned Windows and Linux AMD64 packages from semantic-vers
 Before creating a release tag:
 
 1. Merge the release changes into `main` and confirm the main-branch CI run is green.
-2. Complete the required manual acceptance for the release scope. CI does not prove live ACME issuance, IIS/Nginx rollback, mail delivery, or Windows service operation.
+2. Complete the required manual acceptance for the release scope using `PRODUCTION_ACCEPTANCE.md`. CI does not prove production CA issuance, target-host IIS/Nginx rollback, mail delivery, or customer Webhook operation.
 3. Update the release version and status in `README.md` and `docs/IMPLEMENTATION_STATUS.md`.
 4. Review the release notes and confirm the platform packages contain the expected installers and deployment guides.
 5. Create and push an annotated semantic-version tag from the verified `main` commit:
