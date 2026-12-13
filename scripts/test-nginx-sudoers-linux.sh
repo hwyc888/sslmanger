@@ -59,6 +59,16 @@ openssl req -x509 -nodes -newkey rsa:2048 -days 1 \
   -out "$TMP_DIR/initial.crt" \
   -subj "/CN=$HOSTNAME" \
   -addext "subjectAltName=DNS:$HOSTNAME"
+openssl req -x509 -nodes -newkey rsa:2048 -days 1 \
+  -keyout "$TMP_DIR/test-ca.key" \
+  -out "$TMP_DIR/test-ca.crt" \
+  -subj "/CN=SSLGuard Integration Test CA" \
+  -addext "basicConstraints=critical,CA:TRUE" \
+  -addext "keyUsage=critical,keyCertSign,cRLSign"
+chown root:sslguard "$TMP_DIR" "$TMP_DIR/test-ca.key"
+chmod 0750 "$TMP_DIR"
+chmod 0640 "$TMP_DIR/test-ca.key"
+chmod 0644 "$TMP_DIR/test-ca.crt"
 install -o root -g sslguard -m 0644 "$TMP_DIR/initial.crt" "$CERT_DIR/fullchain.pem"
 install -o root -g sslguard -m 0640 "$TMP_DIR/initial.key" "$CERT_DIR/privkey.pem"
 
@@ -77,7 +87,12 @@ EOF
 systemctl enable --now nginx
 nginx -t
 systemctl reload nginx
-sudo -u sslguard -- "$TEST_BINARY" -test.run '^TestDeployNginxThroughRestrictedSudoers$' -test.v
+sudo -u sslguard -- env SSL_CERT_FILE="$TMP_DIR/test-ca.crt" SSLGUARD_TEST_CA_CERT="$TMP_DIR/test-ca.crt" SSLGUARD_TEST_CA_KEY="$TMP_DIR/test-ca.key" "$TEST_BINARY" -test.run '^TestDeployNginxThroughRestrictedSudoers
+
+trap - EXIT HUP INT TERM
+cleanup
+echo "Nginx deployment through the real sslguard sudoers allowlist, systemd reload, TLS verification, and rollback acceptance passed."
+ -test.v
 
 trap - EXIT HUP INT TERM
 cleanup
