@@ -412,6 +412,8 @@ func (s *Server) handleGetAgentTaskCertificate(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handleCreateAgentTask(w http.ResponseWriter, r *http.Request) {
+	agentID := r.PathValue("id")
+	if !s.requireAgentScope(w, r, agentID) { return }
 	var req createAgentTaskRequest
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -421,7 +423,6 @@ func (s *Server) handleCreateAgentTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "unsupported_task_kind", "only the safe agent.ping task is currently supported")
 		return
 	}
-	agentID := r.PathValue("id")
 	if _, err := s.store.GetAgent(agentID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "agent_not_found", "agent not found")
