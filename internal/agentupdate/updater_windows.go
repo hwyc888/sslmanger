@@ -47,7 +47,7 @@ func Run(args []string) error {
 	}
 }
 
-func launchHelper(_ string) error {
+func launchHelper(dataDir string) error {
 	executable, err := os.Executable()
 	if err != nil {
 		return err
