@@ -28,18 +28,21 @@ Implemented:
 - Optional Nginx auto-deployment after successful scheduled renewal when a Linux Agent target is explicitly configured.
 - SMTP STARTTLS and HTTPS Webhook notification channels; notification credentials are encrypted by the local Vault, events are deduplicated and failed deliveries are retried.
 - Managed certificate metadata, manual renewal endpoint, and authenticated ZIP download containing `fullchain.pem` and `privkey.pem`.
-- Windows AMD64 and Linux AMD64 CI builds, Go tests, `go vet`, and UI production build.
+- Read-only server configuration preflight (`--check-config`) validates listener/HTTP-01 settings, generated server names, data-directory type, and custom TLS certificate/key validity; Linux systemd and the Windows Server installer run it automatically before service start/replacement.
+- Hosted CI acceptance: Go tests, `go vet`, UI production build, Windows/Linux AMD64 builds, Linux systemd and Windows SCM lifecycle, real Nginx/IIS deployment and rollback, and Pebble ACME issuance/renewal with mandatory-EAB coverage.
 
 Not yet implemented or not yet production-verified:
 
-- Commercial CA vendor-specific API purchase/renewal adapters; manual commercial certificates remain manually renewed and re-imported.
-- DNS providers beyond Cloudflare and provider-specific commercial CA APIs (vendor adapter design is documented but not connected to a CA yet).
-- First Windows IIS deployment flow: metadata-only `iis.deploy` task, mTLS/lease-protected certificate retrieval, ephemeral PFX conversion, LocalMachine\My certificate import, exact existing site/hostname/HTTPS-port binding update with SNI, TLS fingerprint verification and binding rollback. Real Windows Server/IIS acceptance remains pending.
-- Apache/Caddy deployment and broader Nginx configuration automation (Nginx virtual-host configuration is still prepared manually). Windows IIS is implemented as a first integration but requires real Windows Server/IIS acceptance.
-- Signed deployment task payloads and Agent upgrade.
-- Fine-grained per-resource authorization beyond the current role matrix, remaining audit coverage for additional administrative/background operations and the full security acceptance suite.
+- Commercial CA vendor-specific API purchase/renewal adapters; manually purchased commercial certificates remain manually renewed and re-imported.
+- DNS providers beyond Cloudflare and provider-specific commercial CA APIs (the adapter design is documented but no vendor-specific API is connected).
+- Production-host acceptance for Windows IIS remains pending; hosted CI already exercises real Windows Server/IIS PFX import, SNI binding, TLS fingerprint verification, and rollback.
+- Apache/Caddy deployment and broader Nginx configuration automation; Nginx virtual-host configuration is still prepared manually.
+- Signed deployment task payloads and Agent self-upgrade.
+- Additional audit coverage for remaining administrative/background operations is still part of V1.0 hardening.
 
-Do not treat 0.6.0 as a complete unattended production renewal/deployment system. The first Nginx flow has CI coverage but still requires acceptance on a real Linux host with Nginx installed, a configured virtual host and a production-trusted certificate. Live production ACME renewal and SMTP/Webhook delivery still require acceptance using the operator's real CA account, mail server or webhook endpoint. Commercial CA vendor-specific API purchase/renewal remains unimplemented. ACME integration has compile/unit-test coverage, but live issuance depends on a domain you control, DNS/API authorization, public reachability and the selected CA's account policies. No live certificate was issued during the CI build.
+Do not treat 0.6.0 as a complete unattended production renewal/deployment system. The Nginx and IIS flows have hosted CI coverage but still require acceptance on the operator's actual Linux/Nginx and Windows Server/IIS hosts. Live production ACME issuance/renewal and SMTP/Webhook delivery require the operator's authorized CA account and domain, mail provider, and receiving HTTPS endpoint. Pebble CI verifies ACME issuance/renewal and mandatory EAB, but does not validate production CA policies, public DNS propagation, firewall/NAT, rate limits, or production chain policy. Commercial CA vendor-specific purchase/renewal APIs remain unimplemented. No production certificate was issued during CI.
+
+See [Production acceptance runbook](docs/PRODUCTION_ACCEPTANCE.md) for the operator-owned acceptance gates required before a V1.0 release candidate.
 
 ## Quick start (Windows)
 
