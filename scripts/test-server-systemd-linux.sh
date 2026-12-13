@@ -19,7 +19,7 @@ if [ ! -f "$BIN_SOURCE" ]; then
   echo "Server binary not found: $BIN_SOURCE" >&2
   exit 1
 fi
-if ! command -v systemctl >/dev/null 2>&1 || ! systemctl is-system-running >/dev/null 2>&1; then
+if ! command -v systemctl >/dev/null 2>&1 || ! systemctl show --property=Version >/dev/null 2>&1; then
   echo "A running systemd system manager is required." >&2
   exit 1
 fi
@@ -29,11 +29,11 @@ if systemctl cat "$SERVICE" >/dev/null 2>&1; then
 fi
 
 cleanup() {
-  "$UNINSTALL_SCRIPT" --purge-data >/dev/null 2>&1 || true
+  sh sh "$UNINSTALL_SCRIPT" --purge-data >/dev/null 2>&1 || true
 }
 trap cleanup EXIT HUP INT TERM
 
-"$INSTALL_SCRIPT" "$BIN_SOURCE"
+sh "$INSTALL_SCRIPT" "$BIN_SOURCE"
 sed -i "s|^SSLGUARD_LISTEN=.*|SSLGUARD_LISTEN=127.0.0.1:$PORT|" "$ENV_FILE"
 sed -i 's|^SSLGUARD_HTTP01_PORT=.*|SSLGUARD_HTTP01_PORT=18080|' "$ENV_FILE"
 systemctl daemon-reload
@@ -60,7 +60,7 @@ systemctl is-enabled --quiet "$SERVICE"
 printf '%s\n' 'preserve-this-data' > "$MARKER"
 
 # Upgrade an active service and verify the data directory is unchanged.
-"$INSTALL_SCRIPT" "$BIN_SOURCE"
+sh "$INSTALL_SCRIPT" "$BIN_SOURCE"
 wait_for_health
 if [ ! -f "$MARKER" ]; then
   echo "Active-service upgrade did not preserve server data." >&2
@@ -73,7 +73,7 @@ if systemctl is-active --quiet "$SERVICE"; then
   echo "Service did not stop before inactive-upgrade test." >&2
   exit 1
 fi
-"$INSTALL_SCRIPT" "$BIN_SOURCE"
+sh "$INSTALL_SCRIPT" "$BIN_SOURCE"
 if systemctl is-active --quiet "$SERVICE"; then
   echo "Upgrade unexpectedly started a previously stopped service." >&2
   exit 1
@@ -82,7 +82,7 @@ systemctl start "$SERVICE"
 wait_for_health
 
 # Default uninstall removes service files but preserves data and settings.
-"$UNINSTALL_SCRIPT"
+sh "$UNINSTALL_SCRIPT"
 if systemctl cat "$SERVICE" >/dev/null 2>&1; then
   echo "Default uninstall left the systemd unit installed." >&2
   exit 1
@@ -97,10 +97,10 @@ if [ -e /usr/local/bin/sslguard-server ]; then
 fi
 
 # Reinstall against the preserved state, then explicitly purge it.
-"$INSTALL_SCRIPT" "$BIN_SOURCE"
+sh "$INSTALL_SCRIPT" "$BIN_SOURCE"
 systemctl enable --now "$SERVICE"
 wait_for_health
-"$UNINSTALL_SCRIPT" --purge-data
+sh "$UNINSTALL_SCRIPT" --purge-data
 if [ -e "$DATA_DIR" ] || [ -e "$ENV_FILE" ] || [ -e /etc/sslguard/server ]; then
   echo "Explicit purge did not remove the selected server state." >&2
   exit 1
