@@ -22,6 +22,20 @@ import (
 	"time"
 )
 
+func TestEnsureDirectoryUsesGroupWritableSetgidMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "certificates")
+	if err := ensureDirectory(path, nginxDirectoryMode); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0770 || info.Mode()&os.ModeSetgid == 0 {
+		t.Fatalf("directory mode=%v, want group-writable 2770 with setgid", info.Mode())
+	}
+}
+
 func TestDeployNginxWritesCertificateTestsReloadsAndVerifies(t *testing.T) {
 	bundle := newNginxBundle(t, "example.com")
 	root := t.TempDir()

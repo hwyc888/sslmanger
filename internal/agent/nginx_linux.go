@@ -25,6 +25,7 @@ import (
 const (
 	defaultNginxCertificateDir = "/etc/sslguard/certs"
 	defaultNginxBackupDir      = "/etc/sslguard/backups"
+	nginxDirectoryMode        = os.FileMode(0770) | os.ModeSetgid
 )
 
 type nginxDeploymentOps struct {
@@ -75,15 +76,15 @@ func deployNginxWithOps(ctx context.Context, payload nginxDeployPayload, bundle 
 	if err != nil {
 		return nil, err
 	}
-	if err = ensureDirectory(ops.certificateDir, 02770); err != nil {
+	if err = ensureDirectory(ops.certificateDir, nginxDirectoryMode); err != nil {
 		return nil, fmt.Errorf("prepare Nginx certificate directory: %w", err)
 	}
-	if err = ensureDirectory(ops.backupDir, 02770); err != nil {
+	if err = ensureDirectory(ops.backupDir, nginxDirectoryMode); err != nil {
 		return nil, fmt.Errorf("prepare Nginx backup directory: %w", err)
 	}
 
 	targetDir := filepath.Join(ops.certificateDir, serverName)
-	if err = ensureDirectory(targetDir, 02770); err != nil {
+	if err = ensureDirectory(targetDir, nginxDirectoryMode); err != nil {
 		return nil, fmt.Errorf("prepare certificate target directory: %w", err)
 	}
 	fullchainPath := filepath.Join(targetDir, "fullchain.pem")
@@ -96,7 +97,7 @@ func deployNginxWithOps(ctx context.Context, payload nginxDeployPayload, bundle 
 	}
 
 	backupHostDir := filepath.Join(ops.backupDir, serverName)
-	if err = ensureDirectory(backupHostDir, 02770); err != nil {
+	if err = ensureDirectory(backupHostDir, nginxDirectoryMode); err != nil {
 		return nil, fmt.Errorf("prepare certificate backup directory: %w", err)
 	}
 	backupDir, err := os.MkdirTemp(backupHostDir, "deploy-")
@@ -215,6 +216,9 @@ func ensureDirectory(path string, mode os.FileMode) error {
 	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return fmt.Errorf("path %s is not a real directory", path)
+	}
+	if info.Mode().Perm() == mode.Perm() && info.Mode()&os.ModeSetgid == mode&os.ModeSetgid {
+		return nil
 	}
 	return os.Chmod(path, mode)
 }
@@ -342,27 +346,44 @@ func commandFailure(command string, output []byte, err error) error {
 
 func verifyNginxTLS(ctx context.Context, address, serverName string, port int, expectedFingerprint string) error {
 	target := net.JoinHostPort(address, strconv.Itoa(port))
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	conn, err := (&tls.Dialer{
-		NetDialer: dialer,
-		Config: &tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverName},
-	}).DialContext(ctx, "tcp", target)
-	if err != nil {
-		return err
+	verifyCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	var lastErr error
+	for {
+		dialCtx, dialCancel := context.WithTimeout(verifyCtx, time.Second)
+		conn, err := (&tls.Dialer{
+			NetDialer: &net.Dialer{Timeout: time.Second},
+			Config: &tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverName},
+		}).DialContext(dialCtx, "tcp", target)
+		dialCancel()
+		if err == nil {
+			tlsConn, ok := conn.(*tls.Conn)
+			if !ok {
+				_ = conn.Close()
+				return errors.New("TLS verification did not return a TLS connection")
+			}
+			state := tlsConn.ConnectionState()
+			if len(state.PeerCertificates) == 0 {
+				lastErr = errors.New("TLS endpoint did not present a certificate")
+			} else {
+				sum := sha256.Sum256(state.PeerCertificates[0].Raw)
+				actual := strings.ToUpper(hex.EncodeToString(sum[:]))
+				if actual == expectedFingerprint {
+					_ = conn.Close()
+					return nil
+				}
+				lastErr = fmt.Errorf("served certificate fingerprint mismatch: expected %s, got %s", expectedFingerprint, actual)
+			}
+			_ = conn.Close()
+		} else {
+			lastErr = err
+		}
+
+		select {
+		case <-verifyCtx.Done():
+			return fmt.Errorf("TLS verification did not observe the expected certificate within 10 seconds: %w", lastErr)
+		case <-time.After(200 * time.Millisecond):
+		}
 	}
-	defer conn.Close()
-	tlsConn, ok := conn.(*tls.Conn)
-	if !ok {
-		return errors.New("TLS verification did not return a TLS connection")
-	}
-	state := tlsConn.ConnectionState()
-	if len(state.PeerCertificates) == 0 {
-		return errors.New("TLS endpoint did not present a certificate")
-	}
-	sum := sha256.Sum256(state.PeerCertificates[0].Raw)
-	actual := strings.ToUpper(hex.EncodeToString(sum[:]))
-	if actual != expectedFingerprint {
-		return fmt.Errorf("served certificate fingerprint mismatch: expected %s, got %s", expectedFingerprint, actual)
-	}
-	return nil
 }

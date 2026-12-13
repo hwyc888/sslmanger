@@ -68,7 +68,6 @@ chmod 0700 "$DATA_DIR"
 chmod 2770 /etc/sslguard /etc/sslguard/certs /etc/sslguard/backups
 
 cat > "$sudoers_tmp" <<'EOF'
-Defaults:sslguard !requiretty
 sslguard ALL=(root) NOPASSWD: /usr/sbin/nginx -t, /usr/bin/systemctl reload nginx
 EOF
 chmod 0440 "$sudoers_tmp"

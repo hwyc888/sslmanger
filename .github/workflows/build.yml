@@ -53,7 +53,7 @@ jobs:
 
       - name: Validate installer scripts
         run: |
-          sh -n scripts/install-agent-linux.sh scripts/uninstall-agent-linux.sh scripts/install-server-linux.sh scripts/uninstall-server-linux.sh scripts/test-server-systemd-linux.sh
+          sh -n scripts/install-agent-linux.sh scripts/uninstall-agent-linux.sh scripts/install-server-linux.sh scripts/uninstall-server-linux.sh scripts/test-server-systemd-linux.sh scripts/test-nginx-sudoers-linux.sh
           pwsh -NoProfile -Command '$files = @("scripts/install-agent-windows.ps1", "scripts/uninstall-agent-windows.ps1", "scripts/install-server-windows.ps1", "scripts/uninstall-server-windows.ps1", "scripts/test-server-service-windows.ps1"); foreach ($file in $files) { $tokens = $null; $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$tokens, [ref]$errors) | Out-Null; if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 } }'
 
       - name: Embed UI assets
@@ -223,9 +223,36 @@ jobs:
       - name: Exercise real Nginx configuration, reload, and TLS verification
         run: go test -tags nginx_integration ./internal/agent -run TestDeployNginxWithRealNginx -count=1 -v
 
+  nginx-sudoers-integration-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.14'
+          cache: true
+
+      - name: Install Nginx and restricted-command dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nginx sudo openssl ca-certificates
+
+      - name: Build Agent and integration test binary
+        run: |
+          mkdir -p dist/nginx-sudoers-smoke
+          go build -trimpath -o dist/nginx-sudoers-smoke/sslguard-agent ./cmd/agent
+          go test -c -tags nginx_sudoers_integration -o dist/nginx-sudoers-smoke/agent-integration.test ./internal/agent
+
+      - name: Exercise unprivileged Agent deployment through real sudoers and systemd
+        run: sudo sh ./scripts/test-nginx-sudoers-linux.sh ./dist/nginx-sudoers-smoke/sslguard-agent ./dist/nginx-sudoers-smoke/agent-integration.test
+
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test-and-build, windows-service-smoke, linux-server-systemd-smoke, nginx-integration-smoke]
+    needs: [test-and-build, windows-service-smoke, linux-server-systemd-smoke, nginx-integration-smoke, nginx-sudoers-integration-smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write
