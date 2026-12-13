@@ -198,6 +198,57 @@ jobs:
         if: always()
         run: docker rm -f pebble 2>/dev/null || true
 
+  pebble-eab-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.14'
+          cache: true
+
+      - name: Prepare Pebble external-account-binding profile
+        run: |
+          docker create --name pebble-config ghcr.io/letsencrypt/pebble:latest
+          docker cp pebble-config:/test/config/pebble-config-external-account-bindings.json "$RUNNER_TEMP/pebble-eab-config.json"
+          docker rm pebble-config
+
+      - name: Start Pebble with mandatory EAB and real HTTP-01 validation
+        run: |
+          docker run -d --name pebble-eab \
+            --mount type=bind,source="$RUNNER_TEMP/pebble-eab-config.json",target=/test/config/pebble-config.json,readonly \
+            -p 14000:14000 -p 15000:15000 \
+            --add-host=sslguard-pebble.example.test:host-gateway \
+            -e PEBBLE_VA_NOSLEEP=1 \
+            -e PEBBLE_AUTHZREUSE=0 \
+            -e PEBBLE_WFE_NONCEREJECT=0 \
+            ghcr.io/letsencrypt/pebble:latest
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --show-error --insecure https://localhost:14000/dir >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl --fail --silent --show-error --insecure https://localhost:14000/dir >/dev/null
+          docker cp pebble-eab:/test/certs/pebble.minica.pem "$RUNNER_TEMP/pebble-eab-ca.pem"
+          test -s "$RUNNER_TEMP/pebble-eab-ca.pem"
+
+      - name: Exercise EAB account registration, HTTP-01 issuance, and renewal
+        env:
+          SSL_CERT_FILE: ${{ runner.temp }}/pebble-eab-ca.pem
+          SSLGUARD_TEST_ACME_DIRECTORY_URL: https://localhost:14000/dir
+          SSLGUARD_TEST_ACME_EAB_KID: kid-1
+          SSLGUARD_TEST_ACME_EAB_HMAC: zWNDZM6eQGHWpSRTPal5eIUYFTu7EajVIoguysqZ9wG44nMEtx3MUAsUDkMTQ12W
+        run: go test -tags pebble_integration ./internal/acme -run TestIssueAndRenewWithEABAgainstPebble -count=1 -v
+
+      - name: Stop Pebble
+        if: always()
+        run: docker rm -f pebble-eab 2>/dev/null || true
+
   windows-service-smoke:
     runs-on: windows-latest
     timeout-minutes: 15
@@ -319,7 +370,7 @@ jobs:
 
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test-and-build, pebble-acme-integration, windows-service-smoke, iis-integration-smoke, linux-server-systemd-smoke, nginx-integration-smoke, nginx-sudoers-integration-smoke]
+    needs: [test-and-build, pebble-acme-integration, pebble-eab-integration, windows-service-smoke, iis-integration-smoke, linux-server-systemd-smoke, nginx-integration-smoke, nginx-sudoers-integration-smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write
