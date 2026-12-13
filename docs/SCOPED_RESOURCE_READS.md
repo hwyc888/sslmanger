@@ -11,7 +11,7 @@ This increment extends scoped Operator tokens with direct domain-ID assignments,
 - Agent scopes filter Agent inventory, deployment history, Agent task history, and Agent targets inside renewal-policy responses.
 - When both Agent and certificate scopes are configured, deployment history and creation/retry operations must match both.
 
-Wildcard certificate names continue to match concrete subdomains. A domain scope does not grant managed-certificate detail or private-key access; those remain controlled by certificate scope and Bootstrap Admin permissions.
+Wildcard certificate names continue to match concrete subdomains. DomainIDs does not alter managed-certificate, Agent, or deployment permissions; those dimensions remain governed by their own scopes, and an omitted scope list retains existing role-level access. Private-key export remains Bootstrap-Admin-only.
 
 ## Write authorization
 
