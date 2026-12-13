@@ -21,15 +21,13 @@ const agentServiceName = "SSLGuardAgent"
 
 func Run(args []string) error {
 	if len(args) != 1 {
-		return errors.New("usage: sslguard-agent-updater launch|apply|confirm")
+		return errors.New("usage: sslguard-agent-updater apply|confirm")
 	}
 	dataDir, err := updaterDataDir()
 	if err != nil {
 		return err
 	}
 	switch args[0] {
-	case "launch":
-		return applyHelper(dataDir)
 	case "apply":
 		return applyUpdate(dataDir)
 	case "confirm":
@@ -39,13 +37,13 @@ func Run(args []string) error {
 	}
 }
 
-func launchHelper(dataDir string) error {
+func launchHelper(_ string) error {
 	executable, err := os.Executable()
 	if err != nil {
 		return err
 	}
 	helper := filepath.Join(filepath.Dir(executable), "sslguard-agent-updater.exe")
-	command := exec.Command(helper, "launch")
+	command := exec.Command(helper, "apply")
 	command.SysProcAttr = &syscall.SysProcAttr{
 		CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP,
 	}
@@ -84,25 +82,6 @@ func replaceFile(source, destination string) error {
 		return err
 	}
 	return windows.MoveFileEx(sourcePath, destinationPath, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
-}
-
-func applyHelper(dataDir string) error {
-	_, payload, err := verifyPending(dataDir)
-	if err != nil {
-		return err
-	}
-	if err := verifyAgentBinary(stagedBinaryPath(dataDir), payload.Version, payload.SHA256); err != nil {
-		return err
-	}
-	executable, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	command := exec.Command(executable, "apply")
-	command.SysProcAttr = &syscall.SysProcAttr{
-		CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP,
-	}
-	return command.Start()
 }
 
 func applyUpdate(dataDir string) error {
