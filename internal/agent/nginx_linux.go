@@ -216,6 +216,9 @@ func ensureDirectory(path string, mode os.FileMode) error {
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return fmt.Errorf("path %s is not a real directory", path)
 	}
+	if info.Mode().Perm() == mode.Perm() && info.Mode()&os.ModeSetgid == mode&os.ModeSetgid {
+		return nil
+	}
 	return os.Chmod(path, mode)
 }
 
