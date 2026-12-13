@@ -63,6 +63,12 @@ if ($null -eq $existingService) {
   $shouldStart = $wasRunning
 }
 
+$rollbackCommand = '"{0}" rollback' -f $targetUpdater
+& sc.exe failure $serviceName reset= 60 actions= run/1000 | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Failed to configure Agent updater recovery action.' }
+& sc.exe failurecommand $serviceName $rollbackCommand | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Failed to configure Agent updater rollback command.' }
+
 if ($shouldStart) {
   Start-Service -Name $serviceName
   (Get-Service -Name $serviceName).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
