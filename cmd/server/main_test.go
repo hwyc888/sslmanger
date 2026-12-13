@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hwyc888/sslmanger/internal/domain"
 	"github.com/hwyc888/sslmanger/internal/security"
+	"github.com/hwyc888/sslmanger/internal/storage"
 )
 
 func TestRunServerRequiresTLSCertificateAndKeyTogether(t *testing.T) {
@@ -136,6 +138,78 @@ func TestValidateServerConfigRejectsDataDirFile(t *testing.T) {
 	_, err := validateServerConfig("127.0.0.1:8443", dataDir, "", "", "localhost", false, 80)
 	if err == nil || !strings.Contains(err.Error(), "--data-dir must refer to a directory") {
 		t.Fatalf("validateServerConfig error=%v, want data-directory error", err)
+	}
+}
+
+func TestEnsureAgentTaskSigningKeyBackfillsLegacyTasks(t *testing.T) {
+	dataDir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dataDir, "sslguard.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Now().UTC()
+	if err := store.CreateAgent(domain.Agent{
+		ID: "legacy-agent", Name: "legacy-agent", OS: "linux", Arch: "amd64",
+		LastSeen: now, CreatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateAgentTask(domain.AgentTask{
+		ID: "legacy-task", AgentID: "legacy-agent", Kind: "agent.ping",
+		Payload: []byte(`{}`), CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	privateKey, err := ensureAgentTaskSigningKey(dataDir, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := store.ListAgentTasks(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Signature == "" {
+		t.Fatalf("legacy task was not signed during startup: %#v", items)
+	}
+	encoded, err := security.EncodeAgentTaskSigningPublicKey(privateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey, err := security.DecodeAgentTaskSigningPublicKey(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !security.VerifyAgentTaskSignature(publicKey, items[0].ID, items[0].AgentID, items[0].Kind, items[0].Payload, items[0].CreatedAt, items[0].Signature) {
+		t.Fatal("backfilled legacy task signature did not verify")
+	}
+}
+
+func TestEnsureAgentTaskSigningKeyFailsClosedWhenSignedTasksLoseKey(t *testing.T) {
+	dataDir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dataDir, "sslguard.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Now().UTC()
+	if err := store.CreateAgent(domain.Agent{
+		ID: "signed-agent", Name: "signed-agent", OS: "linux", Arch: "amd64",
+		LastSeen: now, CreatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateAgentTask(domain.AgentTask{
+		ID: "signed-task", AgentID: "signed-agent", Kind: "agent.ping",
+		Payload: []byte(`{}`), Signature: "existing-signature", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ensureAgentTaskSigningKey(dataDir, store); err == nil {
+		t.Fatal("startup should fail when signed tasks exist but their signing key is missing")
+	}
+	if _, err := os.Lstat(filepath.Join(dataDir, security.AgentTaskSigningKeyFile)); !os.IsNotExist(err) {
+		t.Fatalf("startup unexpectedly generated a replacement signing key: %v", err)
 	}
 }
 
