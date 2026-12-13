@@ -88,6 +88,12 @@ func TestVerifyPendingBindsUpgradeToAgentAndPayload(t *testing.T) {
 	if payload.Version != "0.7.0" || payload.SHA256 != strings.Repeat("c", 64) {
 		t.Fatalf("unexpected verified update payload: %#v", payload)
 	}
+	task.LeaseToken = ""
+	writePendingTask(t, dataDir, task)
+	if _, _, err := verifyPending(dataDir); err == nil {
+		t.Fatal("pending task without a lease token unexpectedly verified")
+	}
+	task.LeaseToken = "lease-upgrade-test"
 
 	task.Payload = json.RawMessage(`{"version":"0.8.0","sha256":"` + strings.Repeat("c", 64) + `"}`)
 	writePendingTask(t, dataDir, task)
