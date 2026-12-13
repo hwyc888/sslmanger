@@ -28,7 +28,7 @@ Implemented:
 - Optional Nginx auto-deployment after successful scheduled renewal when a Linux Agent target is explicitly configured.
 - SMTP STARTTLS and HTTPS Webhook notification channels; notification credentials are encrypted by the local Vault, events are deduplicated and failed deliveries are retried.
 - Managed certificate metadata, manual renewal endpoint, and authenticated ZIP download containing `fullchain.pem` and `privkey.pem`.
-- Read-only server configuration preflight (`--check-config`) validates listener/HTTP-01 settings, generated server names, data-directory type, and custom TLS certificate/key validity; Linux systemd and the Windows Server installer run it automatically before service start/replacement.
+- Read-only server configuration preflight (`--check-config`) validates listener host/port and HTTP-01 port, generated-certificate server-name syntax, data-directory type, and custom TLS certificate/key match and validity; Linux systemd and the Windows Server installer run it automatically before service start/replacement.
 - Hosted CI acceptance: Go tests, `go vet`, UI production build, Windows/Linux AMD64 builds, Linux systemd and Windows SCM lifecycle, real Nginx/IIS deployment and rollback, and Pebble ACME issuance/renewal with mandatory-EAB coverage.
 
 Not yet implemented or not yet production-verified:
