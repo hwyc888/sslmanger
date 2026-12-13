@@ -249,7 +249,7 @@ export default function App() {
     sessionStorage.removeItem('sslguard-token')
     setAuthenticated(false); setSession(null); setAccessTokens([]); setApprovals([]); setAuditLogs([]); setCreatedAccessToken('')
     setDomains([]); setCertificates([]); setManagedCertificates([]); setAgents([]); setAgentTasks([]); setNotificationSettings(null)
-    setUpgradeAgentId(''); setUpgradeVersion(''); setUpgradeSHA256('')
+    setUpgradeAgentId(''); setUpgradeVersion(''); setUpgradeSHA256(''); setUpgradeSubmitting(false)
   }
   async function addDomain(e: FormEvent) {
     e.preventDefault(); setLoading(true); setError(''); setNotice('')
