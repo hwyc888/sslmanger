@@ -97,6 +97,21 @@ func TestAgentTaskQueueRequiresAdminAndMtlSForDelivery(t *testing.T) {
 	if completeRes.Code != http.StatusOK {
 		t.Fatalf("complete task status=%d body=%s", completeRes.Code, completeRes.Body.String())
 	}
+	audit, err := store.ListAuditLogs(20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deliveryAudited := false
+	for _, entry := range audit {
+		if entry.Actor == "agent:agent-1" && entry.Action == "agent.task.deliver" &&
+			entry.Resource == delivered.ID && entry.Result == "leased" {
+			deliveryAudited = true
+			break
+		}
+	}
+	if !deliveryAudited {
+		t.Fatalf("successful Agent task delivery was not audited: %#v", audit)
+	}
 
 	listReq := httptest.NewRequest(http.MethodGet, "/api/v1/agent-tasks", nil)
 	listReq.Header.Set("Authorization", "Bearer admin-secret")
