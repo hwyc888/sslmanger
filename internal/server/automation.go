@@ -686,7 +686,7 @@ func (s *Server) queueNginxDeploymentTask(agentID string, req nginxDeploymentReq
 		ID: id, AgentID: agentID, Kind: "nginx.deploy", Payload: raw,
 		Status: "queued", MaxAttempts: 2, CreatedAt: now, UpdatedAt: now,
 	}
-	if err = s.store.CreateAgentTask(task); err != nil {
+	if err = s.createAgentTask(task); err != nil {
 		return domain.AgentTask{}, err
 	}
 	return task, nil

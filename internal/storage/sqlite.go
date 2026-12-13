@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS agent_tasks (
  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
  kind TEXT NOT NULL,
  payload_json TEXT NOT NULL DEFAULT '{}',
+ signature TEXT NOT NULL DEFAULT '',
  status TEXT NOT NULL CHECK(status IN ('queued','leased','succeeded','failed')),
  attempts INTEGER NOT NULL DEFAULT 0,
  max_attempts INTEGER NOT NULL DEFAULT 3,
@@ -220,7 +221,42 @@ CREATE INDEX IF NOT EXISTS idx_notification_events_pending ON notification_event
 	if err != nil {
 		return err
 	}
-	return migrateAccessTokenScopeTypes(db)
+	if err := migrateAccessTokenScopeTypes(db); err != nil {
+		return err
+	}
+	return migrateAgentTaskSignatures(db)
+}
+
+func migrateAgentTaskSignatures(db *sql.DB) error {
+	rows, err := db.Query("PRAGMA table_info(agent_tasks)")
+	if err != nil {
+		return err
+	}
+	hasSignature := false
+	for rows.Next() {
+		var cid, notNull, primaryKey int
+		var name, columnType string
+		var defaultValue sql.NullString
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
+			rows.Close()
+			return err
+		}
+		if name == "signature" {
+			hasSignature = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if hasSignature {
+		return nil
+	}
+	_, err = db.Exec("ALTER TABLE agent_tasks ADD COLUMN signature TEXT NOT NULL DEFAULT ''")
+	return err
 }
 
 func migrateAccessTokenScopeTypes(db *sql.DB) error {

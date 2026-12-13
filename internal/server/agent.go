@@ -156,8 +156,11 @@ type createAgentTaskRequest struct {
 
 type agentTaskDelivery struct {
 	ID             string          `json:"id"`
+	AgentID        string          `json:"agentId"`
 	Kind           string          `json:"kind"`
 	Payload        json.RawMessage `json:"payload"`
+	CreatedAt      time.Time       `json:"createdAt"`
+	Signature      string          `json:"signature"`
 	Attempts       int             `json:"attempts"`
 	LeaseToken     string          `json:"leaseToken"`
 	LeaseExpiresAt *time.Time      `json:"leaseExpiresAt,omitempty"`
@@ -168,6 +171,23 @@ type completeAgentTaskRequest struct {
 	Status     string          `json:"status"`
 	Result     json.RawMessage `json:"result,omitempty"`
 	Error      string          `json:"error,omitempty"`
+}
+
+func (s *Server) createAgentTask(task domain.AgentTask) error {
+	signature, err := security.SignAgentTask(
+		s.taskSigningKey, task.ID, task.AgentID, task.Kind, task.Payload, task.CreatedAt,
+	)
+	if err != nil {
+		return err
+	}
+	task.Signature = signature
+	return s.store.CreateAgentTask(task)
+}
+
+func (s *Server) verifyAgentTaskSignature(task domain.AgentTask) bool {
+	return security.VerifyAgentTaskSignature(
+		s.taskSigningPublicKey, task.ID, task.AgentID, task.Kind, task.Payload, task.CreatedAt, task.Signature,
+	)
 }
 
 func (s *Server) handleCreateNginxDeployment(w http.ResponseWriter, r *http.Request) {
@@ -264,7 +284,7 @@ func (s *Server) handleCreateNginxDeployment(w http.ResponseWriter, r *http.Requ
 		ID: id, AgentID: agentID, Kind: "nginx.deploy", Payload: payload,
 		Status: "queued", MaxAttempts: 2, CreatedAt: now, UpdatedAt: now,
 	}
-	if err = s.store.CreateAgentTask(task); err != nil {
+	if err = s.createAgentTask(task); err != nil {
 		writeError(w, http.StatusInternalServerError, "task_create_failed", err.Error())
 		return
 	}
@@ -352,7 +372,7 @@ func (s *Server) queueIISDeploymentTask(agentID string, req iisDeploymentRequest
 		ID: id, AgentID: agentID, Kind: "iis.deploy", Payload: raw,
 		Status: "queued", MaxAttempts: 2, CreatedAt: now, UpdatedAt: now,
 	}
-	if err := s.store.CreateAgentTask(task); err != nil { return domain.AgentTask{}, err }
+	if err := s.createAgentTask(task); err != nil { return domain.AgentTask{}, err }
 	return task, nil
 }
 
@@ -373,12 +393,18 @@ func (s *Server) handleGetAgentTaskCertificate(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "lease_token_required", "task lease token is required")
 		return
 	}
-	kind, payloadJSON, err := s.store.GetAgentTaskPayloadForLease(agentID, taskID, req.LeaseToken, time.Now().UTC())
+	task, err := s.store.GetAgentTaskForLease(agentID, taskID, req.LeaseToken, time.Now().UTC())
 	if err != nil {
 		s.recordAuditAs("agent:"+agentID, "certificate.private_key.deliver", taskID, "lease_denied")
 		writeError(w, http.StatusConflict, "task_lease_invalid", "task lease is expired, invalid, or belongs to another agent")
 		return
 	}
+	if !s.verifyAgentTaskSignature(task) {
+		s.recordAuditAs("agent:"+agentID, "certificate.private_key.deliver", taskID, "task_signature_invalid")
+		writeError(w, http.StatusConflict, "task_signature_invalid", "stored deployment task signature is invalid")
+		return
+	}
+	kind, payloadJSON := task.Kind, task.Payload
 	if kind != "nginx.deploy" && kind != "iis.deploy" {
 		s.recordAuditAs("agent:"+agentID, "certificate.private_key.deliver", taskID, "unsupported_task")
 		writeError(w, http.StatusBadRequest, "unsupported_task_kind", "certificate material is available only for an active Nginx or IIS deployment task")
@@ -441,7 +467,7 @@ func (s *Server) handleCreateAgentTask(w http.ResponseWriter, r *http.Request) {
 		ID: id, AgentID: agentID, Kind: req.Kind, Payload: json.RawMessage("{}"),
 		Status: "queued", MaxAttempts: 3, CreatedAt: now, UpdatedAt: now,
 	}
-	if err = s.store.CreateAgentTask(task); err != nil {
+	if err = s.createAgentTask(task); err != nil {
 		writeError(w, http.StatusInternalServerError, "task_create_failed", err.Error())
 		return
 	}
@@ -531,7 +557,20 @@ func (s *Server) handleRetryDeployment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "id_error", err.Error())
 		return
 	}
-	retry, err := s.store.CreateAgentTaskRetry(original.ID, retryID, time.Now().UTC())
+	now := time.Now().UTC()
+	retryCandidate := domain.AgentTask{
+		ID: retryID, AgentID: original.AgentID, Kind: original.Kind, Payload: original.Payload,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	signature, err := security.SignAgentTask(
+		s.taskSigningKey, retryCandidate.ID, retryCandidate.AgentID, retryCandidate.Kind,
+		retryCandidate.Payload, retryCandidate.CreatedAt,
+	)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "deployment_retry_signing_failed", err.Error())
+		return
+	}
+	retry, err := s.store.CreateSignedAgentTaskRetry(original.ID, retryID, signature, now)
 	if err != nil {
 		switch {
 		case errors.Is(err, storage.ErrAgentTaskAlreadyRetried):
@@ -574,6 +613,10 @@ func (s *Server) handleListAgentTasks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePollTasks(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get(security.AgentTaskSigningProtocolHeader) != security.AgentTaskSigningProtocolVersion {
+		writeError(w, http.StatusUpgradeRequired, "agent_upgrade_required", "upgrade the Agent to a version that verifies signed task payloads")
+		return
+	}
 	agentID := r.Header.Get("X-SSLGuard-Agent-ID")
 	items, err := s.store.ClaimAgentTasks(agentID, time.Now().UTC(), 5*time.Minute, 5)
 	if err != nil {
@@ -582,12 +625,33 @@ func (s *Server) handlePollTasks(w http.ResponseWriter, r *http.Request) {
 	}
 	tasks := make([]agentTaskDelivery, 0, len(items))
 	for _, item := range items {
+		if !s.verifyAgentTaskSignature(item) {
+			now := time.Now().UTC()
+			completed, completeErr := s.store.CompleteAgentTask(
+				agentID, item.ID, item.LeaseToken, "failed", json.RawMessage(`{}`),
+				"stored Agent task signature is invalid", now,
+			)
+			if completeErr != nil {
+				writeError(w, http.StatusInternalServerError, "task_signature_rejection_failed", completeErr.Error())
+				return
+			}
+			if !completed {
+				writeError(w, http.StatusConflict, "task_signature_rejection_conflict", "invalid task lease while rejecting the signed task")
+				return
+			}
+			s.recordAuditAs("agent:"+agentID, "agent.task.signature.verify", item.ID, "failed")
+			continue
+		}
 		tasks = append(tasks, agentTaskDelivery{
-			ID: item.ID, Kind: item.Kind, Payload: item.Payload, Attempts: item.Attempts,
+			ID: item.ID, AgentID: item.AgentID, Kind: item.Kind, Payload: item.Payload,
+			CreatedAt: item.CreatedAt, Signature: item.Signature, Attempts: item.Attempts,
 			LeaseToken: item.LeaseToken, LeaseExpiresAt: item.LeaseExpiresAt,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"tasks": tasks, "serverTime": time.Now().UTC()})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"tasks": tasks, "serverTime": time.Now().UTC(),
+		"taskSigningPublicKey": s.taskSigningPublicKeyEncoded,
+	})
 }
 
 func (s *Server) handleCompleteAgentTask(w http.ResponseWriter, r *http.Request) {

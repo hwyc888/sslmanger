@@ -2,20 +2,39 @@ package agent
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/hwyc888/sslmanger/internal/security"
 )
 
-func TestPollExecutesAndAcknowledgesPingTask(t *testing.T) {
+func TestPollExecutesAndAcknowledgesSignedPingTask(t *testing.T) {
+	privateKey, publicKey := newTaskSigningKey(t)
+	createdAt := time.Now().UTC()
+	payload := json.RawMessage(`{}`)
+	signature, err := security.SignAgentTask(privateKey, "task-1", "agent-1", "agent.ping", payload, createdAt)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var completion map[string]any
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/agent/tasks/poll":
+			if got := r.Header.Get(security.AgentTaskSigningProtocolHeader); got != security.AgentTaskSigningProtocolVersion {
+				t.Errorf("task poll signing protocol=%q, want %q", got, security.AgentTaskSigningProtocolVersion)
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
+				"taskSigningPublicKey": publicKey,
 				"tasks": []any{map[string]any{
-					"id": "task-1", "kind": "agent.ping", "payload": map[string]any{}, "attempts": 1, "leaseToken": "lease-1",
+					"id": "task-1", "agentId": "agent-1", "kind": "agent.ping", "payload": payload,
+					"createdAt": createdAt, "signature": signature, "attempts": 1, "leaseToken": "lease-1",
 				}},
 			})
 		case "/api/v1/agent/tasks/task-1/complete":
@@ -29,9 +48,24 @@ func TestPollExecutesAndAcknowledgesPingTask(t *testing.T) {
 	}))
 	defer server.Close()
 
-	err := poll(context.Background(), server.Client(), Config{ServerURL: server.URL, AgentID: "agent-1"})
+	cfg := Config{ServerURL: server.URL, AgentID: "agent-1"}
+	configPath := filepath.Join(t.TempDir(), "agent.json")
+	if err := poll(context.Background(), server.Client(), &cfg, configPath); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TaskSigningPublicKey != publicKey {
+		t.Fatal("first successful poll did not pin the server task signing key")
+	}
+	var persisted Config
+	configBytes, err := os.ReadFile(configPath)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if err := json.Unmarshal(configBytes, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	if persisted.TaskSigningPublicKey != publicKey {
+		t.Fatal("task signing key pin was not persisted to the Agent config")
 	}
 	if completion["leaseToken"] != "lease-1" || completion["status"] != "succeeded" {
 		t.Fatalf("unexpected task completion: %#v", completion)
@@ -42,14 +76,23 @@ func TestPollExecutesAndAcknowledgesPingTask(t *testing.T) {
 	}
 }
 
-func TestPollFailsClosedForUnsupportedTaskKinds(t *testing.T) {
+func TestPollFailsClosedForUnsupportedSignedTaskKinds(t *testing.T) {
+	privateKey, publicKey := newTaskSigningKey(t)
+	createdAt := time.Now().UTC()
+	payload := json.RawMessage(`{}`)
+	signature, err := security.SignAgentTask(privateKey, "task-2", "agent-1", "system.exec", payload, createdAt)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var completion map[string]any
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/agent/tasks/poll":
 			_ = json.NewEncoder(w).Encode(map[string]any{
+				"taskSigningPublicKey": publicKey,
 				"tasks": []any{map[string]any{
-					"id": "task-2", "kind": "system.exec", "payload": map[string]any{}, "attempts": 1, "leaseToken": "lease-2",
+					"id": "task-2", "agentId": "agent-1", "kind": "system.exec", "payload": payload,
+					"createdAt": createdAt, "signature": signature, "attempts": 1, "leaseToken": "lease-2",
 				}},
 			})
 		case "/api/v1/agent/tasks/task-2/complete":
@@ -63,8 +106,8 @@ func TestPollFailsClosedForUnsupportedTaskKinds(t *testing.T) {
 	}))
 	defer server.Close()
 
-	err := poll(context.Background(), server.Client(), Config{ServerURL: server.URL, AgentID: "agent-1"})
-	if err != nil {
+	cfg := Config{ServerURL: server.URL, AgentID: "agent-1"}
+	if err := poll(context.Background(), server.Client(), &cfg, ""); err != nil {
 		t.Fatal(err)
 	}
 	if completion["status"] != "failed" || completion["error"] == nil {
@@ -72,6 +115,66 @@ func TestPollFailsClosedForUnsupportedTaskKinds(t *testing.T) {
 	}
 }
 
+func TestPollRejectsTamperedTaskPayloadBeforeExecution(t *testing.T) {
+	privateKey, publicKey := newTaskSigningKey(t)
+	createdAt := time.Now().UTC()
+	signature, err := security.SignAgentTask(privateKey, "task-tampered", "agent-1", "agent.ping", []byte(`{}`), createdAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var completion map[string]any
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/agent/tasks/poll":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"taskSigningPublicKey": publicKey,
+				"tasks": []any{map[string]any{
+					"id": "task-tampered", "agentId": "agent-1", "kind": "agent.ping",
+					"payload": json.RawMessage(`{"changed":true}`), "createdAt": createdAt,
+					"signature": signature, "attempts": 1, "leaseToken": "lease-tampered",
+				}},
+			})
+		case "/api/v1/agent/tasks/task-tampered/complete":
+			if err := json.NewDecoder(r.Body).Decode(&completion); err != nil {
+				t.Errorf("decode completion: %v", err)
+			}
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	cfg := Config{ServerURL: server.URL, AgentID: "agent-1"}
+	if err := poll(context.Background(), server.Client(), &cfg, ""); err != nil {
+		t.Fatal(err)
+	}
+	if completion["status"] != "failed" || !strings.Contains(completion["error"].(string), "signature verification failed") {
+		t.Fatalf("tampered task was not rejected: %#v", completion)
+	}
+}
+
+func TestPollRejectsChangedPinnedServerSigningKey(t *testing.T) {
+	_, pinnedKey := newTaskSigningKey(t)
+	_, changedKey := newTaskSigningKey(t)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/agent/tasks/poll" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"taskSigningPublicKey": changedKey,
+			"tasks": []any{},
+		})
+	}))
+	defer server.Close()
+
+	cfg := Config{ServerURL: server.URL, AgentID: "agent-1", TaskSigningPublicKey: pinnedKey}
+	err := poll(context.Background(), server.Client(), &cfg, "")
+	if err == nil || !strings.Contains(err.Error(), "signing key changed") {
+		t.Fatalf("poll error=%v, want pinned-key change rejection", err)
+	}
+}
 
 func TestFetchTaskCertificateUsesActiveLeaseToken(t *testing.T) {
 	var requestBody map[string]string
@@ -103,4 +206,17 @@ func TestFetchTaskCertificateUsesActiveLeaseToken(t *testing.T) {
 	if bundle.CertificatePEM != "certificate-pem" || bundle.PrivateKeyPEM != "private-key-pem" || bundle.FingerprintSHA256 != "ABCDEF" {
 		t.Fatalf("unexpected certificate bundle: %#v", bundle)
 	}
+}
+
+func newTaskSigningKey(t *testing.T) (ed25519.PrivateKey, string) {
+	t.Helper()
+	privateKey, err := security.GenerateAgentTaskSigningKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey, err := security.EncodeAgentTaskSigningPublicKey(privateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return privateKey, publicKey
 }

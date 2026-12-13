@@ -34,10 +34,61 @@ func TestEncryptedBackupRestorePreservesVaultProtectedData(t *testing.T) {
 		t.Fatalf("restore backup: %v", err)
 	}
 	assertRestoredSecrets(t, targetDir)
-	for _, name := range []string{"admin.token", "enrollment.token", "agent-ca.crt", "agent-ca.key", "vault.key", "sslguard.db"} {
+	for _, name := range []string{"admin.token", "enrollment.token", "agent-ca.crt", "agent-ca.key", "vault.key", security.AgentTaskSigningKeyFile, "sslguard.db"} {
 		if err := requireRegularFile(filepath.Join(targetDir, name)); err != nil {
 			t.Errorf("restored %s: %v", name, err)
 		}
+	}
+}
+
+func TestRestoreAcceptsLegacyBackupWithoutTaskSigningKeyWhenNoTasksAreSigned(t *testing.T) {
+	sourceDir := createBackupFixture(t)
+	if err := os.Remove(filepath.Join(sourceDir, security.AgentTaskSigningKeyFile)); err != nil {
+		t.Fatal(err)
+	}
+	backupPath := filepath.Join(t.TempDir(), "legacy-backup.enc")
+	if err := Create(sourceDir, backupPath, []byte("correct horse battery staple")); err != nil {
+		t.Fatalf("create legacy-compatible backup: %v", err)
+	}
+	targetDir := filepath.Join(t.TempDir(), "legacy-restored")
+	if err := Restore(backupPath, targetDir, []byte("correct horse battery staple")); err != nil {
+		t.Fatalf("restore legacy-compatible backup: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(targetDir, security.AgentTaskSigningKeyFile)); !os.IsNotExist(err) {
+		t.Fatalf("legacy backup unexpectedly created a task signing key: %v", err)
+	}
+}
+
+func TestBackupRejectsMissingTaskSigningKeyWhenSignedTasksExist(t *testing.T) {
+	dataDir := createBackupFixture(t)
+	store, err := storage.Open(filepath.Join(dataDir, "sslguard.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := store.CreateAgent(domain.Agent{
+		ID: "agent-backup-signing", Name: "backup-signing", OS: "linux", Arch: "amd64",
+		LastSeen: now, CreatedAt: now,
+	}); err != nil {
+		store.Close()
+		t.Fatal(err)
+	}
+	if err := store.CreateAgentTask(domain.AgentTask{
+		ID: "signed-task", AgentID: "agent-backup-signing", Kind: "agent.ping",
+		Payload: []byte(`{}`), Signature: "test-signature", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		store.Close()
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dataDir, security.AgentTaskSigningKeyFile)); err != nil {
+		t.Fatal(err)
+	}
+	backupPath := filepath.Join(t.TempDir(), "missing-task-key.enc")
+	if err := Create(dataDir, backupPath, []byte("correct horse battery staple")); err == nil {
+		t.Fatal("backup without the signing key must fail when signed tasks exist")
 	}
 }
 
@@ -109,6 +160,9 @@ func createBackupFixture(t *testing.T) string {
 		t.Fatal(err)
 	}
 	if _, err := security.EnsureAuthority(dataDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := security.EnsureAgentTaskSigningKey(dataDir); err != nil {
 		t.Fatal(err)
 	}
 	for name, value := range map[string]string{

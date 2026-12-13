@@ -94,6 +94,7 @@ func TestNginxDeploymentTaskDeliversCertificateOnlyToLeasedMTLSAgent(t *testing.
 		VerifiedChains: [][]*x509.Certificate{{agentCert}},
 	}
 	pollReq := httptest.NewRequest(http.MethodPost, "/api/v1/agent/tasks/poll", strings.NewReader("{}"))
+	pollReq.Header.Set(security.AgentTaskSigningProtocolHeader, security.AgentTaskSigningProtocolVersion)
 	pollReq.TLS = agentTLS
 	pollRes := httptest.NewRecorder()
 	app.Handler().ServeHTTP(pollRes, pollReq)
@@ -220,6 +221,7 @@ func TestIISDeploymentTaskRequiresWindowsAgentAndUsesLeasedCertificateDelivery(t
 	agentCert := &x509.Certificate{Subject: pkix.Name{CommonName: "agent-windows"}}
 	agentTLS := &tls.ConnectionState{PeerCertificates: []*x509.Certificate{agentCert}, VerifiedChains: [][]*x509.Certificate{{agentCert}}}
 	pollReq := httptest.NewRequest(http.MethodPost, "/api/v1/agent/tasks/poll", strings.NewReader("{}"))
+	pollReq.Header.Set(security.AgentTaskSigningProtocolHeader, security.AgentTaskSigningProtocolVersion)
 	pollReq.TLS = agentTLS
 	pollRes := httptest.NewRecorder()
 	app.Handler().ServeHTTP(pollRes, pollReq)

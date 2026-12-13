@@ -90,7 +90,7 @@ CI exercises real IIS PFX import, SNI binding, TLS verification, untrusted-certi
 
 - [ ] Stop the SSLGuard Server before creating an offline backup.
 - [ ] Store the encrypted backup outside the data directory and keep the passphrase file separate.
-- [ ] Confirm the backup includes the SQLite database, `vault.key`, Agent CA identity files, and Vault-encrypted records.
+- [ ] Confirm the backup includes the SQLite database, `vault.key`, `task-signing.key`, Agent CA identity files, and Vault-encrypted records; verify that restore preserves the task-signing key so already pinned Agents continue to trust the server.
 - [ ] Restore to a new, non-existing directory. Do not restore over the live data directory.
 - [ ] Start a staging instance against the restored directory and verify database integrity, certificate metadata, private-key export, ACME account use, and Agent identity continuity.
 - [ ] For Vault rotation, create and retain the pre-rotation backup, rotate into a separate new data directory, validate the new key, and verify certificate export/renewal and Agent connectivity before cutover.

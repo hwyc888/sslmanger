@@ -12,7 +12,7 @@ import (
 	"github.com/hwyc888/sslmanger/internal/domain"
 )
 
-const agentTaskColumns = "id,agent_id,kind,payload_json,status,attempts,max_attempts,lease_token,lease_expires_at_ns,result_json,error,created_at,updated_at,completed_at,(SELECT original_task_id FROM agent_task_retries WHERE retry_task_id=agent_tasks.id),(SELECT retry_task_id FROM agent_task_retries WHERE original_task_id=agent_tasks.id)"
+const agentTaskColumns = "id,agent_id,kind,payload_json,signature,status,attempts,max_attempts,lease_token,lease_expires_at_ns,result_json,error,created_at,updated_at,completed_at,(SELECT original_task_id FROM agent_task_retries WHERE retry_task_id=agent_tasks.id),(SELECT retry_task_id FROM agent_task_retries WHERE original_task_id=agent_tasks.id)"
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -48,8 +48,8 @@ func (s *Store) CreateAgentTask(task domain.AgentTask) error {
 		task.UpdatedAt = task.CreatedAt
 	}
 	_, err := s.db.Exec(
-		"INSERT INTO agent_tasks(id,agent_id,kind,payload_json,status,attempts,max_attempts,created_at,updated_at) VALUES(?,?,?,?,?,0,?,?,?)",
-		task.ID, task.AgentID, task.Kind, string(task.Payload), task.Status, task.MaxAttempts,
+		"INSERT INTO agent_tasks(id,agent_id,kind,payload_json,signature,status,attempts,max_attempts,created_at,updated_at) VALUES(?,?,?,?,?,?,0,?,?,?)",
+		task.ID, task.AgentID, task.Kind, string(task.Payload), task.Signature, task.Status, task.MaxAttempts,
 		task.CreatedAt.UTC().Format(time.RFC3339Nano), task.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	)
 	return err
@@ -117,6 +117,17 @@ func (s *Store) ListDeploymentTasks(limit int) ([]domain.AgentTask, error) {
 // CreateAgentTaskRetry atomically creates one fresh task for a failed deployment.
 // The original task remains immutable and the retry relationship is recorded.
 func (s *Store) CreateAgentTaskRetry(originalTaskID, retryTaskID string, now time.Time) (domain.AgentTask, error) {
+	return s.createAgentTaskRetry(originalTaskID, retryTaskID, "", now)
+}
+
+func (s *Store) CreateSignedAgentTaskRetry(originalTaskID, retryTaskID, signature string, now time.Time) (domain.AgentTask, error) {
+	if signature == "" {
+		return domain.AgentTask{}, errors.New("signed Agent task retry requires a signature")
+	}
+	return s.createAgentTaskRetry(originalTaskID, retryTaskID, signature, now)
+}
+
+func (s *Store) createAgentTaskRetry(originalTaskID, retryTaskID, signature string, now time.Time) (domain.AgentTask, error) {
 	if originalTaskID == "" || retryTaskID == "" {
 		return domain.AgentTask{}, errors.New("original and retry task IDs are required")
 	}
@@ -148,6 +159,7 @@ func (s *Store) CreateAgentTaskRetry(originalTaskID, retryTaskID string, now tim
 
 	original.ID = retryTaskID
 	original.Payload = json.RawMessage(payload)
+	original.Signature = signature
 	original.Status = "queued"
 	original.Attempts = 0
 	original.LeaseToken = ""
@@ -162,8 +174,8 @@ func (s *Store) CreateAgentTaskRetry(originalTaskID, retryTaskID string, now tim
 		original.MaxAttempts = 2
 	}
 	_, err = tx.Exec(
-		"INSERT INTO agent_tasks(id,agent_id,kind,payload_json,status,attempts,max_attempts,created_at,updated_at) VALUES(?,?,?,?,?,0,?,?,?)",
-		original.ID, original.AgentID, original.Kind, string(original.Payload), original.Status,
+		"INSERT INTO agent_tasks(id,agent_id,kind,payload_json,signature,status,attempts,max_attempts,created_at,updated_at) VALUES(?,?,?,?,?,?,0,?,?,?)",
+		original.ID, original.AgentID, original.Kind, string(original.Payload), signature, original.Status,
 		original.MaxAttempts, now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano),
 	)
 	if err != nil {
@@ -312,11 +324,11 @@ func (s *Store) CompleteAgentTask(agentID, taskID, leaseToken, status string, re
 
 func scanAgentTask(row rowScanner) (domain.AgentTask, error) {
 	var task domain.AgentTask
-	var payload, result, created, updated string
+	var payload, signature, result, created, updated string
 	var leaseExpires int64
 	var completed, retryOf, retriedBy sql.NullString
 	if err := row.Scan(
-		&task.ID, &task.AgentID, &task.Kind, &payload, &task.Status, &task.Attempts, &task.MaxAttempts,
+		&task.ID, &task.AgentID, &task.Kind, &payload, &signature, &task.Status, &task.Attempts, &task.MaxAttempts,
 		&task.LeaseToken, &leaseExpires, &result, &task.Error, &created, &updated, &completed, &retryOf, &retriedBy,
 	); err != nil {
 		return task, err
@@ -330,6 +342,7 @@ func scanAgentTask(row rowScanner) (domain.AgentTask, error) {
 	if payload != "" {
 		task.Payload = json.RawMessage(payload)
 	}
+	task.Signature = signature
 	if result != "" {
 		task.Result = json.RawMessage(result)
 	}
@@ -352,6 +365,83 @@ func scanAgentTask(row rowScanner) (domain.AgentTask, error) {
 		task.CompletedAt = &value
 	}
 	return task, nil
+}
+
+
+func (s *Store) GetAgentTaskForLease(agentID, taskID, leaseToken string, now time.Time) (domain.AgentTask, error) {
+	if agentID == "" || taskID == "" || leaseToken == "" {
+		return domain.AgentTask{}, errors.New("agent ID, task ID and lease token are required")
+	}
+	return scanAgentTask(s.db.QueryRow(
+		"SELECT "+agentTaskColumns+" FROM agent_tasks WHERE id=? AND agent_id=? AND status='leased' AND lease_token=? AND lease_expires_at_ns>?",
+		taskID, agentID, leaseToken, now.UTC().UnixNano(),
+	))
+}
+
+func (s *Store) SignUnsignedAgentTasks(sign func(domain.AgentTask) (string, error)) error {
+	if sign == nil {
+		return errors.New("Agent task signer is required")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	rows, err := tx.Query("SELECT id,agent_id,kind,payload_json,created_at FROM agent_tasks WHERE signature=''")
+	if err != nil {
+		return err
+	}
+	tasks := make([]domain.AgentTask, 0)
+	for rows.Next() {
+		var task domain.AgentTask
+		var payload, createdAt string
+		if err := rows.Scan(&task.ID, &task.AgentID, &task.Kind, &payload, &createdAt); err != nil {
+			rows.Close()
+			return err
+		}
+		task.Payload = json.RawMessage(payload)
+		task.CreatedAt, err = time.Parse(time.RFC3339Nano, createdAt)
+		if err != nil {
+			rows.Close()
+			return fmt.Errorf("parse unsigned Agent task creation time: %w", err)
+		}
+		tasks = append(tasks, task)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, task := range tasks {
+		signature, err := sign(task)
+		if err != nil {
+			return fmt.Errorf("sign legacy Agent task %s: %w", task.ID, err)
+		}
+		if signature == "" {
+			return fmt.Errorf("signer returned an empty signature for Agent task %s", task.ID)
+		}
+		result, err := tx.Exec("UPDATE agent_tasks SET signature=? WHERE id=? AND signature=''", signature, task.ID)
+		if err != nil {
+			return err
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected != 1 {
+			return fmt.Errorf("legacy Agent task %s changed while signing", task.ID)
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) HasSignedAgentTasks() (bool, error) {
+	var exists int
+	err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM agent_tasks WHERE signature<>'')").Scan(&exists)
+	return exists == 1, err
 }
 
 func newAgentTaskLeaseToken() (string, error) {
