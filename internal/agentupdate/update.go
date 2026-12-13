@@ -56,7 +56,7 @@ type updateState struct {
 }
 
 func Prepare(ctx context.Context, dataDir, currentVersion string, task SignedTask) (json.RawMessage, error) {
-	if task.ID == "" || task.Kind != "agent.upgrade" || task.AgentID == "" {
+	if task.ID == "" || task.Kind != "agent.upgrade" || task.AgentID == "" || task.LeaseToken == "" {
 		return nil, errors.New("invalid Agent upgrade task envelope")
 	}
 	config, err := readAgentConfig(dataDir)
