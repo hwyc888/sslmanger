@@ -80,7 +80,7 @@ The Nginx integration has hosted CI coverage, including a real Nginx instance an
 - [ ] Confirm the Windows Agent service runs as LocalSystem.
 - [ ] Pre-create the exact IIS site and HTTPS hostname/port binding. Enable SNI for host-header bindings.
 - [ ] Enroll the Agent over mTLS and verify heartbeat and task polling.
-- [ ] Deploy a certificate trusted by the target Windows host and verify the LocalMachine\\My import, exact binding association, SNI flag, and served TLS fingerprint.
+- [ ] Deploy a certificate trusted by the target Windows host and verify the LocalMachine\My import, exact binding association, SNI flag, and served TLS fingerprint.
 - [ ] On an isolated staging site, attempt an untrusted replacement and verify that the previous certificate hash, store, and SSL flags are restored.
 - [ ] Review deployment history and certificate-store retention. Rollback intentionally does not delete a certificate that may be shared by another binding or service.
 
