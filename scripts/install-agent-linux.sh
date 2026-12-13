@@ -3,8 +3,11 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 BIN_SOURCE="${1:-./sslguard-agent}"
+BIN_DIR=$(CDPATH= cd -- "$(dirname -- "$BIN_SOURCE")" && pwd)
+UPDATER_SOURCE="$BIN_DIR/sslguard-agent-updater"
 INSTALL_DIR="/usr/local/bin"
 DATA_DIR="/var/lib/sslguard-agent"
+DATA_BIN_DIR="$DATA_DIR/bin"
 SUDOERS_FILE="/etc/sudoers.d/sslguard-nginx"
 UNIT_FILE="/etc/systemd/system/sslguard-agent.service"
 
@@ -14,6 +17,10 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 if [ ! -f "$BIN_SOURCE" ]; then
   echo "Agent binary not found: $BIN_SOURCE" >&2
+  exit 1
+fi
+if [ ! -f "$UPDATER_SOURCE" ]; then
+  echo "Agent updater helper not found: $UPDATER_SOURCE" >&2
   exit 1
 fi
 if ! command -v visudo >/dev/null 2>&1; then
@@ -59,10 +66,17 @@ trap 'exit 1' HUP INT TERM
 
 install -d -m 0755 "$INSTALL_DIR"
 install -d -o sslguard -g sslguard -m 0700 "$DATA_DIR"
+install -d -o sslguard -g sslguard -m 0755 "$DATA_BIN_DIR"
 install -d -o root -g sslguard -m 2770 /etc/sslguard /etc/sslguard/certs /etc/sslguard/backups
-install -m 0755 "$BIN_SOURCE" "$INSTALL_DIR/sslguard-agent.new"
-mv -f "$INSTALL_DIR/sslguard-agent.new" "$INSTALL_DIR/sslguard-agent"
+if [ ! -f "$DATA_BIN_DIR/sslguard-agent" ] && [ -f "$INSTALL_DIR/sslguard-agent" ] && [ ! -L "$INSTALL_DIR/sslguard-agent" ]; then
+  install -o sslguard -g sslguard -m 0755 "$INSTALL_DIR/sslguard-agent" "$DATA_BIN_DIR/sslguard-agent"
+fi
+install -o sslguard -g sslguard -m 0755 "$BIN_SOURCE" "$DATA_BIN_DIR/sslguard-agent.new"
+mv -f "$DATA_BIN_DIR/sslguard-agent.new" "$DATA_BIN_DIR/sslguard-agent"
+install -o sslguard -g sslguard -m 0755 "$UPDATER_SOURCE" "$DATA_BIN_DIR/sslguard-agent-updater"
 chown -R sslguard:sslguard "$DATA_DIR"
+ln -sfn "$DATA_BIN_DIR/sslguard-agent" "$INSTALL_DIR/sslguard-agent"
+chown -h root:root "$INSTALL_DIR/sslguard-agent"
 chown -R root:sslguard /etc/sslguard
 chmod 0700 "$DATA_DIR"
 chmod 2770 /etc/sslguard /etc/sslguard/certs /etc/sslguard/backups

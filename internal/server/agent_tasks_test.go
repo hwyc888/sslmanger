@@ -97,6 +97,13 @@ func TestAgentTaskQueueRequiresAdminAndMtlSForDelivery(t *testing.T) {
 	if completeRes.Code != http.StatusOK {
 		t.Fatalf("complete task status=%d body=%s", completeRes.Code, completeRes.Body.String())
 	}
+	retryCompletion := httptest.NewRequest(http.MethodPost, "/api/v1/agent/tasks/"+pollBody.Tasks[0].ID+"/complete", strings.NewReader(completionBody))
+	retryCompletion.TLS = agentTLS
+	retryCompletionRes := httptest.NewRecorder()
+	app.Handler().ServeHTTP(retryCompletionRes, retryCompletion)
+	if retryCompletionRes.Code != http.StatusOK || !strings.Contains(retryCompletionRes.Body.String(), `"idempotent":true`) {
+		t.Fatalf("repeat task completion status=%d body=%s", retryCompletionRes.Code, retryCompletionRes.Body.String())
+	}
 	audit, err := store.ListAuditLogs(20)
 	if err != nil {
 		t.Fatal(err)

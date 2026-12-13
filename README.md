@@ -37,7 +37,6 @@ Not yet implemented or not yet production-verified:
 - DNS providers beyond Cloudflare.
 - Production-host acceptance for Windows IIS remains pending; hosted CI already exercises real Windows Server/IIS PFX import, SNI binding, TLS fingerprint verification, and rollback.
 - Apache/Caddy deployment and broader Nginx configuration automation; Nginx virtual-host configuration is still prepared manually.
-- Agent self-upgrade.
 - Additional audit coverage for remaining administrative/background operations is still part of V1.0 hardening.
 
 Do not treat 0.6.0 as a complete unattended production renewal/deployment system. The Nginx and IIS flows have hosted CI coverage but still require acceptance on the operator's actual Linux/Nginx and Windows Server/IIS hosts. Live production ACME issuance/renewal and SMTP/Webhook delivery require the operator's authorized CA account and domain, mail provider, and receiving HTTPS endpoint. Pebble CI verifies ACME issuance/renewal and mandatory EAB, but does not validate production CA policies, public DNS propagation, firewall/NAT, rate limits, or production chain policy. Commercial CA vendor-specific purchase/renewal APIs remain unimplemented. No production certificate was issued during CI.
@@ -102,6 +101,7 @@ All management endpoints require `Authorization: Bearer <token>`. Bootstrap Admi
 - `GET /api/v1/audit-logs` — Bootstrap-Admin-only audit history.
 - `GET /api/v1/jobs/{id}` — poll asynchronous task status.
 - `POST /api/v1/agents/{id}/tasks` — queue the allowlisted `agent.ping` task.
+- `POST /api/v1/agents/{id}/upgrade` — Bootstrap-Admin-only signed Agent upgrade using a verified release version and SHA-256 digest.
 - `POST /api/v1/agents/{id}/deployments/nginx` — queue a Linux Nginx certificate deployment.
 - `POST /api/v1/agent/tasks/{id}/certificate` — retrieve certificate material over mTLS using the active task lease.
 - `GET /api/v1/agent-tasks` — list recent Agent task metadata and results.
@@ -132,7 +132,7 @@ For the built-in self-signed control-center certificate, copy `agent-ca.crt` to 
 .\sslguard-agent.exe run --config C:\ProgramData\SSLGuard\Agent\agent.json
 ```
 
-The Agent reports heartbeat and polls the durable task queue over mTLS. On first poll it pins the server's Ed25519 task-signing public key in `agent.json`; every task is verified before execution. Upgrade the server before upgrading Agents: legacy Agents receive HTTP 426 and cannot claim tasks until updated. Linux Agents can execute the allowlisted `agent.ping` and `nginx.deploy` tasks. Arbitrary shell/PowerShell execution is intentionally unsupported. See [Signed Agent task payloads](docs/AGENT_TASK_SIGNING.md).
+The Agent reports heartbeat and polls the durable task queue over mTLS. On first poll it pins the server's Ed25519 task-signing public key in `agent.json`; every task is verified before execution. Upgrade the server before upgrading Agents: legacy Agents receive HTTP 426 and cannot claim tasks until updated. Bootstrap Admins can queue a signed Agent upgrade using a digest from the Sigstore-verified release manifest after each Agent has been manually bootstrapped once to version 0.7.0 or later. Linux and Windows use separate updater helpers with SHA-256 verification, atomic replacement, first-start confirmation, and rollback. Arbitrary shell/PowerShell execution is intentionally unsupported. See [Signed Agent task payloads](docs/AGENT_TASK_SIGNING.md) and [Secure Agent updates](docs/AGENT_UPDATES.md).
 
 ## Linux
 

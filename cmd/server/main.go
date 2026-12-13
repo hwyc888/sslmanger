@@ -27,7 +27,7 @@ import (
 	"github.com/hwyc888/sslmanger/internal/storage"
 )
 
-var version = "0.6.0"
+var version = "0.7.0"
 var commit = "dev"
 
 func main() {

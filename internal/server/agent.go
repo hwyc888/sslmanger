@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/pem"
 	"encoding/json"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -153,6 +154,18 @@ type agentTaskCertificateRequest struct {
 type createAgentTaskRequest struct {
 	Kind string `json:"kind"`
 }
+
+type createAgentUpgradeRequest struct {
+	Version string `json:"version"`
+	SHA256  string `json:"sha256"`
+}
+
+type agentUpgradePayload struct {
+	Version string `json:"version"`
+	SHA256  string `json:"sha256"`
+}
+
+const minimumAgentUpdaterVersion = "0.7.0"
 
 type agentTaskDelivery struct {
 	ID             string          `json:"id"`
@@ -475,6 +488,120 @@ func (s *Server) handleCreateAgentTask(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"task": task})
 }
 
+func (s *Server) handleCreateAgentUpgrade(w http.ResponseWriter, r *http.Request) {
+	agentID := r.PathValue("id")
+	var req createAgentUpgradeRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	req.Version = strings.TrimSpace(req.Version)
+	req.SHA256 = strings.ToLower(strings.TrimSpace(req.SHA256))
+	targetVersion, ok := parseAgentReleaseVersion(req.Version)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_agent_version", "version must use MAJOR.MINOR.PATCH without a v prefix")
+		return
+	}
+	digest, err := hex.DecodeString(req.SHA256)
+	if err != nil || len(digest) != 32 {
+		writeError(w, http.StatusBadRequest, "invalid_agent_sha256", "sha256 must be a 64-character hexadecimal SHA-256 digest")
+		return
+	}
+	agent, err := s.store.GetAgent(agentID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "agent_not_found", "agent not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	if (agent.OS != "linux" && agent.OS != "windows") || agent.Arch != "amd64" {
+		writeError(w, http.StatusBadRequest, "unsupported_agent_platform", "automatic upgrades currently support Linux/AMD64 and Windows/AMD64 Agents")
+		return
+	}
+	activeUpgrade, err := s.store.HasActiveAgentUpgrade(agentID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	if activeUpgrade {
+		writeError(w, http.StatusConflict, "agent_upgrade_already_queued", "this Agent already has an active upgrade task")
+		return
+	}
+	currentVersion, valid := parseAgentReleaseVersion(agent.Version)
+	minimumVersion, _ := parseAgentReleaseVersion(minimumAgentUpdaterVersion)
+	if !valid || compareAgentReleaseVersions(currentVersion, minimumVersion) < 0 {
+		writeError(w, http.StatusConflict, "agent_updater_bootstrap_required", "install Agent 0.7.0 or later manually with the platform installer before using automatic upgrades")
+		return
+	}
+	if compareAgentReleaseVersions(targetVersion, currentVersion) <= 0 {
+		writeError(w, http.StatusConflict, "agent_version_not_newer", "target Agent version must be newer than the currently reported version")
+		return
+	}
+	id, err := security.NewID()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "id_error", err.Error())
+		return
+	}
+	now := time.Now().UTC()
+	payload, err := json.Marshal(agentUpgradePayload{Version: req.Version, SHA256: req.SHA256})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "task_payload_error", err.Error())
+		return
+	}
+	task := domain.AgentTask{
+		ID: id, AgentID: agentID, Kind: "agent.upgrade", Payload: payload,
+		Status: "queued", MaxAttempts: 2, CreatedAt: now, UpdatedAt: now,
+	}
+	if err = s.createAgentTask(task); err != nil {
+		if errors.Is(err, storage.ErrAgentUpgradeAlreadyQueued) {
+			writeError(w, http.StatusConflict, "agent_upgrade_already_queued", "this Agent already has an active upgrade task")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "task_create_failed", err.Error())
+		return
+	}
+	s.recordAudit(r, "agent.upgrade.queue", agentID+"/"+req.Version, "queued")
+	writeJSON(w, http.StatusAccepted, map[string]any{"task": task})
+}
+
+func parseAgentReleaseVersion(value string) ([3]uint64, bool) {
+	var version [3]uint64
+	parts := strings.Split(value, ".")
+	if len(parts) != len(version) {
+		return version, false
+	}
+	for i, part := range parts {
+		if part == "" || (len(part) > 1 && part[0] == '0') {
+			return version, false
+		}
+		for _, char := range part {
+			if char < '0' || char > '9' {
+				return version, false
+			}
+		}
+		number, err := strconv.ParseUint(part, 10, 32)
+		if err != nil {
+			return version, false
+		}
+		version[i] = number
+	}
+	return version, true
+}
+
+func compareAgentReleaseVersions(a, b [3]uint64) int {
+	for i := range a {
+		if a[i] > b[i] {
+			return 1
+		}
+		if a[i] < b[i] {
+			return -1
+		}
+	}
+	return 0
+}
+
 func (s *Server) handleListDeployments(w http.ResponseWriter, r *http.Request) {
 	limit := 100
 	if value := r.URL.Query().Get("limit"); value != "" {
@@ -671,9 +798,10 @@ func (s *Server) handleCompleteAgentTask(w http.ResponseWriter, r *http.Request)
 	}
 	agentID := r.Header.Get("X-SSLGuard-Agent-ID")
 	taskID := r.PathValue("id")
-	var completedTask domain.AgentTask
-	if req.Status == "failed" {
-		completedTask, _ = s.store.GetAgentTask(agentID, taskID)
+	completedTask, _ := s.store.GetAgentTask(agentID, taskID)
+	if completedTask.ID != "" && completedTask.Status == req.Status && completedTask.CompletedAt != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"status": "accepted", "idempotent": true})
+		return
 	}
 	updated, err := s.store.CompleteAgentTask(agentID, taskID, req.LeaseToken, req.Status, req.Result, req.Error, time.Now().UTC())
 	if err != nil {
@@ -686,6 +814,9 @@ func (s *Server) handleCompleteAgentTask(w http.ResponseWriter, r *http.Request)
 	}
 	now := time.Now().UTC()
 	s.recordAuditAs("agent:"+agentID, "agent.task.complete", taskID, req.Status)
+	if completedTask.Kind == "agent.upgrade" {
+		s.recordAuditAs("agent:"+agentID, "agent.upgrade.complete", taskID, req.Status)
+	}
 	if req.Status == "failed" {
 		s.notifyDeploymentTaskFailure(completedTask, req.Error, now)
 	}

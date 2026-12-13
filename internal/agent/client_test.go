@@ -176,6 +176,45 @@ func TestPollRejectsChangedPinnedServerSigningKey(t *testing.T) {
 	}
 }
 
+func TestExecuteTaskTreatsAlreadyInstalledUpgradeAsIdempotent(t *testing.T) {
+	privateKey, publicKey := newTaskSigningKey(t)
+	dataDir := t.TempDir()
+	configData, err := json.Marshal(Config{
+		AgentID: "agent-1", TaskSigningPublicKey: publicKey,
+		CertFile: filepath.Join(dataDir, "agent.crt"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "agent.json"), configData, 0600); err != nil {
+		t.Fatal(err)
+	}
+	payload := json.RawMessage(`{"version":"` + Version + `","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`)
+	createdAt := time.Now().UTC()
+	task := agentTask{
+		ID: "upgrade-same-version", AgentID: "agent-1", Kind: "agent.upgrade",
+		Payload: payload, CreatedAt: createdAt, LeaseToken: "lease-upgrade-same-version",
+	}
+	task.Signature, err = security.SignAgentTask(privateKey, task.ID, task.AgentID, task.Kind, task.Payload, task.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, result, taskErr := executeTask(context.Background(), nil, Config{
+		AgentID: "agent-1", CertFile: filepath.Join(dataDir, "agent.crt"),
+		TaskSigningPublicKey: publicKey,
+	}, task)
+	if taskErr != nil || status != "succeeded" {
+		t.Fatalf("executeTask status=%q err=%v", status, taskErr)
+	}
+	var updateResult map[string]string
+	if err := json.Unmarshal(result, &updateResult); err != nil {
+		t.Fatal(err)
+	}
+	if updateResult["status"] != "already_installed" {
+		t.Fatalf("unexpected idempotent update result: %#v", updateResult)
+	}
+}
+
 func TestFetchTaskCertificateUsesActiveLeaseToken(t *testing.T) {
 	var requestBody map[string]string
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
