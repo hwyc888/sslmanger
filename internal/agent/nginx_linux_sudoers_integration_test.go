@@ -51,7 +51,31 @@ func TestDeployNginxThroughRestrictedSudoers(t *testing.T) {
 		VerifyAddress: "127.0.0.1",
 		VerifyPort: port,
 	}
-	raw, err := deployNginx(ctx, payload, bundle)
+	ops := nginxDeploymentOps{
+		certificateDir: defaultNginxCertificateDir,
+		backupDir: defaultNginxBackupDir,
+		run: runNginxCommand,
+		verify: func(verifyCtx context.Context, address, serverName string, verifyPort int, expectedFingerprint string) error {
+			verifyErr := verifyNginxTLS(verifyCtx, address, serverName, verifyPort, expectedFingerprint)
+			if verifyErr == nil {
+				return nil
+			}
+			dialer := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 2 * time.Second}, Config: &tls.Config{ServerName: serverName, InsecureSkipVerify: true}}
+			conn, dialErr := dialer.DialContext(verifyCtx, "tcp", net.JoinHostPort(address, fmt.Sprint(verifyPort)))
+			if dialErr != nil {
+				return fmt.Errorf("%w; diagnostic TLS dial failed: %v", verifyErr, dialErr)
+			}
+			defer conn.Close()
+			state := conn.(*tls.Conn).ConnectionState()
+			if len(state.PeerCertificates) == 0 {
+				return fmt.Errorf("%w; Nginx presented no peer certificate", verifyErr)
+			}
+			peer := state.PeerCertificates[0]
+			fingerprint := sha256.Sum256(peer.Raw)
+			return fmt.Errorf("%w; served peer=%s sha256=%s chain=%d", verifyErr, peer.Subject, strings.ToUpper(hex.EncodeToString(fingerprint[:])), len(state.PeerCertificates))
+		},
+	}
+	raw, err := deployNginxWithOps(ctx, payload, bundle, ops)
 	if err != nil {
 		dialer := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 2 * time.Second}, Config: &tls.Config{ServerName: hostname, InsecureSkipVerify: true}}
 		conn, dialErr := dialer.DialContext(ctx, "tcp", "127.0.0.1:18444")
@@ -157,6 +181,13 @@ func newTrustedNginxBundle(t *testing.T, hostname string) (certificateBundle, []
 	caCertificate, err := x509.ParseCertificate(caBlock.Bytes)
 	if err != nil {
 		t.Fatal(err)
+	}
+	roots, err := x509.SystemCertPool()
+	if err != nil {
+		t.Fatal("load Go system trust roots:", err)
+	}
+	if _, err := caCertificate.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}); err != nil {
+		t.Fatalf("test CA is not trusted by the Go system root pool: %v", err)
 	}
 	keyPEM, err := os.ReadFile(keyPath)
 	if err != nil {
