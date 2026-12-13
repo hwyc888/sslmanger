@@ -96,7 +96,7 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Failed to enable Agent SCM failure recovery for service exits.' }
   $configuredFailureActions = (& sc.exe qfailure $serviceName | Out-String)
   Write-Host $configuredFailureActions
-  if ($configuredFailureActions -notmatch [regex]::Escape($rollbackScript)) {
+  if ($configuredFailureActions -notmatch [regex]::Escape($updaterPath)) {
     throw "SCM rollback command was not configured as expected: $configuredFailureActions"
   }
 
