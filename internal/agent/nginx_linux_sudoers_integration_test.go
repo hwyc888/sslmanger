@@ -154,12 +154,12 @@ func TestDeployNginxThroughRestrictedSudoers(t *testing.T) {
 		t.Fatalf("Nginx is not serving the restored trusted certificate: %v", err)
 	}
 
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(caPEM) {
+	clientRoots := x509.NewCertPool()
+	if !clientRoots.AppendCertsFromPEM(caPEM) {
 		t.Fatal("failed to load test CA")
 	}
 	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
-		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: hostname},
+		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: clientRoots, ServerName: hostname},
 	}}
 	response, err := client.Get("https://127.0.0.1:" + fmt.Sprint(port) + "/")
 	if err != nil {
