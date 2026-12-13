@@ -85,6 +85,10 @@ func (s *Server) handleApproveApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "approval_encryption_unavailable", "approval Vault encryption is not initialized")
 		return
 	}
+	if err := s.store.ExpireApprovalRequests(now); err != nil {
+		writeError(w, http.StatusInternalServerError, "approval_expiry_failed", err.Error())
+		return
+	}
 	claimed, err := s.store.ClaimApprovalRequest(id, s.auditActor(r), now)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "approval_claim_failed", err.Error())
@@ -149,6 +153,10 @@ func (s *Server) handleApproveApproval(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRejectApproval(w http.ResponseWriter, r *http.Request) {
+	if err := s.store.ExpireApprovalRequests(time.Now().UTC()); err != nil {
+		writeError(w, http.StatusInternalServerError, "approval_expiry_failed", err.Error())
+		return
+	}
 	var req struct {
 		Comment string `json:"comment"`
 	}
