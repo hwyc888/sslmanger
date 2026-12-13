@@ -3,6 +3,7 @@ name: Build SSLGuard
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -16,6 +17,20 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Set release version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "Release tags must use vMAJOR.MINOR.PATCH." >&2
+              exit 1
+            fi
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="0.6.0"
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -61,7 +76,7 @@ jobs:
       - name: Build Windows AMD64
         run: |
           mkdir -p dist/windows-amd64
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=0.6.0 -X main.commit=${GITHUB_SHA}" -o dist/windows-amd64/sslguard-server.exe ./cmd/server
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${GITHUB_SHA}" -o dist/windows-amd64/sslguard-server.exe ./cmd/server
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=0.6.0 -X main.commit=${GITHUB_SHA}" -o dist/windows-amd64/sslguard-agent.exe ./cmd/agent
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dist/windows-amd64/sslguard-backup.exe ./cmd/sslguard-backup
           cp README.md dist/windows-amd64/README.md
@@ -88,6 +103,22 @@ jobs:
           cp scripts/uninstall-server-linux.sh dist/linux-amd64/
           cp docs/NGINX_DEPLOYMENT.md dist/linux-amd64/
           cp docs/SERVER_INSTALLATION.md dist/linux-amd64/
+
+      - name: Package release archives
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          mkdir -p dist/release
+          (cd dist && zip -qr "release/sslguard-${VERSION}-windows-amd64.zip" windows-amd64)
+          tar -czf "dist/release/sslguard-${VERSION}-linux-amd64.tar.gz" -C dist linux-amd64
+
+      - name: Upload release packages
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: sslguard-release-packages
+          path: dist/release/*
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Upload source snapshot
         uses: actions/upload-artifact@v4
@@ -123,6 +154,49 @@ jobs:
           path: dist/linux-amd64/*
           if-no-files-found: error
           retention-days: 30
+
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test-and-build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download release packages
+        uses: actions/download-artifact@v4
+        with:
+          name: sslguard-release-packages
+          path: dist/release
+
+      - name: Generate SHA-256 checksums
+        working-directory: dist/release
+        run: sha256sum *.zip *.tar.gz > SHA256SUMS
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3.8.2
+
+      - name: Sign checksum manifest with Sigstore
+        run: cosign sign-blob --yes --bundle dist/release/SHA256SUMS.sigstore.json dist/release/SHA256SUMS
+
+      - name: Attest release artifact provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist/release/*'
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/release/*.zip
+            dist/release/*.tar.gz
+            dist/release/SHA256SUMS
+            dist/release/SHA256SUMS.sigstore.json
 
   retain-builds:
     needs: test-and-build
