@@ -53,7 +53,7 @@ jobs:
 
       - name: Validate installer scripts
         run: |
-          sh -n scripts/install-agent-linux.sh scripts/uninstall-agent-linux.sh scripts/install-server-linux.sh scripts/uninstall-server-linux.sh
+          sh -n scripts/install-agent-linux.sh scripts/uninstall-agent-linux.sh scripts/install-server-linux.sh scripts/uninstall-server-linux.sh scripts/test-server-systemd-linux.sh
           pwsh -NoProfile -Command '$files = @("scripts/install-agent-windows.ps1", "scripts/uninstall-agent-windows.ps1", "scripts/install-server-windows.ps1", "scripts/uninstall-server-windows.ps1", "scripts/test-server-service-windows.ps1"); foreach ($file in $files) { $tokens = $null; $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$tokens, [ref]$errors) | Out-Null; if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 } }'
 
       - name: Embed UI assets
@@ -181,6 +181,27 @@ jobs:
 
 
 
+  linux-server-systemd-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.14'
+          cache: true
+
+      - name: Build Linux Server
+        run: |
+          mkdir -p dist/linux-server-smoke
+          go build -trimpath -o dist/linux-server-smoke/sslguard-server ./cmd/server
+
+      - name: Exercise systemd service lifecycle
+        run: sudo sh ./scripts/test-server-systemd-linux.sh ./dist/linux-server-smoke/sslguard-server
+
   nginx-integration-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -204,7 +225,7 @@ jobs:
 
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test-and-build, windows-service-smoke, nginx-integration-smoke]
+    needs: [test-and-build, windows-service-smoke, linux-server-systemd-smoke, nginx-integration-smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write
