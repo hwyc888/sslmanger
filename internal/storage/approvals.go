@@ -32,11 +32,6 @@ func (s *Store) scanApprovalRequest(row rowScanner, includePayload bool) (domain
 	if includePayload {
 		values = append(values, &item.PayloadEncrypted)
 	}
-	query := "SELECT id,action,target_id,resource,summary,requester_id,requester_name,status,created_at,expires_at,reviewed_by,reviewed_at,review_comment,result_id,error"
-	if includePayload {
-		query += ",payload_encrypted"
-	}
-	_ = query
 	if err := row.Scan(values...); err != nil {
 		return item, err
 	}
@@ -90,13 +85,18 @@ func (s *Store) ListApprovalRequests(limit int, requesterID string) ([]domain.Ap
 }
 
 func (s *Store) ExpireApprovalRequests(now time.Time) error {
-	_, err := s.db.Exec("UPDATE approval_requests SET status='expired' WHERE status='pending' AND expires_at<=?", now.UTC().Format(time.RFC3339Nano))
+	nowText := now.UTC().Format(time.RFC3339Nano)
+	if _, err := s.db.Exec("UPDATE approval_requests SET status='expired',payload_encrypted=X'' WHERE status='pending' AND expires_at<=?", nowText); err != nil {
+		return err
+	}
+	staleBefore := now.UTC().Add(-30 * time.Minute).Format(time.RFC3339Nano)
+	_, err := s.db.Exec("UPDATE approval_requests SET status='failed',error='approval execution was interrupted; inspect resources before submitting a new request',payload_encrypted=X'' WHERE status='processing' AND reviewed_at<=?", staleBefore)
 	return err
 }
 
 func (s *Store) ClaimApprovalRequest(id, reviewer string, now time.Time) (bool, error) {
 	nowText := now.UTC().Format(time.RFC3339Nano)
-	if _, err := s.db.Exec("UPDATE approval_requests SET status='expired' WHERE id=? AND status='pending' AND expires_at<=?", id, nowText); err != nil {
+	if _, err := s.db.Exec("UPDATE approval_requests SET status='expired',payload_encrypted=X'' WHERE id=? AND status='pending' AND expires_at<=?", id, nowText); err != nil {
 		return false, err
 	}
 	result, err := s.db.Exec(`UPDATE approval_requests SET status='processing',reviewed_by=?,reviewed_at=?
@@ -113,7 +113,7 @@ func (s *Store) RejectApprovalRequest(id, reviewer, comment string, now time.Tim
 	if _, err := s.db.Exec("UPDATE approval_requests SET status='expired' WHERE id=? AND status='pending' AND expires_at<=?", id, nowText); err != nil {
 		return false, err
 	}
-	result, err := s.db.Exec(`UPDATE approval_requests SET status='rejected',reviewed_by=?,reviewed_at=?,review_comment=?
+	result, err := s.db.Exec(`UPDATE approval_requests SET status='rejected',reviewed_by=?,reviewed_at=?,review_comment=?,payload_encrypted=X''
 	WHERE id=? AND status='pending' AND expires_at>?`, reviewer, nowText, comment, id, nowText)
 	if err != nil {
 		return false, err
@@ -126,7 +126,7 @@ func (s *Store) FinishApprovalRequest(id, status, resultID, message string, now 
 	if status != "approved" && status != "failed" {
 		return false, errors.New("approval completion status must be approved or failed")
 	}
-	result, err := s.db.Exec(`UPDATE approval_requests SET status=?,result_id=?,error=?
+	result, err := s.db.Exec(`UPDATE approval_requests SET status=?,result_id=?,error=?,payload_encrypted=X''
 	WHERE id=? AND status='processing'`, status, resultID, message, id)
 	if err != nil {
 		return false, err
