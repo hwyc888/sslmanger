@@ -71,6 +71,7 @@ Record provider response codes and event IDs, but redact authorization headers a
 - [ ] Verify `nginx -t`, service reload, served SNI hostname, and live leaf-certificate SHA-256 fingerprint.
 - [ ] On an isolated staging host, attempt a deployment with an untrusted replacement and verify that the Agent restores the previous files and reloads the previous certificate.
 - [ ] Review deployment history, rollback result, backup location, and file permissions.
+- [ ] Manually bootstrap the staging Linux Agent to version 0.7.0 or later with the platform installer; verify the existing Agent ID, mTLS identity, server CA, and pinned task-signing key are preserved.
 - [ ] Verify the Sigstore checksum-manifest signature and build provenance for the standalone Linux Agent asset, then queue an upgrade using its manifest SHA-256.
 - [ ] Confirm the Agent reports the new version while retaining the same Agent ID, mTLS identity, server CA trust, and pinned task-signing key.
 - [ ] In staging, block control-center connectivity during the first startup of a test update and verify the systemd startup hook restores the previous executable.
@@ -86,6 +87,7 @@ The Nginx integration has hosted CI coverage, including a real Nginx instance an
 - [ ] Deploy a certificate trusted by the target Windows host and verify the LocalMachine\My import, exact binding association, SNI flag, and served TLS fingerprint.
 - [ ] On an isolated staging site, attempt an untrusted replacement and verify that the previous certificate hash, store, and SSL flags are restored.
 - [ ] Review deployment history and certificate-store retention. Rollback intentionally does not delete a certificate that may be shared by another binding or service.
+- [ ] Manually bootstrap the staging Windows Agent to version 0.7.0 or later with the platform installer; verify the existing Agent ID, mTLS identity, server CA, and pinned task-signing key are preserved.
 - [ ] Verify the Sigstore checksum-manifest signature and build provenance for the standalone Windows Agent asset, then queue an upgrade using its manifest SHA-256.
 - [ ] Confirm the Agent reports the new version while retaining the same Agent ID, mTLS identity, server CA trust, and pinned task-signing key.
 - [ ] In staging, prevent the updated Agent from completing its first authenticated heartbeat and verify the detached updater restores and restarts the previous executable.
