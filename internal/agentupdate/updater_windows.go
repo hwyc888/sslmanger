@@ -20,12 +20,18 @@ import (
 const agentServiceName = "SSLGuardAgent"
 
 func Run(args []string) error {
-	if len(args) != 1 {
-		return errors.New("usage: sslguard-agent-updater apply|confirm|rollback|watchdog")
+	if len(args) != 1 && len(args) != 3 {
+		return errors.New("usage: sslguard-agent-updater apply|confirm|rollback|watchdog [--data-dir PATH]")
 	}
 	dataDir, err := updaterDataDir()
 	if err != nil {
 		return err
+	}
+	if len(args) == 3 {
+		if args[1] != "--data-dir" || args[2] == "" {
+			return errors.New("updater data directory must be supplied as --data-dir PATH")
+		}
+		dataDir = filepath.Clean(args[2])
 	}
 	switch args[0] {
 	case "apply":
@@ -41,20 +47,20 @@ func Run(args []string) error {
 	}
 }
 
-func launchHelper(_ string) error {
+func launchHelper(dataDir string) error {
 	executable, err := os.Executable()
 	if err != nil {
 		return err
 	}
 	helper := filepath.Join(filepath.Dir(executable), "sslguard-agent-updater.exe")
-	watchdog := exec.Command(helper, "watchdog")
+	watchdog := exec.Command(helper, "watchdog", "--data-dir", dataDir)
 	watchdog.SysProcAttr = &syscall.SysProcAttr{
 		CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP,
 	}
 	if err := watchdog.Start(); err != nil {
 		return fmt.Errorf("start Agent updater watchdog: %w", err)
 	}
-	command := exec.Command(helper, "apply")
+	command := exec.Command(helper, "apply", "--data-dir", dataDir)
 	command.SysProcAttr = &syscall.SysProcAttr{
 		CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP,
 	}
@@ -70,7 +76,7 @@ func runHelper(dataDir, command string) error {
 		return err
 	}
 	helper := filepath.Join(filepath.Dir(executable), "sslguard-agent-updater.exe")
-	return exec.Command(helper, command).Run()
+	return exec.Command(helper, command, "--data-dir", dataDir).Run()
 }
 
 func helperPath(_ string) string {

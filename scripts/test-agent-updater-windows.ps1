@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $serviceName = 'SSLGuardAgent'
 $runId = if ($env:GITHUB_RUN_ID) { $env:GITHUB_RUN_ID } else { [Guid]::NewGuid().ToString('N') }
-$testRoot = Join-Path $env:TEMP ("sslguard-agent-updater-" + $runId)
+$testRoot = Join-Path $env:ProgramData ("SSLGuard\Agent-Updater-CI-" + $runId)
 $dataDir = Join-Path $testRoot 'SSLGuard\Agent'
 $updatesDir = Join-Path $dataDir 'updates'
 $installDir = Join-Path $testRoot 'ProgramFiles\SSLGuard'
@@ -88,23 +88,51 @@ try {
     '{"version":"0.8.0","attempts":1}',
     $utf8
   )
-  Stop-Service -Name $serviceName -Force
-  Wait-ServiceState $serviceName 'Stopped'
 
-  $rollbackOutput = & $updaterPath rollback 2>&1
-  $rollbackExitCode = $LASTEXITCODE
-  $rollbackOutput | ForEach-Object { Write-Host $_ }
-  if ($rollbackExitCode -ne 0) {
-    Get-Service -Name $serviceName -ErrorAction SilentlyContinue | Format-List *
-    Get-CimInstance Win32_Service -Filter "Name='$serviceName'" | Format-List State,StartMode,ExitCode,ServiceSpecificExitCode,PathName
+  $rollbackScript = Join-Path $testRoot 'scm-rollback.cmd'
+  @"
+@echo off
+"$updaterPath" rollback --data-dir "$dataDir" > "$testRoot\scm-rollback.log" 2>&1
+echo ExitCode=%ERRORLEVEL%>> "$testRoot\scm-rollback.log"
+exit /b %ERRORLEVEL%
+"@ | Set-Content -LiteralPath $rollbackScript -Encoding ASCII
+  $windowsCommandProcessor = Join-Path $env:SystemRoot 'System32\cmd.exe'
+  $failureCommand = '"{0}" /c "{1}"' -f $windowsCommandProcessor, $rollbackScript
+  & sc.exe failure $serviceName reset= 60 command= $failureCommand actions= run/1000 | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Failed to configure Agent SCM failure actions and rollback command.' }
+  & sc.exe failureflag $serviceName 1 | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Failed to enable Agent SCM failure recovery for service exits.' }
+  $configuredFailureActions = (& sc.exe qfailure $serviceName | Out-String)
+  Write-Host $configuredFailureActions
+  if ($configuredFailureActions -notmatch [regex]::Escape($rollbackScript)) {
+    throw "SCM rollback command was not configured as expected: $configuredFailureActions"
+  }
+
+  $serviceProcess = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
+  if ($null -eq $serviceProcess -or $serviceProcess.ProcessId -eq 0) {
+    throw 'Agent service has no running process to exercise SCM failure recovery.'
+  }
+  $originalProcessId = [uint32]$serviceProcess.ProcessId
+  Stop-Process -Id $originalProcessId -Force
+  $restartDeadline = (Get-Date).AddSeconds(60)
+  do {
+    Start-Sleep -Milliseconds 250
+    $currentServiceProcess = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
+    if ($null -ne $currentServiceProcess -and [uint32]$currentServiceProcess.ProcessId -ne $originalProcessId) {
+      break
+    }
+  } while ((Get-Date) -lt $restartDeadline)
+  if ($null -eq $currentServiceProcess -or [uint32]$currentServiceProcess.ProcessId -eq $originalProcessId) {
+    throw 'Agent service process did not exit and restart after forced termination.'
+  }
+  Wait-ServiceState $serviceName 'Running' 60
+  $rollbackLog = Join-Path $testRoot 'scm-rollback.log'
+  if (-not (Test-Path -LiteralPath $rollbackLog)) {
     & sc.exe queryex $serviceName
     Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = (Get-Date).AddMinutes(-5) } -MaxEvents 20 -ErrorAction SilentlyContinue | Format-List TimeCreated,Id,LevelDisplayName,Message
-    if (Test-Path $probeStdout) { Get-Content $probeStdout }
-    if (Test-Path $probeStderr) { Get-Content $probeStderr }
-    throw 'Windows Agent updater rollback command failed.'
+    throw 'SCM did not execute the configured Agent rollback command.'
   }
-  Wait-ServiceState $serviceName 'Running'
-
+  Get-Content -LiteralPath $rollbackLog | ForEach-Object { Write-Host $_ }
   $versionOutput = (& $agentPath version | Out-String).Trim()
   if ($versionOutput -notmatch "SSLGuard Agent $oldVersion") {
     throw "Rollback did not restore Agent $oldVersion. Actual output: $versionOutput"
@@ -132,6 +160,26 @@ try {
   }
   $env:PROGRAMDATA = $originalProgramData
   if (Test-Path -LiteralPath $testRoot) {
-    Remove-Item -LiteralPath $testRoot -Recurse -Force
+    $updaterProcesses = Get-CimInstance Win32_Process -Filter "Name='sslguard-agent-updater.exe'" -ErrorAction SilentlyContinue |
+      Where-Object { $_.ExecutablePath -eq $updaterPath }
+    foreach ($process in $updaterProcesses) {
+      try { Wait-Process -Id $process.ProcessId -Timeout 15 -ErrorAction Stop } catch { }
+      if (Get-Process -Id $process.ProcessId -ErrorAction SilentlyContinue) {
+        Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+      }
+    }
+    $removed = $false
+    for ($attempt = 0; $attempt -lt 10; $attempt++) {
+      try {
+        Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction Stop
+        $removed = $true
+        break
+      } catch {
+        Start-Sleep -Seconds 1
+      }
+    }
+    if (-not $removed -and (Test-Path -LiteralPath $testRoot)) {
+      throw "Failed to remove isolated Agent updater test directory: $testRoot"
+    }
   }
 }
