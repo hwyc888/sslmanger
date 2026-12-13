@@ -41,6 +41,24 @@ func TestEncryptedBackupRestorePreservesVaultProtectedData(t *testing.T) {
 	}
 }
 
+func TestRestoreAcceptsLegacyBackupWithoutTaskSigningKeyWhenNoTasksAreSigned(t *testing.T) {
+	sourceDir := createBackupFixture(t)
+	if err := os.Remove(filepath.Join(sourceDir, security.AgentTaskSigningKeyFile)); err != nil {
+		t.Fatal(err)
+	}
+	backupPath := filepath.Join(t.TempDir(), "legacy-backup.enc")
+	if err := Create(sourceDir, backupPath, []byte("correct horse battery staple")); err != nil {
+		t.Fatalf("create legacy-compatible backup: %v", err)
+	}
+	targetDir := filepath.Join(t.TempDir(), "legacy-restored")
+	if err := Restore(backupPath, targetDir, []byte("correct horse battery staple")); err != nil {
+		t.Fatalf("restore legacy-compatible backup: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(targetDir, security.AgentTaskSigningKeyFile)); !os.IsNotExist(err) {
+		t.Fatalf("legacy backup unexpectedly created a task signing key: %v", err)
+	}
+}
+
 func TestBackupRejectsMissingTaskSigningKeyWhenSignedTasksExist(t *testing.T) {
 	dataDir := createBackupFixture(t)
 	store, err := storage.Open(filepath.Join(dataDir, "sslguard.db"))
