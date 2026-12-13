@@ -367,6 +367,7 @@ jobs:
         run: |
           mkdir -p dist/nginx-sudoers-smoke
           go build -trimpath -o dist/nginx-sudoers-smoke/sslguard-agent ./cmd/agent
+          go build -trimpath -o dist/nginx-sudoers-smoke/sslguard-agent-updater ./cmd/agent-updater
           go test -c -tags nginx_sudoers_integration -o dist/nginx-sudoers-smoke/agent-integration.test ./internal/agent
 
       - name: Exercise unprivileged Agent deployment through real sudoers and systemd
