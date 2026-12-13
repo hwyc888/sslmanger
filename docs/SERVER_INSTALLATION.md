@@ -56,7 +56,7 @@ sudo systemctl status sslguard-server
 sudo journalctl -u sslguard-server -f
 ~~~
 
-The bootstrap administrator token is created in `/var/lib/sslguard-server/admin.token` on first start. Read and store it securely; do not copy it into shell history or source control.
+The bootstrap administrator token is created in `/var/lib/sslguard-server/admin.token` on first start. The independent Ed25519 Agent task signing key is stored as `/var/lib/sslguard-server/task-signing.key`; protect it and include it in encrypted backups. Agents pin its public key on first task poll. Read and store the administrator token securely; do not copy it into shell history or source control. See [Signed Agent task payloads](AGENT_TASK_SIGNING.md) for upgrade and key-recovery behavior.
 
 ## Upgrade
 
@@ -76,7 +76,7 @@ Remove the service and binary while preserving state:
 sudo sh ./uninstall-server-linux.sh
 ~~~
 
-This removes the systemd unit and binary but preserves the Vault key, Agent CA, database, admin token, environment settings, and custom TLS files so the server can be reinstalled safely.
+This removes the systemd unit and binary but preserves the Vault key, Agent CA, task-signing key, database, admin token, environment settings, and custom TLS files so the server can be reinstalled safely.
 
 To permanently delete server state and TLS configuration, explicitly run:
 
