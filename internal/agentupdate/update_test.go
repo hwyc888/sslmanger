@@ -2,6 +2,7 @@ package agentupdate
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -145,7 +146,7 @@ func TestReleaseRedirectAllowsOnlyTrustedHTTPSHosts(t *testing.T) {
 	}
 }
 
-func writeAgentUpdateConfig(t *testing.T, dataDir, agentID string, privateKey []byte) {
+func writeAgentUpdateConfig(t *testing.T, dataDir, agentID string, privateKey ed25519.PrivateKey) {
 	t.Helper()
 	publicKey, err := security.EncodeAgentTaskSigningPublicKey(privateKey)
 	if err != nil {
@@ -160,7 +161,7 @@ func writeAgentUpdateConfig(t *testing.T, dataDir, agentID string, privateKey []
 	}
 }
 
-func makeSignedUpgradeTask(t *testing.T, privateKey []byte, agentID, version, digest string) SignedTask {
+func makeSignedUpgradeTask(t *testing.T, privateKey ed25519.PrivateKey, agentID, version, digest string) SignedTask {
 	t.Helper()
 	payload, err := json.Marshal(UpdatePayload{Version: version, SHA256: digest})
 	if err != nil {
