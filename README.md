@@ -248,3 +248,8 @@ Certificate renewal and renewal-policy changes require the certificate scope. Re
 See [Security acceptance matrix](docs/SECURITY_ACCEPTANCE.md) for the automated role, token, scope, mTLS, audit, transport-hardening, and recovery checks.
 
 See [Sensitive operation approvals](docs/APPROVAL_WORKFLOW.md) for the Operator request and Bootstrap Admin approval workflow.
+
+
+## Linux server service installation
+
+The Linux release package includes a systemd service installer, upgrade-safe binary replacement, and an uninstaller that preserves Vault/CA/database state by default. See [Linux server installation](docs/SERVER_INSTALLATION.md).
