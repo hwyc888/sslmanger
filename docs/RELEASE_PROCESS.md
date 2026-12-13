@@ -19,7 +19,7 @@ git tag -a v0.7.0 -m "SSLGuard v0.7.0"
 git push origin v0.7.0
 ~~~
 
-Only `vMAJOR.MINOR.PATCH` tags trigger a published release. The tag value is embedded in the Server and Agent binaries. Branch and pull-request builds continue to use the repository development version.
+Only `vMAJOR.MINOR.PATCH` tags trigger a published release. The tag value is embedded in the Server and Agent binaries. Non-tag CI builds continue to use the baseline version 0.6.0.
 
 ## Published assets
 
@@ -37,10 +37,10 @@ GitHub Artifact Attestations are generated for the release files and linked to t
 Install the Cosign CLI and verify the checksum manifest signature. Replace `VERSION` with the release version:
 
 ~~~bash
-cosign verify-blob \\
-  --bundle SHA256SUMS.sigstore.json \\
-  --certificate-identity "https://github.com/hwyc888/sslmanger/.github/workflows/build.yml@refs/tags/vVERSION" \\
-  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \\
+cosign verify-blob \
+  --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity "https://github.com/hwyc888/sslmanger/.github/workflows/build.yml@refs/tags/vVERSION" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
   SHA256SUMS
 ~~~
 
@@ -57,7 +57,7 @@ gh attestation verify sslguard-VERSION-linux-amd64.tar.gz --owner hwyc888
 gh attestation verify sslguard-VERSION-windows-amd64.zip --owner hwyc888
 ~~~
 
-On Windows, `Get-FileHash .\\sslguard-VERSION-windows-amd64.zip -Algorithm SHA256` can be compared with the corresponding entry in `SHA256SUMS` after the signature bundle has been verified with Cosign.
+On Windows, `Get-FileHash .\sslguard-VERSION-windows-amd64.zip -Algorithm SHA256` can be compared with the corresponding entry in `SHA256SUMS` after the signature bundle has been verified with Cosign.
 
 Do not install a package if the signature, attestation, or checksum verification fails. Keep the release tag immutable; publish a new patch version instead of replacing assets for an existing tag.
 
