@@ -239,9 +239,14 @@ func normalizeServerNames(value string) ([]string, error) {
 		if raw == "" {
 			continue
 		}
-		name, err := domain.NormalizeHostname(raw)
+		wildcard := strings.HasPrefix(raw, "*.")
+		candidate := strings.TrimPrefix(raw, "*.")
+		name, err := domain.NormalizeHostname(candidate)
 		if err != nil {
 			return nil, fmt.Errorf("invalid --server-names entry %q: %w", raw, err)
+		}
+		if wildcard {
+			name = "*." + name
 		}
 		names = append(names, name)
 	}
