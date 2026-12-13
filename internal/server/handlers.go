@@ -176,6 +176,7 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
 	items, err := s.store.ListAgents()
 	if err != nil {
+		s.recordAudit(r, "agent.inventory.read", "agents", "failed")
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
@@ -185,6 +186,7 @@ func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
 		for _, item := range items { if agentScopeAllows(identity, item.ID) { filtered = append(filtered, item) } }
 		items = filtered
 	}
+	s.recordAudit(r, "agent.inventory.read", "agents", "success")
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 

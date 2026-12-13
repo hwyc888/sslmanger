@@ -317,3 +317,104 @@ func TestSecurityAcceptanceSensitiveAdministrativeReadsAreAudited(t *testing.T) 
 		}
 	}
 }
+
+
+func TestSecurityAcceptanceOperationalInventoryReadsAreAudited(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "operational-reads.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	now := time.Now().UTC()
+	if err := store.SaveManagedCertificate(domain.ManagedCertificate{
+		ID: "cert-read", Domains: []string{"example.com"}, CA: "manual", Status: "active",
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(24 * time.Hour),
+		LastIssuedAt: now, CreatedAt: now, UpdatedAt: now,
+		CertificatePEM: []byte{}, IssuerPEM: []byte{},
+		PrivateKeyEncrypted: []byte("encrypted-private-key-marker"),
+		DNSCredentialEncrypted: []byte("encrypted-dns-credential-marker"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateAccessToken(domain.AccessToken{
+		ID: "operator-events", Name: "Ops", Role: "operator", CreatedAt: now,
+	}, security.TokenHash("operator-events-secret")); err != nil {
+		t.Fatal(err)
+	}
+
+	app := New(store, "bootstrap-secret", "enrollment-secret", filepath.Join(dir, "enrollment.token"), nil, false, "test")
+	request := func(path, token string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		res := httptest.NewRecorder()
+		app.Handler().ServeHTTP(res, req)
+		return res
+	}
+
+	adminReads := []struct {
+		path     string
+		action   string
+		resource string
+	}{
+		{"/api/v1/agents", "agent.inventory.read", "agents"},
+		{"/api/v1/agent-tasks", "agent.task.history.read", "agent-tasks"},
+		{"/api/v1/deployments", "deployment.history.read", "deployments"},
+		{"/api/v1/renewal-policies", "renewal_policy.list", "renewal-policies"},
+		{"/api/v1/managed-certificates", "certificate.inventory.read", "managed-certificates"},
+		{"/api/v1/managed-certificates/cert-read", "certificate.read", "cert-read"},
+		{"/api/v1/managed-certificates/cert-read/versions", "certificate.versions.read", "cert-read"},
+	}
+	want := make(map[string]struct {
+		actor    string
+		resource string
+	}, len(adminReads)+1)
+	for _, item := range adminReads {
+		if res := request(item.path, "bootstrap-secret"); res.Code != http.StatusOK {
+			t.Fatalf("GET %s status=%d body=%s", item.path, res.Code, res.Body.String())
+		}
+		want[item.action] = struct {
+			actor    string
+			resource string
+		}{actor: "bootstrap-admin", resource: item.resource}
+	}
+	if res := request("/api/v1/notifications/events", "operator-events-secret"); res.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/notifications/events status=%d body=%s", res.Code, res.Body.String())
+	}
+	want["notification.events.read"] = struct {
+		actor    string
+		resource string
+	}{actor: "operator:Ops", resource: "notification-events"}
+
+	logs, err := store.ListAuditLogs(100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range logs {
+		expected, ok := want[item.Action]
+		if !ok {
+			continue
+		}
+		if item.Actor != expected.actor || item.Resource != expected.resource || item.Result != "success" {
+			t.Errorf("unexpected audit entry for %s: actor=%q resource=%q result=%q", item.Action, item.Actor, item.Resource, item.Result)
+		}
+		delete(want, item.Action)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing operational inventory audit events: %v", want)
+	}
+	encoded, err := json.Marshal(logs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{
+		"bootstrap-secret", "operator-events-secret",
+		"encrypted-private-key-marker", "encrypted-dns-credential-marker",
+	} {
+		if strings.Contains(string(encoded), secret) {
+			t.Fatalf("operational read audit records exposed sensitive material: %s", secret)
+		}
+	}
+}

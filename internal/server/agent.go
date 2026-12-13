@@ -614,6 +614,7 @@ func (s *Server) handleListDeployments(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := s.store.ListDeploymentTasks(limit)
 	if err != nil {
+		s.recordAudit(r, "deployment.history.read", "deployments", "failed")
 		writeError(w, http.StatusInternalServerError, "deployment_history_read_failed", err.Error())
 		return
 	}
@@ -627,6 +628,7 @@ func (s *Server) handleListDeployments(w http.ResponseWriter, r *http.Request) {
 		summary = map[string]int{"total": len(items), "queued": 0, "leased": 0, "succeeded": 0, "failed": 0}
 		for _, item := range items { summary[item.Status]++ }
 	}
+	s.recordAudit(r, "deployment.history.read", "deployments", "success")
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "summary": summary})
 }
 
@@ -727,6 +729,7 @@ func (s *Server) handleListAgentTasks(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := s.store.ListAgentTasks(limit)
 	if err != nil {
+		s.recordAudit(r, "agent.task.history.read", "agent-tasks", "failed")
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
@@ -736,6 +739,7 @@ func (s *Server) handleListAgentTasks(w http.ResponseWriter, r *http.Request) {
 		for _, item := range items { if s.taskInAccessScope(r, item) { filtered = append(filtered, item) } }
 		items = filtered
 	}
+	s.recordAudit(r, "agent.task.history.read", "agent-tasks", "success")
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
