@@ -112,7 +112,19 @@ exit /b %ERRORLEVEL%
   if ($null -eq $serviceProcess -or $serviceProcess.ProcessId -eq 0) {
     throw 'Agent service has no running process to exercise SCM failure recovery.'
   }
-  Stop-Process -Id $serviceProcess.ProcessId -Force
+  $originalProcessId = [uint32]$serviceProcess.ProcessId
+  Stop-Process -Id $originalProcessId -Force
+  $restartDeadline = (Get-Date).AddSeconds(60)
+  do {
+    Start-Sleep -Milliseconds 250
+    $currentServiceProcess = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
+    if ($null -ne $currentServiceProcess -and [uint32]$currentServiceProcess.ProcessId -ne $originalProcessId) {
+      break
+    }
+  } while ((Get-Date) -lt $restartDeadline)
+  if ($null -eq $currentServiceProcess -or [uint32]$currentServiceProcess.ProcessId -eq $originalProcessId) {
+    throw 'Agent service process did not exit and restart after forced termination.'
+  }
   Wait-ServiceState $serviceName 'Running' 60
   $rollbackLog = Join-Path $testRoot 'scm-rollback.log'
   if (-not (Test-Path -LiteralPath $rollbackLog)) {
