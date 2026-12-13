@@ -258,3 +258,8 @@ The Linux release package includes a systemd service installer, upgrade-safe bin
 ## Windows server service installation
 
 The Windows release package includes a native Windows Service Control Manager installer. The service runs as LocalSystem, starts automatically, preserves its existing command line during upgrades, and keeps the Vault/database/admin token on uninstall unless you explicitly request data purge. See [Windows server installation](docs/WINDOWS_SERVER_INSTALLATION.md).
+
+
+## Signed releases
+
+Version-tagged releases publish Windows/Linux packages with SHA-256 manifests, Sigstore signatures, and GitHub build-provenance attestations. See [Release and artifact verification](docs/RELEASE_PROCESS.md).
