@@ -1,0 +1,68 @@
+# Release and artifact verification
+
+SSLGuard publishes versioned Windows and Linux AMD64 packages from semantic-version Git tags. The release workflow runs only after the normal UI build, installer syntax checks, Go tests, vet, and both platform cross-builds succeed.
+
+## Prepare a release
+
+Before creating a release tag:
+
+1. Merge the release changes into `main` and confirm the main-branch CI run is green.
+2. Complete the required manual acceptance for the release scope. CI does not prove live ACME issuance, IIS/Nginx rollback, mail delivery, or Windows service operation.
+3. Update the release version and status in `README.md` and `docs/IMPLEMENTATION_STATUS.md`.
+4. Review the release notes and confirm the platform packages contain the expected installers and deployment guides.
+5. Create and push an annotated semantic-version tag from the verified `main` commit:
+
+~~~bash
+git checkout main
+git pull --ff-only origin main
+git tag -a v0.7.0 -m "SSLGuard v0.7.0"
+git push origin v0.7.0
+~~~
+
+Only `vMAJOR.MINOR.PATCH` tags trigger a published release. The tag value is embedded in the Server and Agent binaries. Non-tag CI builds continue to use the baseline version 0.6.0.
+
+## Published assets
+
+Each release contains:
+
+- `sslguard-VERSION-windows-amd64.zip`: Windows Server, Agent, backup utility, PowerShell install/uninstall scripts, and Windows deployment/service guides.
+- `sslguard-VERSION-linux-amd64.tar.gz`: Linux Server, Agent, backup utility, systemd units, environment template, shell install/uninstall scripts, and Linux deployment/service guides.
+- `SHA256SUMS`: SHA-256 digests of both platform archives.
+- `SHA256SUMS.sigstore.json`: Sigstore keyless signature bundle for the checksum manifest.
+
+GitHub Artifact Attestations are generated for the release files and linked to the repository workflow/tag identity.
+
+## Verify the release
+
+Install the Cosign CLI and verify the checksum manifest signature. Replace `VERSION` with the release version:
+
+~~~bash
+cosign verify-blob \
+  --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity "https://github.com/hwyc888/sslmanger/.github/workflows/build.yml@refs/tags/vVERSION" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  SHA256SUMS
+~~~
+
+After the signature is verified, check the downloaded archive digests:
+
+~~~bash
+sha256sum -c SHA256SUMS
+~~~
+
+Verify the GitHub build provenance for each archive with GitHub CLI:
+
+~~~bash
+gh attestation verify sslguard-VERSION-linux-amd64.tar.gz --owner hwyc888
+gh attestation verify sslguard-VERSION-windows-amd64.zip --owner hwyc888
+~~~
+
+On Windows, `Get-FileHash .\sslguard-VERSION-windows-amd64.zip -Algorithm SHA256` can be compared with the corresponding entry in `SHA256SUMS` after the signature bundle has been verified with Cosign.
+
+Do not install a package if the signature, attestation, or checksum verification fails. Keep the release tag immutable; publish a new patch version instead of replacing assets for an existing tag.
+
+## Release limitations
+
+- The workflow currently builds AMD64 only.
+- The workflow signs the checksum manifest using Sigstore keyless signing and creates GitHub build-provenance attestations; it does not sign Windows PE files with an Authenticode certificate.
+- A successful release workflow is not a substitute for live acceptance on supported Windows Server/IIS and Linux/Nginx hosts or a real CA account.
