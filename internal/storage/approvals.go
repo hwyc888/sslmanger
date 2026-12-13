@@ -14,6 +14,9 @@ func (s *Store) CreateApprovalRequest(item domain.ApprovalRequest) error {
 	if item.Status != "pending" {
 		return errors.New("new approval requests must be pending")
 	}
+	if !item.ExpiresAt.After(item.CreatedAt) {
+		return errors.New("approval expiry must be later than creation time")
+	}
 	_, err := s.db.Exec(`INSERT INTO approval_requests(
 	id,action,target_id,resource,summary,requester_id,requester_name,status,created_at,expires_at,payload_encrypted)
 	VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
