@@ -61,6 +61,16 @@ func TestRunServerCheckConfigRejectsInvalidPortsAndServerNames(t *testing.T) {
 	}
 }
 
+func TestNormalizeServerNamesPreservesWildcardNames(t *testing.T) {
+	names, err := normalizeServerNames("*.Example.com.")
+	if err != nil {
+		t.Fatalf("normalizeServerNames error=%v", err)
+	}
+	if len(names) != 1 || names[0] != "*.example.com" {
+		t.Fatalf("normalized server names=%#v, want [*.example.com]", names)
+	}
+}
+
 func TestValidateServerConfigRejectsExpiredTLSCertificate(t *testing.T) {
 	now := time.Now()
 	certPath, keyPath := writeTestTLSKeyPair(t, now.Add(-48*time.Hour), now.Add(-24*time.Hour))
