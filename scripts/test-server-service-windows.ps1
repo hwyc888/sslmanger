@@ -66,7 +66,16 @@ try {
   New-Item -ItemType File -Path $marker -Value 'preserve-this-data' -Force | Out-Null
 
   # Re-run the installer without configuration arguments to exercise an in-place upgrade.
-  & $installScript -BinaryPath $BinaryPath
+  try {
+    & $installScript -BinaryPath $BinaryPath
+  } catch {
+    Write-Host 'Windows service upgrade diagnostics:'
+    Get-Service -Name $serviceName -ErrorAction SilentlyContinue | Format-List *
+    Get-CimInstance Win32_Service -Filter "Name='$serviceName'" | Format-List State,StartMode,ExitCode,ServiceSpecificExitCode,PathName
+    & sc.exe queryex $serviceName
+    Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = (Get-Date).AddMinutes(-5) } -MaxEvents 20 -ErrorAction SilentlyContinue | Format-List TimeCreated,Id,LevelDisplayName,Message
+    throw
+  }
   Wait-ServiceState $serviceName 'Running'
   Test-ServerHealth $listenPort
   $upgraded = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
