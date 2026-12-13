@@ -325,9 +325,14 @@ func poll(ctx context.Context, client *http.Client, cfg *Config, configPath stri
 				}
 			} else if updateResult.Status == "already_installed" {
 				updateAlreadyInstalled = true
-				if agentupdate.HasPending(filepath.Dir(cfg.CertFile)) && agentupdate.NeedsConfirmation(filepath.Dir(cfg.CertFile)) {
-					if err := agentupdate.Confirm(filepath.Dir(cfg.CertFile)); err != nil {
-						status, taskErr = "failed", fmt.Errorf("confirm installed Agent upgrade: %w", err)
+				dataDir := filepath.Dir(cfg.CertFile)
+				if agentupdate.HasPending(dataDir) {
+					if err := agentupdate.RefreshPendingLease(dataDir, task.ID, task.LeaseToken); err != nil {
+						status, taskErr = "failed", fmt.Errorf("refresh pending Agent upgrade lease: %w", err)
+					} else if agentupdate.NeedsConfirmation(dataDir) {
+						if err := agentupdate.Confirm(dataDir); err != nil {
+							status, taskErr = "failed", fmt.Errorf("confirm installed Agent upgrade: %w", err)
+						}
 					}
 				}
 			} else {
