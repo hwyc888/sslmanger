@@ -7,7 +7,7 @@ This package installs SSLGuard as a systemd service running under the unprivileg
 Run from the Linux release package directory:
 
 ~~~bash
-sudo ./install-server-linux.sh
+sudo sh ./install-server-linux.sh
 ~~~
 
 The installer places the binary at `/usr/local/bin/sslguard-server`, installs the systemd unit, creates `/var/lib/sslguard-server`, and creates `/etc/sslguard/server.env` if it does not already exist. Re-running the installer is safe for upgrades: the existing environment file, Vault, CA identity, database, and admin token are preserved. If the service was active, the installer restarts it with the new binary; otherwise its existing stopped state is preserved.
@@ -46,7 +46,7 @@ The bootstrap administrator token is created in `/var/lib/sslguard-server/admin.
 Copy the new `sslguard-server` binary into the release package directory and rerun:
 
 ~~~bash
-sudo ./install-server-linux.sh ./sslguard-server
+sudo sh ./install-server-linux.sh ./sslguard-server
 ~~~
 
 The installer preserves `/etc/sslguard/server.env` and all data under `/var/lib/sslguard-server`. If the service was active, it is stopped for the atomic binary replacement and restarted after `systemctl daemon-reload`.
@@ -56,7 +56,7 @@ The installer preserves `/etc/sslguard/server.env` and all data under `/var/lib/
 Remove the service and binary while preserving state:
 
 ~~~bash
-sudo ./uninstall-server-linux.sh
+sudo sh ./uninstall-server-linux.sh
 ~~~
 
 This removes the systemd unit and binary but preserves the Vault key, Agent CA, database, admin token, environment settings, and custom TLS files so the server can be reinstalled safely.
@@ -64,7 +64,7 @@ This removes the systemd unit and binary but preserves the Vault key, Agent CA, 
 To permanently delete server state and TLS configuration, explicitly run:
 
 ~~~bash
-sudo ./uninstall-server-linux.sh --purge-data
+sudo sh ./uninstall-server-linux.sh --purge-data
 ~~~
 
 That command deletes `/var/lib/sslguard-server`, `/etc/sslguard/server.env`, and `/etc/sslguard/server`. It is destructive and cannot be undone. The `sslguard-server` user and group are preserved.
