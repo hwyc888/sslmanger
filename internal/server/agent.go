@@ -642,6 +642,7 @@ func (s *Server) handlePollTasks(w http.ResponseWriter, r *http.Request) {
 			s.recordAuditAs("agent:"+agentID, "agent.task.signature.verify", item.ID, "failed")
 			continue
 		}
+		s.recordAuditAs("agent:"+agentID, "agent.task.deliver", item.ID, "leased")
 		tasks = append(tasks, agentTaskDelivery{
 			ID: item.ID, AgentID: item.AgentID, Kind: item.Kind, Payload: item.Payload,
 			CreatedAt: item.CreatedAt, Signature: item.Signature, Attempts: item.Attempts,
