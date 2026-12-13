@@ -27,6 +27,7 @@ func (s *Server) handleIssueACME(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
+	if s.submitApproval(w, r, "acme.issue", "", "ACME issuance", "Request ACME issuance for "+strings.Join(req.Domains, ", ")+ " via "+req.CA, req) { return }
 	job, err := s.newAsyncJob("acme_issue")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "job_error", err.Error())
@@ -96,6 +97,7 @@ func (s *Server) handleRenewManagedCertificate(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
+	if s.submitApproval(w, r, "certificate.renew", id, id, "Renew managed certificate "+id, map[string]any{}) { return }
 	job, err := s.newAsyncJob("acme_renew")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "job_error", err.Error())
@@ -117,6 +119,7 @@ func (s *Server) handleImportManagedCertificate(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
+	if s.submitApproval(w, r, "certificate.import", "", "certificate import", "Import certificate for "+strings.Join(req.Domains, ", "), req) { return }
 	item, err := s.acmeService.Import(r.Context(), req)
 	if err != nil {
 		s.recordAudit(r, "certificate.import", "certificate-import", "failed")
