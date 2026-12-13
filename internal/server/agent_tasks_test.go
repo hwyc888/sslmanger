@@ -116,6 +116,51 @@ func TestAgentTaskQueueRequiresAdminAndMtlSForDelivery(t *testing.T) {
 	}
 }
 
+func TestLegacyAgentCannotClaimTasksBeforeSignatureUpgrade(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "legacy-agent.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ca, err := security.EnsureAuthority(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := store.CreateAgent(domain.Agent{
+		ID: "agent-legacy", Name: "legacy-agent", OS: "linux", Arch: "amd64",
+		LastSeen: now, CreatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateAgentTask(domain.AgentTask{
+		ID: "queued-for-upgrade", AgentID: "agent-legacy", Kind: "agent.ping",
+		Payload: json.RawMessage(`{}`), CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	app := New(store, "admin-secret", "enroll-secret", filepath.Join(dir, "enrollment.token"), ca, false, "test")
+	agentCert := &x509.Certificate{Subject: pkix.Name{CommonName: "agent-legacy"}}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/tasks/poll", strings.NewReader(`{}`))
+	req.TLS = &tls.ConnectionState{
+		PeerCertificates: []*x509.Certificate{agentCert},
+		VerifiedChains:   [][]*x509.Certificate{{agentCert}},
+	}
+	res := httptest.NewRecorder()
+	app.Handler().ServeHTTP(res, req)
+	if res.Code != http.StatusUpgradeRequired {
+		t.Fatalf("legacy Agent poll status=%d body=%s", res.Code, res.Body.String())
+	}
+	items, err := store.ListAgentTasks(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Status != "queued" {
+		t.Fatalf("legacy Agent claimed a task before upgrade: %#v", items)
+	}
+}
+
 func TestServerRejectsTamperedStoredAgentTaskPayload(t *testing.T) {
 	dir := t.TempDir()
 	store, err := storage.Open(filepath.Join(dir, "signed-task.db"))
