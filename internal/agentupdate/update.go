@@ -268,17 +268,7 @@ func downloadReleaseAgent(ctx context.Context, version, expectedSHA256, destinat
 	client := &http.Client{
 		Timeout: 5 * time.Minute,
 		Transport: transport,
-		CheckRedirect: func(request *http.Request, via []*http.Request) error {
-			if len(via) >= 5 || request.URL.Scheme != "https" || request.URL.User != nil {
-				return errors.New("Agent update download redirect is not allowed")
-			}
-			switch strings.ToLower(request.URL.Hostname()) {
-			case "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com":
-				return nil
-			default:
-				return errors.New("Agent update download redirected to an untrusted host")
-			}
-		},
+		CheckRedirect: checkReleaseRedirect,
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
 	if err != nil {
@@ -329,6 +319,21 @@ func downloadReleaseAgent(ctx context.Context, version, expectedSHA256, destinat
 		return err
 	}
 	return nil
+}
+
+func checkReleaseRedirect(request *http.Request, via []*http.Request) error {
+	if len(via) >= 5 || request.URL.Scheme != "https" || request.URL.User != nil {
+		return errors.New("Agent update download redirect is not allowed")
+	}
+	switch strings.ToLower(request.URL.Hostname()) {
+	case "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com":
+		if request.URL.Port() != "" && request.URL.Port() != "443" {
+			return errors.New("Agent update download redirect used an unexpected port")
+		}
+		return nil
+	default:
+		return errors.New("Agent update download redirected to an untrusted host")
+	}
 }
 
 func stagedBinaryPath(dataDir string) string {
