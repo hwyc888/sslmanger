@@ -147,8 +147,8 @@ func HasPending(dataDir string) bool {
 }
 
 func NeedsConfirmation(dataDir string) bool {
-	info, err := os.Lstat(statePath(dataDir))
-	return err == nil && info.Mode().IsRegular()
+	_, err := os.Lstat(statePath(dataDir))
+	return err == nil
 }
 
 func PendingTask(dataDir string) (SignedTask, UpdatePayload, error) {
