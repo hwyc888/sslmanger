@@ -77,7 +77,7 @@ jobs:
         run: |
           mkdir -p dist/windows-amd64
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${GITHUB_SHA}" -o dist/windows-amd64/sslguard-server.exe ./cmd/server
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=0.6.0 -X main.commit=${GITHUB_SHA}" -o dist/windows-amd64/sslguard-agent.exe ./cmd/agent
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${GITHUB_SHA}" -o dist/windows-amd64/sslguard-agent.exe ./cmd/agent
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dist/windows-amd64/sslguard-backup.exe ./cmd/sslguard-backup
           cp README.md dist/windows-amd64/README.md
           cp scripts/install-agent-windows.ps1 dist/windows-amd64/
@@ -90,8 +90,8 @@ jobs:
       - name: Build Linux AMD64
         run: |
           mkdir -p dist/linux-amd64
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=0.6.0 -X main.commit=${GITHUB_SHA}" -o dist/linux-amd64/sslguard-server ./cmd/server
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=0.6.0 -X main.commit=${GITHUB_SHA}" -o dist/linux-amd64/sslguard-agent ./cmd/agent
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${GITHUB_SHA}" -o dist/linux-amd64/sslguard-server ./cmd/server
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${GITHUB_SHA}" -o dist/linux-amd64/sslguard-agent ./cmd/agent
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dist/linux-amd64/sslguard-backup ./cmd/sslguard-backup
           cp README.md dist/linux-amd64/README.md
           cp deployments/systemd/sslguard-agent.service dist/linux-amd64/
