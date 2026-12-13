@@ -19,6 +19,7 @@ Wildcard certificate names continue to match concrete subdomains. DomainIDs does
 - Every Agent selected as a renewal deployment target must also be in Agent scope.
 - Domain probing requires an explicit matching domainIds assignment. A certificate-only scope does not authorize domain probing.
 - Scoped Operators cannot create new domains or perform unrestricted ACME issuance/certificate import.
+- Agent connectivity-check task creation (`agent.ping`) requires Agent scope.
 - Existing deployment creation and retry checks continue to require the matching Agent and certificate scopes.
 
 A scoped Operator may still access resources in any dimension for which no scope list was configured, preserving the semantics of the original resource-scope increment. Legacy tokens without scope assignments retain existing role-based behavior.
