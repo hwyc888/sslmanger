@@ -303,7 +303,7 @@ func rollbackWindowsUpdate(dataDir, target string, mode os.FileMode, cause error
 }
 
 func watchdogUpdate(dataDir string) error {
-	deadline := time.Now().Add(120 * time.Second)
+	deadline := time.Now().Add(180 * time.Second)
 	for {
 		if !HasPending(dataDir) {
 			return nil
