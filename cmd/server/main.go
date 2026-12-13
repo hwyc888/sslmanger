@@ -158,6 +158,9 @@ func validateServerConfig(listen, dataDir, tlsCert, tlsKey, serverNames string, 
 	if err != nil {
 		return nil, fmt.Errorf("invalid --listen address: %w", err)
 	}
+	if err := validateListenHost(host); err != nil {
+		return nil, err
+	}
 	port, err := strconv.Atoi(listenPort)
 	if err != nil || port < 1 || port > 65535 {
 		return nil, errors.New("--listen port must be between 1 and 65535")
@@ -245,11 +248,35 @@ func normalizeServerNames(value string) ([]string, error) {
 	return names, nil
 }
 
+func validateListenHost(host string) error {
+	if host == "" {
+		return nil
+	}
+	ipHost := host
+	if zone := strings.LastIndex(host, "%"); zone > 0 {
+		ipHost = host[:zone]
+	}
+	if ip := net.ParseIP(ipHost); ip != nil {
+		if strings.Contains(host, "%") && ip.To4() != nil {
+			return errors.New("invalid IPv4 zone in --listen address")
+		}
+		return nil
+	}
+	if _, err := domain.NormalizeHostname(host); err != nil {
+		return fmt.Errorf("invalid --listen host: %w", err)
+	}
+	return nil
+}
+
 func isLoopbackListenHost(host string) bool {
 	if strings.EqualFold(host, "localhost") {
 		return true
 	}
-	ip := net.ParseIP(host)
+	ipHost := host
+	if zone := strings.LastIndex(host, "%"); zone > 0 {
+		ipHost = host[:zone]
+	}
+	ip := net.ParseIP(ipHost)
 	return ip != nil && ip.IsLoopback()
 }
 
