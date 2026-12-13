@@ -42,7 +42,7 @@ The Agent does not independently verify the Sigstore bundle. The Bootstrap Admin
 
 The Linux installer places the Agent and updater helper in `/var/lib/sslguard-agent/bin`, owned by the unprivileged `sslguard` service account. The compatibility command `/usr/local/bin/sslguard-agent` points to the managed executable. The systemd unit runs the helper's `prepare` check before starting the Agent.
 
-The helper verifies the signed pending task and downloaded executable, backs up the current binary, and atomically replaces it. The Agent exits so systemd starts the new executable. The first new process must complete its authenticated heartbeat and task poll within 90 seconds. The systemd startup hook permits one unconfirmed start; if the new process restarts without confirming, the hook restores the previous binary before the next start.
+The helper verifies the signed pending task and downloaded executable, backs up the current binary, and atomically replaces it. The Agent exits so systemd starts the new executable. The first new process must complete its authenticated heartbeat and task poll within 90 seconds. It then confirms the replacement and acknowledges the original leased upgrade task. The systemd startup hook permits one unconfirmed start; if the new process restarts without confirming, the hook restores the previous binary before the next start.
 
 No new root command is added to the Agent's sudoers allowlist. The updater helper runs as the same unprivileged `sslguard` account as the Agent.
 
