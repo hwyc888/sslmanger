@@ -233,7 +233,7 @@ func Run(ctx context.Context, configPath string) error {
 		}
 		break
 	}
-	if pendingUpgrade {
+	if pendingUpgrade && agentupdate.HasPending(dataDir) {
 		if err := reconcilePendingUpgrade(ctx, client, cfg, dataDir); err != nil {
 			if agentupdate.NeedsConfirmation(dataDir) {
 				return fmt.Errorf("confirm Agent upgrade: %w", err)
@@ -306,7 +306,6 @@ func poll(ctx context.Context, client *http.Client, cfg *Config, configPath stri
 	}
 	for _, task := range response.Tasks {
 		status, result, taskErr := executeTask(ctx, client, *cfg, task)
-		upgradeRestart := false
 		updateAlreadyInstalled := false
 		if task.Kind == "agent.upgrade" && taskErr == nil {
 			var updateResult struct {
