@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/ed25519"
 	"net/http"
 	"time"
 
@@ -25,10 +26,35 @@ type Server struct {
 	acmeService         *acme.Service
 	notificationService *notifications.Service
 	approvalVault       *security.Vault
+	taskSigningKey      ed25519.PrivateKey
+	taskSigningPublicKey ed25519.PublicKey
+	taskSigningPublicKeyEncoded string
 }
 
 func New(store *storage.Store, adminToken, enrollmentToken, enrollmentTokenPath string, ca *security.Authority, allowPrivateProbe bool, version string) *Server {
-	return &Server{store: store, adminToken: adminToken, enrollmentToken: enrollmentToken, enrollmentTokenPath: enrollmentTokenPath, ca: ca, allowPrivateProbe: allowPrivateProbe, version: version}
+	key, err := security.GenerateAgentTaskSigningKey()
+	if err != nil {
+		panic(err)
+	}
+	return NewWithTaskSigningKey(store, adminToken, enrollmentToken, enrollmentTokenPath, ca, allowPrivateProbe, version, key)
+}
+
+func NewWithTaskSigningKey(store *storage.Store, adminToken, enrollmentToken, enrollmentTokenPath string, ca *security.Authority, allowPrivateProbe bool, version string, taskSigningKey ed25519.PrivateKey) *Server {
+	if len(taskSigningKey) != ed25519.PrivateKeySize {
+		panic("invalid Agent task signing private key")
+	}
+	privateKey := append(ed25519.PrivateKey(nil), taskSigningKey...)
+	publicKey := append(ed25519.PublicKey(nil), privateKey.Public().(ed25519.PublicKey)...)
+	encodedPublicKey, err := security.EncodeAgentTaskSigningPublicKey(privateKey)
+	if err != nil {
+		panic(err)
+	}
+	return &Server{
+		store: store, adminToken: adminToken, enrollmentToken: enrollmentToken,
+		enrollmentTokenPath: enrollmentTokenPath, ca: ca, allowPrivateProbe: allowPrivateProbe,
+		version: version, taskSigningKey: privateKey, taskSigningPublicKey: publicKey,
+		taskSigningPublicKeyEncoded: encodedPublicKey,
+	}
 }
 
 func (s *Server) SetACMEService(service *acme.Service) { s.acmeService = service }
