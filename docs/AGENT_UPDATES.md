@@ -50,7 +50,7 @@ No new root command is added to the Agent's sudoers allowlist. The updater helpe
 
 The Windows installer places the updater helper beside the Agent in `%ProgramFiles%\SSLGuard`. The service runs as LocalSystem and its protected Agent data directory remains under `%ProgramData%\SSLGuard\Agent`.
 
-The Agent launches the updater as a detached process after acknowledging the signed task. The helper waits for the service to stop, backs up and replaces the executable, restarts the service, and waits for the new Agent to complete its first authenticated heartbeat and poll. If the service stops or fails to confirm within 90 seconds, the helper restores the previous executable and restarts the previous version.
+The Agent launches a detached updater worker and watchdog while leaving the signed task leased. The worker waits for the service to stop, backs up and replaces the executable, and restarts the service. The new Agent completes its first authenticated heartbeat and poll, confirms the replacement, and only then acknowledges the original task. The worker waits for this confirmation. If the service stops or fails to confirm within 90 seconds, the worker restores the previous executable. A detached watchdog also recovers an interrupted replacement, and the Windows SCM failure command invokes rollback if the new service process exits unexpectedly.
 
 ## Data preservation and limitations
 
