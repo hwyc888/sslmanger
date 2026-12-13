@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -45,6 +46,9 @@ func (p *serviceProgram) Execute(args []string, requests <-chan svc.ChangeReques
 	for {
 		select {
 		case err := <-done:
+			if errors.Is(err, errAgentUpgradeRestart) {
+				return false, 0
+			}
 			if err != nil {
 				return true, 1
 			}
