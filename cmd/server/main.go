@@ -54,6 +54,9 @@ func runServer(ctx context.Context, args []string) error {
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
+	if *checkConfig && flags.NArg() > 0 {
+		return errors.New("--check-config does not accept positional arguments")
+	}
 	if *showVersion {
 		fmt.Printf("SSLGuard Server %s (%s)\n", version, commit)
 		return nil
