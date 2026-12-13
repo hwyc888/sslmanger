@@ -21,7 +21,7 @@ const agentServiceName = "SSLGuardAgent"
 
 func Run(args []string) error {
 	if len(args) != 1 {
-		return errors.New("usage: sslguard-agent-updater apply|confirm")
+		return errors.New("usage: sslguard-agent-updater apply|confirm|rollback")
 	}
 	dataDir, err := updaterDataDir()
 	if err != nil {
@@ -32,6 +32,8 @@ func Run(args []string) error {
 		return applyUpdate(dataDir)
 	case "confirm":
 		return confirmUpdate(dataDir)
+	case "rollback":
+		return rollbackUpdate(dataDir)
 	default:
 		return errors.New("unsupported Agent updater command")
 	}
@@ -286,6 +288,32 @@ func rollbackWindowsUpdate(dataDir, target string, mode os.FileMode, cause error
 		return errors.Join(cause, fmt.Errorf("restart previous Agent version: %w", err))
 	}
 	return cause
+}
+
+func rollbackUpdate(dataDir string) error {
+	if err := waitForAgentServiceStopped(30 * time.Second); err != nil {
+		if stopErr := stopAgentService(); stopErr != nil {
+			return fmt.Errorf("wait for failed Agent service to stop: %w; force stop: %v", err, stopErr)
+		}
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	target := filepath.Join(filepath.Dir(executable), "sslguard-agent.exe")
+	if _, err := os.Lstat(statePath(dataDir)); err == nil {
+		targetInfo, statErr := os.Lstat(target)
+		if statErr != nil {
+			return statErr
+		}
+		if err = copyFileAtomic(previousBinaryPath(dataDir), target, targetInfo.Mode().Perm()); err != nil {
+			return fmt.Errorf("restore previous Agent binary: %w", err)
+		}
+		cleanupUpdateFiles(dataDir)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return startAgentService()
 }
 
 func confirmUpdate(dataDir string) error {
