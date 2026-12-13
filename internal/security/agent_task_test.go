@@ -1,6 +1,7 @@
 package security
 
 import (
+	"crypto/ed25519"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -99,7 +100,7 @@ func TestEnsureAgentTaskSigningKeyRejectsInvalidExistingFile(t *testing.T) {
 	}
 }
 
-func mustEncodeTaskPublicKey(t *testing.T, privateKey []byte) string {
+func mustEncodeTaskPublicKey(t *testing.T, privateKey ed25519.PrivateKey) string {
 	t.Helper()
 	encoded, err := EncodeAgentTaskSigningPublicKey(privateKey)
 	if err != nil {
