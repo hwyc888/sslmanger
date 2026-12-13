@@ -160,6 +160,26 @@ exit /b %ERRORLEVEL%
   }
   $env:PROGRAMDATA = $originalProgramData
   if (Test-Path -LiteralPath $testRoot) {
-    Remove-Item -LiteralPath $testRoot -Recurse -Force
+    $updaterProcesses = Get-CimInstance Win32_Process -Filter "Name='sslguard-agent-updater.exe'" -ErrorAction SilentlyContinue |
+      Where-Object { $_.ExecutablePath -eq $updaterPath }
+    foreach ($process in $updaterProcesses) {
+      try { Wait-Process -Id $process.ProcessId -Timeout 15 -ErrorAction Stop } catch { }
+      if (Get-Process -Id $process.ProcessId -ErrorAction SilentlyContinue) {
+        Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+      }
+    }
+    $removed = $false
+    for ($attempt = 0; $attempt -lt 10; $attempt++) {
+      try {
+        Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction Stop
+        $removed = $true
+        break
+      } catch {
+        Start-Sleep -Seconds 1
+      }
+    }
+    if (-not $removed -and (Test-Path -LiteralPath $testRoot)) {
+      throw "Failed to remove isolated Agent updater test directory: $testRoot"
+    }
   }
 }
