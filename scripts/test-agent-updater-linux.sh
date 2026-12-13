@@ -28,6 +28,7 @@ if id "$SERVICE_USER" >/dev/null 2>&1; then
 fi
 
 TEST_ROOT=$(mktemp -d /opt/sslguard-agent-updater-smoke.XXXXXX)
+chown "$SERVICE_USER:$SERVICE_USER" "$TEST_ROOT"
 DATA_DIR="$TEST_ROOT/Agent"
 BIN_DIR="$DATA_DIR/bin"
 UPDATES_DIR="$DATA_DIR/updates"
