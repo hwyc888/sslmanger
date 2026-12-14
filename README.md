@@ -4,7 +4,7 @@ SSLGuard is an independent SSL/TLS certificate management control center for Win
 
 ## Current release status
 
-**Release: 0.6.0 — commercial certificate management, scheduled ACME renewal, optional Nginx auto-deployment and SMTP/Webhook notifications. This is not yet the complete V1.0 product.**
+**Release target: 0.7.0 — cross-platform Server/Agent packages, signed Agent self-updates with rollback, Nginx/IIS deployment acceptance, and signed release artifacts. This release is not a V1.0 production-acceptance claim.**
 
 Implemented:
 
