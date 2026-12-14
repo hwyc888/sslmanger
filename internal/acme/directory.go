@@ -139,8 +139,8 @@ func NewDirectoryHTTPClient() *http.Client {
 		Transport: transport,
 		Timeout: 30 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if req.URL.Scheme != "https" {
-				return errors.New("ACME directory redirects must use HTTPS")
+			if req.URL.Scheme != "https" || req.URL.User != nil {
+				return errors.New("ACME directory redirects must use HTTPS without credentials")
 			}
 			if len(via) >= 5 {
 				return errors.New("too many ACME directory redirects")
