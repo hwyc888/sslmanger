@@ -174,7 +174,7 @@ func (s *Server) handleTestDNSProviderPermissions(w http.ResponseWriter, r *http
 	result, err := acme.TestDNSProvider(ctx, provider, domainName, req.DNSCredentials)
 	if err != nil {
 		message := redactSecrets(err.Error(), dnsCredentialValues(req.DNSCredentials)...)
-		if result.TXTRecordCreated && !result.TXTRecordRemoved {
+		if result.CleanupPending {
 			s.recordAudit(r, "acme.dns_provider.test", resource, "cleanup_failed")
 			writeError(w, http.StatusBadGateway, "dns_txt_cleanup_failed", message+"; remove the temporary _acme-challenge TXT record manually if it remains")
 			return
