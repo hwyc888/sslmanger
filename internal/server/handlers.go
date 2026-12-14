@@ -56,16 +56,19 @@ func (s *Server) validateDomainGroupID(w http.ResponseWriter, groupID string) bo
 func (s *Server) handleListDomainGroups(w http.ResponseWriter, r *http.Request) {
 	groups, err := s.store.ListDomainGroups()
 	if err != nil {
+		s.recordAudit(r, "domain_group.list", "domain-groups", "failed")
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
 	domains, err := s.store.ListDomains()
 	if err != nil {
+		s.recordAudit(r, "domain_group.list", "domain-groups", "failed")
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
 	domains, err = s.filterDomainsByAccessScope(r, domains)
 	if err != nil {
+		s.recordAudit(r, "domain_group.list", "domain-groups", "failed")
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
@@ -85,6 +88,7 @@ func (s *Server) handleListDomainGroups(w http.ResponseWriter, r *http.Request) 
 		}
 		visible = append(visible, item)
 	}
+	s.recordAudit(r, "domain_group.list", "domain-groups", "success")
 	writeJSON(w, http.StatusOK, map[string]any{"items": visible})
 }
 
@@ -178,14 +182,17 @@ func (s *Server) handleDeleteDomainGroup(w http.ResponseWriter, r *http.Request)
 func (s *Server) handleListDomains(w http.ResponseWriter, r *http.Request) {
 	items, err := s.store.ListDomains()
 	if err != nil {
+		s.recordAudit(r, "domain.inventory.read", "domains", "failed")
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
 	items, err = s.filterDomainsByAccessScope(r, items)
 	if err != nil {
+		s.recordAudit(r, "domain.inventory.read", "domains", "failed")
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
+	s.recordAudit(r, "domain.inventory.read", "domains", "success")
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
@@ -633,16 +640,19 @@ func (s *Server) newProbeJob(d domain.Domain, actor string) (domain.Job, error) 
 func (s *Server) handleListCertificates(w http.ResponseWriter, r *http.Request) {
 	items, err := s.store.ListCertificates()
 	if err != nil {
+		s.recordAudit(r, "certificate.discovery.inventory.read", "discovered-certificates", "failed")
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
 	domains, err := s.store.ListDomains()
 	if err != nil {
+		s.recordAudit(r, "certificate.discovery.inventory.read", "discovered-certificates", "failed")
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
 	domains, err = s.filterDomainsByAccessScope(r, domains)
 	if err != nil {
+		s.recordAudit(r, "certificate.discovery.inventory.read", "discovered-certificates", "failed")
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
@@ -650,6 +660,7 @@ func (s *Server) handleListCertificates(w http.ResponseWriter, r *http.Request) 
 	for _, item := range domains { allowed[item.ID] = true }
 	filtered := make([]domain.Certificate, 0, len(items))
 	for _, item := range items { if allowed[item.DomainID] { filtered = append(filtered, item) } }
+	s.recordAudit(r, "certificate.discovery.inventory.read", "discovered-certificates", "success")
 	writeJSON(w, http.StatusOK, map[string]any{"items": filtered})
 }
 
