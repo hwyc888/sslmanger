@@ -17,6 +17,27 @@ type ApprovalRequest = { id: string; action: string; targetId?: string; resource
 type AuditEntry = { id: string; actor: string; action: string; resource: string; result: string; createdAt: string }
 type DashboardPage = 'overview' | 'servers' | 'certificates' | 'renewal' | 'notifications' | 'notification-events' | 'approvals' | 'agents' | 'deployments' | 'access' | 'audit' | 'providers'
 
+type ACMEProvider = { code: string; name: string; product: string; directory: string; environment: 'production' | 'staging'; eab: 'none' | 'automatic' | 'server' }
+
+// Keep aligned with CA shortcodes in the pinned lego v5.3.1 dependency.
+const acmeProviders: ACMEProvider[] = [
+  { code: 'letsencrypt', name: "Let's Encrypt", product: 'DV · 生产', directory: 'https://acme-v02.api.letsencrypt.org/directory', environment: 'production', eab: 'none' },
+  { code: 'letsencrypt-staging', name: "Let's Encrypt", product: '测试环境', directory: 'https://acme-staging-v02.api.letsencrypt.org/directory', environment: 'staging', eab: 'none' },
+  { code: 'zerossl', name: 'ZeroSSL', product: 'DV · ACME', directory: 'https://acme.zerossl.com/v2/DV90', environment: 'production', eab: 'automatic' },
+  { code: 'googletrust', name: 'Google Trust Services', product: 'DV · 生产', directory: 'https://dv.acme-v02.api.pki.goog/directory', environment: 'production', eab: 'server' },
+  { code: 'googletrust-staging', name: 'Google Trust Services', product: '测试环境', directory: 'https://dv.acme-v02.test-api.pki.goog/directory', environment: 'staging', eab: 'server' },
+  { code: 'actalis', name: 'Actalis', product: 'ACME', directory: 'https://acme-api.actalis.com/acme/directory', environment: 'production', eab: 'server' },
+  { code: 'globalsign', name: 'GlobalSign', product: 'ACME', directory: 'https://emea.acme.atlas.globalsign.com/directory', environment: 'production', eab: 'server' },
+  { code: 'digicert', name: 'DigiCert', product: 'ACME Automation', directory: 'https://one.digicert.com/mpki/api/v1/acme/v2/directory', environment: 'production', eab: 'server' },
+  { code: 'sectigo', name: 'Sectigo', product: 'DV', directory: 'https://acme.sectigo.com/v2/DV', environment: 'production', eab: 'server' },
+  { code: 'sectigoov', name: 'Sectigo', product: 'OV', directory: 'https://acme.sectigo.com/v2/OV', environment: 'production', eab: 'server' },
+  { code: 'sectigoev', name: 'Sectigo', product: 'EV', directory: 'https://acme.sectigo.com/v2/EV', environment: 'production', eab: 'server' },
+  { code: 'sslcomrsa', name: 'SSL.com', product: 'DV · RSA', directory: 'https://acme.ssl.com/sslcom-dv-rsa', environment: 'production', eab: 'server' },
+  { code: 'sslcomecc', name: 'SSL.com', product: 'DV · ECC', directory: 'https://acme.ssl.com/sslcom-dv-ecc', environment: 'production', eab: 'server' },
+  { code: 'freessl', name: 'FreeSSL', product: 'DV · ACME', directory: 'https://acmepro.freessl.cn/v2/DV', environment: 'production', eab: 'server' },
+  { code: 'litessl', name: 'LiteSSL', product: 'ACME', directory: 'https://acme.litessl.com/acme/v2/directory', environment: 'production', eab: 'server' },
+  { code: 'peeringhub', name: 'PeeringHub', product: 'ACME', directory: 'https://stica.peeringhub.io/acme', environment: 'production', eab: 'server' },
+]
 const pageMeta: Record<DashboardPage, { eyebrow: string; title: string }> = {
   overview: { eyebrow: 'OVERVIEW', title: '证书管理总览' },
   servers: { eyebrow: 'SERVER MANAGEMENT', title: '服务器与域名管理' },
