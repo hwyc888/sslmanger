@@ -20,7 +20,7 @@ Implemented:
 - The first Windows IIS deployment flow updates an existing HTTPS binding on a named IIS site; pre-create the matching host-header/port binding and run the Windows Agent service as LocalSystem. See `docs/IIS_DEPLOYMENT.md`.
 - AES-256-GCM vault for ACME account keys, certificate private keys and DNS credentials. The vault key is stored separately as `vault.key` with restricted file permissions.
 - ACME certificate issuance through lego/v5, including Let's Encrypt, Let's Encrypt staging, ZeroSSL (email-based EAB), and other CA directory codes exposed by lego. CAs that require EAB need their account credentials. The provider center lists all 16 CA shortcodes exposed by the pinned lego v5.3.1 dependency and distinguishes production/staging directories; per-provider production account acceptance is not implied. Bootstrap Admins can also add reusable custom ACME providers by name and HTTPS Directory URL, test directory metadata/EAB requirements, and select the provider for issuance. Custom directories are persisted in SQLite; issued certificates retain their original Directory URL for renewal. DNS-01 challenge automation supports Cloudflare, AliDNS, Tencent Cloud DNSPod, AWS Route 53, and DigitalOcean.
-- HTTP-01 standalone challenge and DNS-01 Cloudflare provider.
+- Bootstrap Admins can test DNS provider credentials and TXT create/delete permissions using a temporary ACME challenge record; test credentials are not persisted, and cleanup failures identify the record owner for manual removal.
 - PEM/CRT/KEY and PFX/P12 certificate import with domain, validity and certificate/private-key matching checks; optional issuer-chain parsing.
 - Managed certificate version snapshots on replacement and ACME renewal, with an authenticated history endpoint and UI.
 - Dashboard expiry warnings for managed certificates within 30 days of expiration.
@@ -34,7 +34,7 @@ Implemented:
 Not yet implemented or not yet production-verified:
 
 - Commercial CA vendor-specific API purchase/renewal adapters; manually purchased commercial certificates remain manually renewed and re-imported.
-- DNS providers beyond Cloudflare.
+- Live DNS-01 acceptance against an operator-owned zone for each supported provider remains pending.
 - Production-host acceptance for Windows IIS remains pending; hosted CI already exercises real Windows Server/IIS PFX import, SNI binding, TLS fingerprint verification, and rollback.
 - Apache/Caddy deployment and broader Nginx configuration automation; Nginx virtual-host configuration is still prepared manually.
 - Sensitive administrative reads of access-token inventory, approval queue, audit logs, SMTP/Webhook settings/events, Agent inventory, task/deployment history, renewal policies, and managed-certificate inventory/details/version history are audited; broader read-only and background audit policy remains part of V1.0 hardening.
@@ -71,11 +71,13 @@ The default listener binds to loopback only. For a remote control center:
 - The ACME validation path must be reachable on TCP port 80. A custom `--http-01-port` only changes the local listener; it does not change the CA's required public port. Configure the network/proxy accordingly.
 - Wildcard certificates cannot use HTTP-01.
 
-### DNS-01 (Cloudflare)
+### DNS-01 (supported providers)
 
-- Select DNS-01 and provide a Cloudflare API Token with the minimum required `Zone:Read` and `DNS:Edit` permissions.
-- Wildcard certificates require DNS-01.
-- The token is encrypted in the SSLGuard vault and is not returned by the API.
+- DNS-01 automation supports Cloudflare, Alibaba Cloud DNS (AliDNS), Tencent Cloud DNSPod, AWS Route 53, and DigitalOcean. See [CA and DNS provider matrix](docs/CA_PROVIDER_MATRIX.md) for the credential fields.
+- A Bootstrap Admin can test DNS credentials and TXT create/delete permissions against a fully qualified domain in a zone they control. The test writes a temporary random TXT record at `_acme-challenge.<domain>` and immediately attempts cleanup; if cleanup fails, remove the exact record owner shown by SSLGuard before proceeding.
+- Permission-test credentials are sent only with that request and are not persisted. Credentials submitted for actual issuance are encrypted in the Vault and reused for renewal.
+- For Cloudflare, scope `Zone:Read` and `DNS:Edit` to the target zone. For every provider, use a dedicated credential with only the zone/record permissions needed; do not use root or account-owner credentials.
+- Wildcard certificates require DNS-01. A successful permission test verifies the DNS API write/cleanup path, not public DNS propagation or a successful ACME challenge.
 
 ### Supported CA directory codes
 
@@ -86,13 +88,12 @@ The UI currently exposes Let's Encrypt, Let's Encrypt staging, ZeroSSL, Google T
 All management endpoints require `Authorization: Bearer <token>`. Bootstrap Admin has full access; Operator can perform routine operations and read notification settings/delivery events; Viewer has read-only access to non-sensitive metadata. Access-token administration, audit-log reads and private-key ZIP export are Bootstrap-Admin-only. `GET /api/v1/session` returns the authenticated identity and role.
 
 - `POST /api/v1/acme/issue` — create an asynchronous ACME issuance job.
+- `POST /api/v1/acme/dns-providers/test` — Bootstrap-Admin-only DNS permission probe; creates and removes a temporary TXT record and never persists the submitted test credentials.
 - `GET /api/v1/managed-certificates` — list managed certificate metadata.
 - `GET /api/v1/managed-certificates/{id}` — read managed certificate metadata.
 - `POST /api/v1/managed-certificates/{id}/renew` — manually trigger renewal.
 - `POST /api/v1/managed-certificates/import` — import PEM certificate/private key or PFX/P12; optional `replaceId` replaces the same managed domain asset and archives the previous version.
 - `GET /api/v1/managed-certificates/{id}/versions` — list archived certificate-version metadata.
-- `GET /api/v1/renewal-policies` and `PUT /api/v1/managed-certificates/{id}/renewal-policy` — view and configure opt-in ACME renewal and optional Nginx auto-deployment.
-- `GET/PUT /api/v1/notifications/settings`, `POST /api/v1/notifications/test` and `GET /api/v1/notifications/events` — configure and inspect SMTP/Webhook delivery.
 - `GET /api/v1/renewal-policies` and `PUT /api/v1/managed-certificates/{id}/renewal-policy` — view and configure opt-in ACME renewal and optional Nginx auto-deployment.
 - `GET/PUT /api/v1/notifications/settings`, `POST /api/v1/notifications/test` and `GET /api/v1/notifications/events` — configure and inspect SMTP/Webhook delivery.
 - `GET /api/v1/managed-certificates/{id}/download` — download a ZIP containing `fullchain.pem` and `privkey.pem`.
@@ -119,7 +120,7 @@ Example issuance request:
 }
 ```
 
-For Cloudflare DNS-01, add `"dnsProvider":"cloudflare"` and `"dnsApiToken":"<token>"`. Never put real credentials in source control, screenshots or support logs.
+For Cloudflare DNS-01 API clients, add `"dnsProvider":"cloudflare"` and `"dnsCredentials":{"apiToken":"<token>"}`. The legacy `"dnsApiToken"` field remains supported for older clients. Never put real credentials in source control, screenshots or support logs.
 
 See [Automation and notifications](docs/AUTOMATION_AND_NOTIFICATIONS.md) for renewal scheduling, retry behavior, SMTP and Webhook configuration.
 
