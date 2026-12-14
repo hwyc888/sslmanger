@@ -27,7 +27,11 @@ func (s *Server) handleIssueACME(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	if s.submitApproval(w, r, "acme.issue", "", "ACME issuance", "Request ACME issuance for "+strings.Join(req.Domains, ", ")+ " via "+req.CA, req) { return }
+	providerName := req.CA
+	if req.CAName != "" {
+		providerName = req.CAName
+	}
+	if s.submitApproval(w, r, "acme.issue", "", "ACME issuance", "Request ACME issuance for "+strings.Join(req.Domains, ", ")+ " via "+providerName, req) { return }
 	job, err := s.newAsyncJob("acme_issue")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "job_error", err.Error())
