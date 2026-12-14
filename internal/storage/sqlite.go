@@ -42,8 +42,13 @@ func (s *Store) Close() error { return s.db.Close() }
 
 func migrate(db *sql.DB) error {
 	_, err := db.Exec(`
+CREATE TABLE IF NOT EXISTS domain_groups (
+ id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+ description TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS domains (
  id TEXT PRIMARY KEY, hostname TEXT NOT NULL, port INTEGER NOT NULL, sni TEXT NOT NULL,
+ group_id TEXT NOT NULL DEFAULT '',
  status TEXT NOT NULL DEFAULT 'pending', last_probe_at TEXT, last_error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
  UNIQUE(hostname, port, sni)
 );
@@ -227,10 +232,47 @@ CREATE INDEX IF NOT EXISTS idx_notification_events_pending ON notification_event
 	if err != nil {
 		return err
 	}
+	if err := migrateDomainGroups(db); err != nil {
+		return err
+	}
 	if err := migrateAccessTokenScopeTypes(db); err != nil {
 		return err
 	}
 	return migrateAgentTaskSignatures(db)
+}
+
+func migrateDomainGroups(db *sql.DB) error {
+	rows, err := db.Query("PRAGMA table_info(domains)")
+	if err != nil {
+		return err
+	}
+	hasGroupID := false
+	for rows.Next() {
+		var cid, notNull, primaryKey int
+		var name, columnType string
+		var defaultValue sql.NullString
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
+			rows.Close()
+			return err
+		}
+		if name == "group_id" {
+			hasGroupID = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if !hasGroupID {
+		if _, err := db.Exec("ALTER TABLE domains ADD COLUMN group_id TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+	}
+	_, err = db.Exec("CREATE INDEX IF NOT EXISTS idx_domains_group ON domains(group_id)")
+	return err
 }
 
 func migrateAgentTaskSignatures(db *sql.DB) error {
@@ -301,12 +343,132 @@ func migrateAccessTokenScopeTypes(db *sql.DB) error {
 }
 
 func (s *Store) CreateDomain(d domain.Domain) error {
-	_, err := s.db.Exec(`INSERT INTO domains(id,hostname,port,sni,status,created_at) VALUES(?,?,?,?,?,?)`,
-		d.ID, d.Hostname, d.Port, d.SNI, "pending", d.CreatedAt.UTC().Format(time.RFC3339Nano))
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if d.GroupID != "" {
+		var groupID string
+		if err = tx.QueryRow("SELECT id FROM domain_groups WHERE id=?", d.GroupID).Scan(&groupID); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`INSERT INTO domains(id,hostname,port,sni,group_id,status,created_at) VALUES(?,?,?,?,?,?,?)`,
+		d.ID, d.Hostname, d.Port, d.SNI, d.GroupID, "pending", d.CreatedAt.UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return fmt.Errorf("create domain: %w", err)
 	}
+	return tx.Commit()
+}
+
+func (s *Store) CreateDomainGroup(group domain.DomainGroup) error {
+	now := group.CreatedAt.UTC().Format(time.RFC3339Nano)
+	updated := group.UpdatedAt
+	if updated.IsZero() {
+		updated = group.CreatedAt
+	}
+	_, err := s.db.Exec(`INSERT INTO domain_groups(id,name,description,created_at,updated_at) VALUES(?,?,?,?,?)`,
+		group.ID, group.Name, group.Description, now, updated.UTC().Format(time.RFC3339Nano))
+	return err
+}
+
+func (s *Store) ListDomainGroups() ([]domain.DomainGroup, error) {
+	rows, err := s.db.Query(`SELECT id,name,description,created_at,updated_at FROM domain_groups ORDER BY name COLLATE NOCASE`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]domain.DomainGroup, 0)
+	for rows.Next() {
+		var item domain.DomainGroup
+		var created, updated string
+		if err := rows.Scan(&item.ID, &item.Name, &item.Description, &created, &updated); err != nil {
+			return nil, err
+		}
+		item.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+		item.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) GetDomainGroup(id string) (domain.DomainGroup, error) {
+	var item domain.DomainGroup
+	var created, updated string
+	err := s.db.QueryRow(`SELECT id,name,description,created_at,updated_at FROM domain_groups WHERE id=?`, id).
+		Scan(&item.ID, &item.Name, &item.Description, &created, &updated)
+	if err != nil {
+		return item, err
+	}
+	item.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+	item.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
+	return item, nil
+}
+
+func (s *Store) UpdateDomainGroup(group domain.DomainGroup) error {
+	result, err := s.db.Exec(`UPDATE domain_groups SET name=?,description=?,updated_at=? WHERE id=?`,
+		group.Name, group.Description, group.UpdatedAt.UTC().Format(time.RFC3339Nano), group.ID)
+	if err != nil {
+		return err
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return sql.ErrNoRows
+	}
 	return nil
+}
+
+func (s *Store) DeleteDomainGroup(id string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("UPDATE domains SET group_id='' WHERE group_id=?", id); err != nil {
+		return err
+	}
+	result, err := tx.Exec("DELETE FROM domain_groups WHERE id=?", id)
+	if err != nil {
+		return err
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return sql.ErrNoRows
+	}
+	return tx.Commit()
+}
+
+func (s *Store) SetDomainGroup(domainID, groupID string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if groupID != "" {
+		var found string
+		if err = tx.QueryRow("SELECT id FROM domain_groups WHERE id=?", groupID).Scan(&found); err != nil {
+			return err
+		}
+	}
+	result, err := tx.Exec("UPDATE domains SET group_id=? WHERE id=?", groupID, domainID)
+	if err != nil {
+		return err
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return sql.ErrNoRows
+	}
+	return tx.Commit()
 }
 
 func (s *Store) CreateDomainsAndJobs(domains []domain.Domain, jobs []domain.Job) error {
@@ -323,8 +485,14 @@ func (s *Store) CreateDomainsAndJobs(domains []domain.Domain, jobs []domain.Job)
 		if item.ID == "" || jobs[index].DomainID != item.ID {
 			return fmt.Errorf("domain and probe job IDs do not match")
 		}
-		_, err = tx.Exec(`INSERT INTO domains(id,hostname,port,sni,status,created_at) VALUES(?,?,?,?,?,?)`,
-			item.ID, item.Hostname, item.Port, item.SNI, "pending", item.CreatedAt.UTC().Format(time.RFC3339Nano))
+		if item.GroupID != "" {
+			var groupID string
+			if err = tx.QueryRow("SELECT id FROM domain_groups WHERE id=?", item.GroupID).Scan(&groupID); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(`INSERT INTO domains(id,hostname,port,sni,group_id,status,created_at) VALUES(?,?,?,?,?,?,?)`,
+			item.ID, item.Hostname, item.Port, item.SNI, item.GroupID, "pending", item.CreatedAt.UTC().Format(time.RFC3339Nano))
 		if err != nil {
 			return fmt.Errorf("create imported domain: %w", err)
 		}
@@ -336,7 +504,7 @@ func (s *Store) CreateDomainsAndJobs(domains []domain.Domain, jobs []domain.Job)
 }
 
 func (s *Store) ListDomains() ([]domain.Domain, error) {
-	rows, err := s.db.Query(`SELECT id,hostname,port,sni,status,last_probe_at,last_error,created_at FROM domains ORDER BY created_at DESC`)
+	rows, err := s.db.Query(`SELECT id,hostname,port,sni,group_id,status,last_probe_at,last_error,created_at FROM domains ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -346,7 +514,7 @@ func (s *Store) ListDomains() ([]domain.Domain, error) {
 		var d domain.Domain
 		var probe sql.NullString
 		var created string
-		if err := rows.Scan(&d.ID, &d.Hostname, &d.Port, &d.SNI, &d.Status, &probe, &d.LastError, &created); err != nil {
+		if err := rows.Scan(&d.ID, &d.Hostname, &d.Port, &d.SNI, &d.GroupID, &d.Status, &probe, &d.LastError, &created); err != nil {
 			return nil, err
 		}
 		d.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
@@ -363,8 +531,8 @@ func (s *Store) GetDomain(id string) (domain.Domain, error) {
 	var d domain.Domain
 	var probe sql.NullString
 	var created string
-	err := s.db.QueryRow(`SELECT id,hostname,port,sni,status,last_probe_at,last_error,created_at FROM domains WHERE id=?`, id).
-		Scan(&d.ID, &d.Hostname, &d.Port, &d.SNI, &d.Status, &probe, &d.LastError, &created)
+	err := s.db.QueryRow(`SELECT id,hostname,port,sni,group_id,status,last_probe_at,last_error,created_at FROM domains WHERE id=?`, id).
+		Scan(&d.ID, &d.Hostname, &d.Port, &d.SNI, &d.GroupID, &d.Status, &probe, &d.LastError, &created)
 	if err != nil {
 		return d, err
 	}
@@ -377,9 +545,20 @@ func (s *Store) GetDomain(id string) (domain.Domain, error) {
 }
 
 func (s *Store) UpdateDomain(d domain.Domain) error {
-	result, err := s.db.Exec(`UPDATE domains
-		SET hostname=?,port=?,sni=?,status='pending',last_probe_at=NULL,last_error=''
-		WHERE id=?`, d.Hostname, d.Port, d.SNI, d.ID)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if d.GroupID != "" {
+		var groupID string
+		if err = tx.QueryRow("SELECT id FROM domain_groups WHERE id=?", d.GroupID).Scan(&groupID); err != nil {
+			return err
+		}
+	}
+	result, err := tx.Exec(`UPDATE domains
+		SET hostname=?,port=?,sni=?,group_id=?,status='pending',last_probe_at=NULL,last_error=''
+		WHERE id=?`, d.Hostname, d.Port, d.SNI, d.GroupID, d.ID)
 	if err != nil {
 		return fmt.Errorf("update domain: %w", err)
 	}
@@ -390,7 +569,7 @@ func (s *Store) UpdateDomain(d domain.Domain) error {
 	if rows == 0 {
 		return sql.ErrNoRows
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (s *Store) DeleteDomain(id string) error {
@@ -446,9 +625,15 @@ func (s *Store) UpdateDomainsAndCreateJobs(items []domain.Domain, jobs []domain.
 		if item.ID == "" || jobs[i].DomainID != item.ID {
 			return fmt.Errorf("domain and probe job IDs do not match")
 		}
+		if item.GroupID != "" {
+			var groupID string
+			if err = tx.QueryRow("SELECT id FROM domain_groups WHERE id=?", item.GroupID).Scan(&groupID); err != nil {
+				return err
+			}
+		}
 		result, execErr := tx.Exec(`UPDATE domains
-			SET hostname=?,port=?,sni=?,status='pending',last_probe_at=NULL,last_error=''
-			WHERE id=?`, item.Hostname, item.Port, item.SNI, item.ID)
+			SET hostname=?,port=?,sni=?,group_id=?,status='pending',last_probe_at=NULL,last_error=''
+			WHERE id=?`, item.Hostname, item.Port, item.SNI, item.GroupID, item.ID)
 		if execErr != nil {
 			return fmt.Errorf("update domain: %w", execErr)
 		}

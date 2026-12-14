@@ -371,11 +371,11 @@ func importCell(row []string, column int) string {
 	return strings.TrimSpace(row[column])
 }
 
-func (s *Server) readDomainImportUpload(w http.ResponseWriter, r *http.Request) (string, []byte, bool) {
+func (s *Server) readDomainImportUpload(w http.ResponseWriter, r *http.Request) (string, string, []byte, bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxDomainImportFileSize+(1<<20))
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_import", "上传表单无效或文件超过大小限制")
-		return "", nil, false
+		return "", "", nil, false
 	}
 	if r.MultipartForm != nil {
 		defer r.MultipartForm.RemoveAll()
@@ -383,22 +383,27 @@ func (s *Server) readDomainImportUpload(w http.ResponseWriter, r *http.Request) 
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_import", "请选择要导入的 CSV 或 XLSX 文件")
-		return "", nil, false
+		return "", "", nil, false
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, maxDomainImportFileSize+1))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_import", "读取导入文件失败")
-		return "", nil, false
+		return "", "", nil, false
 	}
 	if len(data) > maxDomainImportFileSize {
 		writeError(w, http.StatusBadRequest, "invalid_import", "导入文件不能超过 5 MiB")
-		return "", nil, false
+		return "", "", nil, false
 	}
-	return header.Filename, data, true
+	return header.Filename, strings.TrimSpace(r.FormValue("groupId")), data, true
 }
 
-func (s *Server) previewDomainImport(records []domainImportRecord) (domainImportPreview, error) {
+func (s *Server) previewDomainImport(records []domainImportRecord, groupID string) (domainImportPreview, error) {
+	if groupID != "" {
+		if _, err := s.store.GetDomainGroup(groupID); err != nil {
+			return domainImportPreview{}, fmt.Errorf("目标域名分组不存在")
+		}
+	}
 	domains, err := s.store.ListDomains()
 	if err != nil {
 		return domainImportPreview{}, err
@@ -475,8 +480,11 @@ func (s *Server) handlePreviewDomainImport(w http.ResponseWriter, r *http.Reques
 	if !s.requireGlobalResourceScope(w, r) {
 		return
 	}
-	filename, data, ok := s.readDomainImportUpload(w, r)
+	filename, groupID, data, ok := s.readDomainImportUpload(w, r)
 	if !ok {
+		return
+	}
+	if !s.validateDomainGroupID(w, groupID) {
 		return
 	}
 	records, err := parseDomainImport(filename, data)
@@ -484,7 +492,7 @@ func (s *Server) handlePreviewDomainImport(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "invalid_import", err.Error())
 		return
 	}
-	preview, err := s.previewDomainImport(records)
+	preview, err := s.previewDomainImport(records, groupID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
@@ -496,8 +504,11 @@ func (s *Server) handleCommitDomainImport(w http.ResponseWriter, r *http.Request
 	if !s.requireGlobalResourceScope(w, r) {
 		return
 	}
-	filename, data, ok := s.readDomainImportUpload(w, r)
+	filename, groupID, data, ok := s.readDomainImportUpload(w, r)
 	if !ok {
+		return
+	}
+	if !s.validateDomainGroupID(w, groupID) {
 		return
 	}
 	records, err := parseDomainImport(filename, data)
@@ -505,7 +516,7 @@ func (s *Server) handleCommitDomainImport(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "invalid_import", err.Error())
 		return
 	}
-	preview, err := s.previewDomainImport(records)
+	preview, err := s.previewDomainImport(records, groupID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
@@ -526,7 +537,7 @@ func (s *Server) handleCommitDomainImport(w http.ResponseWriter, r *http.Request
 			return
 		}
 		domains = append(domains, domain.Domain{
-			ID: id, Hostname: item.Hostname, Port: item.Port, SNI: item.SNI,
+			ID: id, Hostname: item.Hostname, Port: item.Port, SNI: item.SNI, GroupID: groupID,
 			Status: "pending", CreatedAt: time.Now().UTC(),
 		})
 	}

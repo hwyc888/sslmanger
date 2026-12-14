@@ -387,3 +387,125 @@ func TestStoreCreateDomainsAndJobsIsAtomic(t *testing.T) {
 		}
 	}
 }
+
+
+func TestStoreDomainGroupCRUDAndDomainAssignment(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "domain-groups.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	now := time.Now().UTC()
+	group := domain.DomainGroup{
+		ID: "production", Name: "Production", Description: "Production domains",
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := store.CreateDomainGroup(group); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.GetDomainGroup(group.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateDomain(domain.Domain{
+		ID: "grouped-domain", Hostname: "prod.example.com", Port: 443, SNI: "prod.example.com",
+		GroupID: group.ID, CreatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := store.GetDomain("grouped-domain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.GroupID != group.ID {
+		t.Fatalf("domain group ID=%q, want %q", stored.GroupID, group.ID)
+	}
+
+	groups, err := store.ListDomainGroups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 1 || groups[0].Name != group.Name {
+		t.Fatalf("unexpected domain groups: %#v", groups)
+	}
+	group.Name, group.Description, group.UpdatedAt = "Production Sites", "Customer-facing services", now.Add(time.Minute)
+	if err := store.UpdateDomainGroup(group); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := store.GetDomainGroup(group.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Name != group.Name || updated.Description != group.Description {
+		t.Fatalf("domain group was not updated: %#v", updated)
+	}
+
+	if err := store.SetDomainGroup("grouped-domain", ""); err != nil {
+		t.Fatal(err)
+	}
+	stored, err = store.GetDomain("grouped-domain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.GroupID != "" {
+		t.Fatalf("domain should be ungrouped, got group ID %q", stored.GroupID)
+	}
+	if err := store.SetDomainGroup("grouped-domain", group.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteDomainGroup(group.ID); err != nil {
+		t.Fatal(err)
+	}
+	stored, err = store.GetDomain("grouped-domain")
+	if err != nil {
+		t.Fatalf("deleting a group must retain its domains: %v", err)
+	}
+	if stored.GroupID != "" {
+		t.Fatalf("deleting a group should leave its domains ungrouped, got %q", stored.GroupID)
+	}
+	if _, err := store.GetDomainGroup(group.ID); err != sql.ErrNoRows {
+		t.Fatalf("deleted group lookup error=%v, want sql.ErrNoRows", err)
+	}
+	if err := store.DeleteDomainGroup(group.ID); err != sql.ErrNoRows {
+		t.Fatalf("delete missing group error=%v, want sql.ErrNoRows", err)
+	}
+}
+
+func TestOpenMigratesLegacyDomainsToUngrouped(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy-domains.db")
+	legacy, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = legacy.Exec(`CREATE TABLE domains (
+		id TEXT PRIMARY KEY, hostname TEXT NOT NULL, port INTEGER NOT NULL, sni TEXT NOT NULL,
+		status TEXT NOT NULL DEFAULT 'pending', last_probe_at TEXT, last_error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+		UNIQUE(hostname, port, sni)
+	)`)
+	if err != nil {
+		legacy.Close()
+		t.Fatal(err)
+	}
+	created := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err = legacy.Exec("INSERT INTO domains(id,hostname,port,sni,status,created_at) VALUES(?,?,?,?,?,?)",
+		"legacy-domain", "legacy.example.com", 443, "legacy.example.com", "active", created); err != nil {
+		legacy.Close()
+		t.Fatal(err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	item, err := store.GetDomain("legacy-domain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.GroupID != "" || item.Hostname != "legacy.example.com" || item.Status != "active" {
+		t.Fatalf("legacy domain was not preserved as ungrouped: %#v", item)
+	}
+}

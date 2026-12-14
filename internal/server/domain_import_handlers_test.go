@@ -156,9 +156,18 @@ func TestDomainImportCommitCreatesDomainsAndProbeJobs(t *testing.T) {
 }
 
 func domainImportMultipartRequest(t *testing.T, handler http.Handler, method, path, token, filename, content string) *httptest.ResponseRecorder {
+	return domainImportMultipartRequestWithGroup(t, handler, method, path, token, "", filename, content)
+}
+
+func domainImportMultipartRequestWithGroup(t *testing.T, handler http.Handler, method, path, token, groupID, filename, content string) *httptest.ResponseRecorder {
 	t.Helper()
 	var body strings.Builder
 	writer := multipart.NewWriter(&body)
+	if groupID != "" {
+		if err := writer.WriteField("groupId", groupID); err != nil {
+			t.Fatal(err)
+		}
+	}
 	file, err := writer.CreateFormFile("file", filename)
 	if err != nil {
 		t.Fatal(err)
@@ -175,4 +184,50 @@ func domainImportMultipartRequest(t *testing.T, handler http.Handler, method, pa
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	return response
+}
+
+
+func TestDomainImportAssignsDomainsToSelectedGroup(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "domain-import-group.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Now().UTC()
+	if err := store.CreateDomainGroup(domain.DomainGroup{
+		ID: "import-group", Name: "Imported domains", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ca, err := security.EnsureAuthority(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := New(store, "bootstrap-import-secret", "enrollment-secret", filepath.Join(dir, "enrollment.token"), ca, false, "test")
+	csvData := "hostname,port,sni\n127.0.0.1,1,\n"
+
+	invalidGroup := domainImportMultipartRequestWithGroup(t, app.Handler(), "POST", "/api/v1/domains/import/preview",
+		"bootstrap-import-secret", "missing-group", "domains.csv", csvData)
+	if invalidGroup.Code != http.StatusBadRequest {
+		t.Fatalf("missing import group preview status=%d body=%s, want %d", invalidGroup.Code, invalidGroup.Body.String(), http.StatusBadRequest)
+	}
+
+	preview := domainImportMultipartRequestWithGroup(t, app.Handler(), "POST", "/api/v1/domains/import/preview",
+		"bootstrap-import-secret", "import-group", "domains.csv", csvData)
+	if preview.Code != http.StatusOK {
+		t.Fatalf("group import preview status=%d body=%s, want %d", preview.Code, preview.Body.String(), http.StatusOK)
+	}
+	committed := domainImportMultipartRequestWithGroup(t, app.Handler(), "POST", "/api/v1/domains/import",
+		"bootstrap-import-secret", "import-group", "domains.csv", csvData)
+	if committed.Code != http.StatusAccepted {
+		t.Fatalf("group import commit status=%d body=%s, want %d", committed.Code, committed.Body.String(), http.StatusAccepted)
+	}
+	domains, err := store.ListDomains()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(domains) != 1 || domains[0].GroupID != "import-group" {
+		t.Fatalf("imported domain was not assigned to the selected group: %#v", domains)
+	}
 }

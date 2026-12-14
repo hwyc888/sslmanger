@@ -10,10 +10,20 @@ type Domain struct {
 	Hostname    string     `json:"hostname"`
 	Port        int        `json:"port"`
 	SNI         string     `json:"sni"`
+	GroupID     string     `json:"groupId"`
 	Status      string     `json:"status"`
 	LastProbeAt *time.Time `json:"lastProbeAt,omitempty"`
 	LastError   string     `json:"lastError,omitempty"`
 	CreatedAt   time.Time  `json:"createdAt"`
+}
+
+type DomainGroup struct {
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	DomainCount int       `json:"domainCount"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
 type Certificate struct {

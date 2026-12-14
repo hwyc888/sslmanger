@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 
-type Domain = { id: string; hostname: string; port: number; sni: string; status: string; lastProbeAt?: string; lastError?: string }
-type DomainBatchEditDraft = { id: string; hostname: string; port: string; sni: string }
+type Domain = { id: string; hostname: string; port: number; sni: string; groupId: string; status: string; lastProbeAt?: string; lastError?: string }
+type DomainGroup = { id: string; name: string; description: string; domainCount: number; createdAt: string; updatedAt: string }
+type DomainBatchEditDraft = { id: string; hostname: string; port: string; sni: string; groupId: string }
 type DomainImportPreviewItem = { row: number; hostname: string; port: number; sni: string; valid: boolean; duplicate: boolean; error?: string }
 type DomainImportPreview = { items: DomainImportPreviewItem[]; validCount: number; errorCount: number }
 type Certificate = { id: string; domainId: string; hostname: string; issuer: string; subject: string; fingerprintSha256: string; dnsNames: string[]; notBefore: string; notAfter: string; chainValid: boolean; chainError?: string }
@@ -14,7 +15,7 @@ type DeploymentTarget = { kind: 'nginx' | 'iis'; agentId: string; siteName: stri
 type RenewalPolicy = { certificateId: string; enabled: boolean; renewBeforeDays: number; autoDeploy: boolean; deploymentTargets?: DeploymentTarget[]; agentId?: string; serverName?: string; verifyAddress?: string; verifyPort?: number; consecutiveFailures: number; nextAttemptAt?: string; lastAttemptAt?: string; lastSuccessAt?: string; lastError?: string }
 type NotificationSettings = { enabled: boolean; smtpHost: string; smtpPort: number; smtpUsername: string; smtpFrom: string; smtpRecipients: string[]; smtpPasswordConfigured: boolean; webhookUrl: string; webhookTokenConfigured: boolean; updatedAt: string }
 type NotificationEvent = { id: string; certificateId: string; eventType: string; status: string; attempts: number; createdAt: string; sentAt?: string; lastError?: string }
-type AccessSession = { id: string; name: string; role: 'admin' | 'operator' | 'viewer' }
+type AccessSession = { id: string; name: string; role: 'admin' | 'operator' | 'viewer'; scoped?: boolean }
 type AccessToken = { id: string; name: string; role: 'operator' | 'viewer'; agentIds?: string[]; certificateIds?: string[]; domainIds?: string[]; scoped?: boolean; createdAt: string; expiresAt?: string; lastUsedAt?: string; revokedAt?: string }
 type ApprovalRequest = { id: string; action: string; targetId?: string; resource: string; summary: string; requesterId: string; requesterName: string; status: 'pending' | 'processing' | 'approved' | 'rejected' | 'expired' | 'failed'; createdAt: string; expiresAt: string; reviewedBy?: string; reviewedAt?: string; reviewComment?: string; resultId?: string; error?: string }
 type AuditEntry = { id: string; actor: string; action: string; resource: string; result: string; createdAt: string }
@@ -117,6 +118,7 @@ export default function App() {
   const [accessTokenSaving, setAccessTokenSaving] = useState(false)
   const [createdAccessToken, setCreatedAccessToken] = useState('')
   const [domains, setDomains] = useState<Domain[]>([])
+  const [domainGroups, setDomainGroups] = useState<DomainGroup[]>([])
   const [certificates, setCertificates] = useState<Certificate[]>([])
   const [managedCertificates, setManagedCertificates] = useState<ManagedCertificate[]>([])
   const [customProviders, setCustomProviders] = useState<CustomACMEProvider[]>([])
@@ -154,6 +156,15 @@ export default function App() {
   const [domainImportPreview, setDomainImportPreview] = useState<DomainImportPreview | null>(null)
   const [domainImportBusy, setDomainImportBusy] = useState(false)
   const [domainImportInputKey, setDomainImportInputKey] = useState(0)
+  const [domainGroupID, setDomainGroupID] = useState('')
+  const [domainGroupName, setDomainGroupName] = useState('')
+  const [domainGroupDescription, setDomainGroupDescription] = useState('')
+  const [editingDomainGroupId, setEditingDomainGroupId] = useState('')
+  const [domainGroupSaving, setDomainGroupSaving] = useState(false)
+  const [domainGroupBusyId, setDomainGroupBusyId] = useState('')
+  const [selectedDomainGroupFilter, setSelectedDomainGroupFilter] = useState('all')
+  const [selectedDomainStatusFilter, setSelectedDomainStatusFilter] = useState('all')
+  const [domainImportGroupID, setDomainImportGroupID] = useState('')
   const [acmeDomains, setAcmeDomains] = useState('')
   const [acmeEmail, setAcmeEmail] = useState('')
   const [acmeCA, setAcmeCA] = useState('letsencrypt')
@@ -215,7 +226,7 @@ export default function App() {
     try {
       const identity = await api<AccessSession>('/api/v1/session')
       setSession(identity)
-      const [d, c, m, a, t, p, deployments, approvalResult, providerResult] = await Promise.all([
+      const [d, c, m, a, t, p, deployments, approvalResult, providerResult, domainGroupResult] = await Promise.all([
         api<{ items: Domain[] }>('/api/v1/domains'),
         api<{ items: Certificate[] }>('/api/v1/certificates'),
         api<{ items: ManagedCertificate[] }>('/api/v1/managed-certificates'),
@@ -225,8 +236,9 @@ export default function App() {
         api<{ items: DeploymentTask[] }>('/api/v1/deployments?limit=100'),
         api<{ items: ApprovalRequest[] }>('/api/v1/approvals'),
         api<{ items: CustomACMEProvider[] }>('/api/v1/acme/providers'),
+        api<{ items: DomainGroup[] }>('/api/v1/domain-groups'),
       ])
-      setDomains(d.items); setCertificates(c.items); setManagedCertificates(m.items); setAgents(a.items); setAgentTasks(t.items); setDeploymentTasks(deployments.items)
+      setDomains(d.items); setDomainGroups(domainGroupResult.items); setCertificates(c.items); setManagedCertificates(m.items); setAgents(a.items); setAgentTasks(t.items); setDeploymentTasks(deployments.items)
       setRenewalPolicies(p.items); setApprovals(approvalResult.items); setCustomProviders(providerResult.items)
       if (identity.role === 'viewer') {
         setNotificationSettings(null); setNotificationEvents([])
@@ -284,6 +296,17 @@ export default function App() {
     for (const cert of certificates) if (!map.has(cert.domainId)) map.set(cert.domainId, cert)
     return map
   }, [certificates])
+  const filteredDomains = useMemo(() => domains.filter(item => {
+    const groupMatches = selectedDomainGroupFilter === 'all'
+      || (selectedDomainGroupFilter === '__ungrouped__' ? !item.groupId : item.groupId === selectedDomainGroupFilter)
+    const statusMatches = selectedDomainStatusFilter === 'all' || item.status === selectedDomainStatusFilter
+    return groupMatches && statusMatches
+  }), [domains, selectedDomainGroupFilter, selectedDomainStatusFilter])
+  const domainGroupNames = useMemo(() => new Map(domainGroups.map(group => [group.id, group.name])), [domainGroups])
+  useEffect(() => {
+    const visibleIDs = new Set(filteredDomains.map(item => item.id))
+    setSelectedDomainIds(current => current.filter(id => visibleIDs.has(id)))
+  }, [filteredDomains])
   const expiryDates = [...certificates.map(c => c.notAfter), ...managedCertificates.map(c => c.notAfter)]
   const expiring = expiryDates.filter(d => daysLeft(d) <= 30).length
   const expired = expiryDates.filter(d => daysLeft(d) <= 0).length
@@ -293,6 +316,7 @@ export default function App() {
     .sort((a, b) => a.days - b.days)
   const isAdmin = session?.role === 'admin'
   const canOperate = isAdmin || session?.role === 'operator'
+  const canManageGroups = canOperate && !session?.scoped
   function approvalNotice(result: { approval?: ApprovalRequest }) {
     if (!result.approval) return false
     setNotice('操作已提交审批（' + result.approval.id + '），等待 Bootstrap Admin 审批。')
@@ -440,9 +464,9 @@ export default function App() {
       const path = editing ? '/api/v1/domains/' + encodeURIComponent(editingDomainId) : '/api/v1/domains'
       const result = await api<{ jobId: string }>(path, {
         method: editing ? 'PUT' : 'POST',
-        body: JSON.stringify({ hostname: hostname.trim(), port: Number(port), ...(editing ? { sni: domainSNI.trim() } : {}) }),
+        body: JSON.stringify({ hostname: hostname.trim(), port: Number(port), sni: domainSNI.trim(), groupId: domainGroupID }),
       })
-      setHostname(''); setPort('443'); setDomainSNI(''); setEditingDomainId('')
+      setHostname(''); setPort('443'); setDomainSNI(''); setDomainGroupID(''); setEditingDomainId('')
       setNotice(editing ? '域名配置已更新，巡检任务 ' + result.jobId + ' 已创建。' : '域名已添加，巡检任务 ' + result.jobId + ' 已创建。')
       await refresh()
     } catch (e) { setError(e instanceof Error ? e.message : editing ? '更新域名失败' : '添加失败') }
@@ -454,11 +478,12 @@ export default function App() {
     setHostname(item.hostname)
     setPort(String(item.port))
     setDomainSNI(item.sni === item.hostname ? '' : item.sni)
+    setDomainGroupID(item.groupId || '')
     setError(''); setNotice('')
   }
 
   function cancelDomainEdit() {
-    setEditingDomainId(''); setHostname(''); setPort('443'); setDomainSNI('')
+    setEditingDomainId(''); setHostname(''); setPort('443'); setDomainSNI(''); setDomainGroupID('')
   }
 
   async function deleteDomain(item: Domain) {
@@ -474,6 +499,95 @@ export default function App() {
     finally { setDeletingDomainId('') }
   }
 
+  function editDomainGroup(group: DomainGroup) {
+    setEditingDomainGroupId(group.id)
+    setDomainGroupName(group.name)
+    setDomainGroupDescription(group.description)
+    setError(''); setNotice('')
+  }
+
+  function cancelDomainGroupEdit() {
+    setEditingDomainGroupId(''); setDomainGroupName(''); setDomainGroupDescription('')
+  }
+
+  async function saveDomainGroup(e: FormEvent) {
+    e.preventDefault()
+    setDomainGroupSaving(true); setError(''); setNotice('')
+    const editing = Boolean(editingDomainGroupId)
+    try {
+      await api<{ group: DomainGroup }>(
+        editing ? '/api/v1/domain-groups/' + encodeURIComponent(editingDomainGroupId) : '/api/v1/domain-groups',
+        { method: editing ? 'PUT' : 'POST', body: JSON.stringify({ name: domainGroupName.trim(), description: domainGroupDescription.trim() }) },
+      )
+      setNotice(editing ? '域名分组已更新。' : '域名分组已创建。')
+      cancelDomainGroupEdit()
+      await refresh()
+    } catch (e) { setError(e instanceof Error ? e.message : '保存域名分组失败') }
+    finally { setDomainGroupSaving(false) }
+  }
+
+  async function deleteDomainGroup(group: DomainGroup) {
+    const message = '确定删除分组“' + group.name + '”吗？\n\n该操作只会删除分组，并将其中 ' + group.domainCount + ' 个域名移至“未分组”；域名、证书快照和巡检任务都会保留。'
+    if (!window.confirm(message)) return
+    setDomainGroupBusyId(group.id); setError(''); setNotice('')
+    try {
+      await api<{ status: string }>('/api/v1/domain-groups/' + encodeURIComponent(group.id), { method: 'DELETE' })
+      if (selectedDomainGroupFilter === group.id) setSelectedDomainGroupFilter('__ungrouped__')
+      if (editingDomainGroupId === group.id) cancelDomainGroupEdit()
+      setNotice('分组已删除，原域名已移至未分组。')
+      await refresh()
+    } catch (e) { setError(e instanceof Error ? e.message : '删除域名分组失败') }
+    finally { setDomainGroupBusyId('') }
+  }
+
+  function exportDomainReport() {
+    if (filteredDomains.length === 0) {
+      setError('当前筛选没有可导出的域名。')
+      return
+    }
+    const headers = ['域名', '端口', 'TLS SNI', '分组', '巡检状态', '证书颁发者', '证书主题', '证书到期时间', '剩余天数', '证书链验证', '最后检测时间', '错误信息']
+    const rows = filteredDomains.map(item => {
+      const certificate = latestByDomain.get(item.id)
+      return [
+        item.hostname, item.port, item.sni, domainGroupNames.get(item.groupId) || '未分组',
+        item.status, certificate?.issuer || '', certificate?.subject || '', certificate?.notAfter || '',
+        certificate ? daysLeft(certificate.notAfter) : '', certificate ? (certificate.chainValid ? '有效' : '无效') : '',
+        item.lastProbeAt || '', item.lastError || '',
+      ]
+    })
+    const csvCell = (value: unknown) => {
+      let text = value === null || value === undefined ? '' : String(value)
+      if (/^[=+@-]/.test(text)) text = "'" + text
+      return '"' + text.replace(/"/g, '""') + '"'
+    }
+    const csv = '\ufeff' + [headers, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n')
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    const groupLabel = selectedDomainGroupFilter === 'all' ? 'all' : selectedDomainGroupFilter === '__ungrouped__' ? 'ungrouped' : (domainGroupNames.get(selectedDomainGroupFilter) || 'group').replace(/[^a-zA-Z0-9_-]+/g, '-')
+    link.href = url
+    link.download = 'sslguard-domain-report-' + groupLabel + '-' + new Date().toISOString().slice(0, 10) + '.csv'
+    document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url)
+  }
+
+  async function probeFilteredDomains() {
+    if (filteredDomains.length === 0) return
+    if (filteredDomains.length > 100) {
+      setError('当前筛选包含 ' + filteredDomains.length + ' 个域名，单次最多巡检 100 个。请进一步筛选或手动选择。')
+      return
+    }
+    setDomainBatchBusy(true); setError(''); setNotice('')
+    try {
+      const result = await api<{ count: number; jobIds: string[] }>('/api/v1/domains/batch-probe', {
+        method: 'POST', body: JSON.stringify({ ids: filteredDomains.map(item => item.id) }),
+      })
+      setSelectedDomainIds([])
+      setNotice('已为当前筛选的 ' + result.count + ' 个域名创建巡检任务。')
+      await refresh()
+    } catch (e) { setError(e instanceof Error ? e.message : '分组巡检失败') }
+    finally { setDomainBatchBusy(false) }
+  }
+
   function toggleDomainSelection(id: string, checked: boolean) {
     if (checked && !selectedDomainIds.includes(id) && selectedDomainIds.length >= 100) {
       setError('每次批量操作最多选择 100 个域名。')
@@ -485,9 +599,9 @@ export default function App() {
   }
 
   function toggleAllDomainSelection(checked: boolean) {
-    const ids = checked ? domains.slice(0, 100).map(item => item.id) : []
+    const ids = checked ? filteredDomains.slice(0, 100).map(item => item.id) : []
     setSelectedDomainIds(ids)
-    if (checked && domains.length > 100) setNotice('每次最多处理 100 个域名，已选择前 100 个。')
+    if (checked && filteredDomains.length > 100) setNotice('每次最多处理 100 个域名，已选择当前筛选中的前 100 个。')
   }
 
   function startBatchDomainEdit() {
@@ -497,6 +611,7 @@ export default function App() {
       hostname: item.hostname,
       port: String(item.port),
       sni: item.sni === item.hostname ? '' : item.sni,
+      groupId: item.groupId || '',
     })))
     setError(''); setNotice('')
   }
@@ -521,6 +636,7 @@ export default function App() {
             hostname: item.hostname.trim(),
             port: Number(item.port),
             sni: item.sni.trim(),
+            groupId: item.groupId,
           })),
         }),
       })
@@ -575,6 +691,7 @@ export default function App() {
     try {
       const form = new FormData()
       form.append('file', domainImportFile)
+      if (domainImportGroupID) form.append('groupId', domainImportGroupID)
       const result = await api<DomainImportPreview>('/api/v1/domains/import/preview', { method: 'POST', body: form })
       setDomainImportPreview(result)
       setNotice('导入预览完成：' + result.validCount + ' 个可导入，' + result.errorCount + ' 个需要修正。')
@@ -589,9 +706,10 @@ export default function App() {
     try {
       const form = new FormData()
       form.append('file', domainImportFile)
+      if (domainImportGroupID) form.append('groupId', domainImportGroupID)
       const result = await api<{ count: number; jobIds: string[] }>('/api/v1/domains/import', { method: 'POST', body: form })
       setNotice('成功导入 ' + result.count + ' 个域名，并已创建对应的证书巡检任务。')
-      setDomainImportFile(null); setDomainImportPreview(null); setDomainImportInputKey(value => value + 1)
+      setDomainImportFile(null); setDomainImportPreview(null); setDomainImportGroupID(''); setDomainImportInputKey(value => value + 1)
       await refresh()
     } catch (e) { setError(e instanceof Error ? e.message : '批量导入域名失败') }
     finally { setDomainImportBusy(false) }
@@ -1003,12 +1121,32 @@ export default function App() {
       </section>}
       {canOperate && (
 <>
-<section data-page="servers" className="panel add-panel"><div><p className="eyebrow">{editingDomainId ? 'EDIT TARGET' : 'NEW TARGET'}</p><h2>{editingDomainId ? '编辑监控域名' : '添加监控域名'}</h2><p className="muted">{editingDomainId ? '修改域名、端口或 TLS SNI 后会自动重新创建巡检任务。' : '输入域名后，系统将自动探测公开 TLS 证书。'}</p></div><form onSubmit={addDomain} className="add-form"><input value={hostname} onChange={e => setHostname(e.target.value)} placeholder="例如 www.example.com" required/><input className="port-input" type="number" min="1" max="65535" value={port} onChange={e => setPort(e.target.value)} required/>{editingDomainId && <input className="sni-input" value={domainSNI} onChange={e => setDomainSNI(e.target.value)} placeholder="TLS SNI（留空则跟随域名）" aria-label="TLS SNI"/>}<button className="primary" disabled={loading}>{loading ? '提交中…' : editingDomainId ? '保存修改' : '+ 添加域名'}</button>{editingDomainId && <button type="button" className="ghost" onClick={cancelDomainEdit}>取消编辑</button>}</form><p className="hint wide">公开证书探测不需要私钥；探测私有网络需显式启用 --allow-private-probes。</p></section>
+<section data-page="servers" className="panel add-panel"><div><p className="eyebrow">{editingDomainId ? 'EDIT TARGET' : 'NEW TARGET'}</p><h2>{editingDomainId ? '编辑监控域名' : '添加监控域名'}</h2><p className="muted">{editingDomainId ? '修改域名、端口或 TLS SNI 后会自动重新创建巡检任务。' : '输入域名后，系统将自动探测公开 TLS 证书。'}</p></div><form onSubmit={addDomain} className="add-form"><input value={hostname} onChange={e => setHostname(e.target.value)} placeholder="例如 www.example.com" required/><input className="port-input" type="number" min="1" max="65535" value={port} onChange={e => setPort(e.target.value)} required/>{editingDomainId && <input className="sni-input" value={domainSNI} onChange={e => setDomainSNI(e.target.value)} placeholder="TLS SNI（留空则跟随域名）" aria-label="TLS SNI"/>}<select className="domain-group-select" value={domainGroupID} onChange={e => setDomainGroupID(e.target.value)} disabled={!canManageGroups || loading}><option value="">未分组</option>{domainGroups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select><button className="primary" disabled={loading}>{loading ? '提交中…' : editingDomainId ? '保存修改' : '+ 添加域名'}</button>{editingDomainId && <button type="button" className="ghost" onClick={cancelDomainEdit}>取消编辑</button>}</form><p className="hint wide">公开证书探测不需要私钥；探测私有网络需显式启用 --allow-private-probes。</p></section>
+      <section data-page="servers" className="panel domain-groups-panel">
+        <div className="panel-head"><div><p className="eyebrow">DOMAIN GROUPS</p><h2>域名分组</h2></div><span className="muted">{domainGroups.length} 个分组</span></div>
+        {canManageGroups && <form className="domain-group-form" onSubmit={e => void saveDomainGroup(e)}>
+          <input value={domainGroupName} onChange={e => setDomainGroupName(e.target.value)} placeholder="分组名称，例如：生产环境 / 客户 A" maxLength={64} required disabled={domainGroupSaving}/>
+          <input value={domainGroupDescription} onChange={e => setDomainGroupDescription(e.target.value)} placeholder="分组说明（可选，最多 256 字）" maxLength={256} disabled={domainGroupSaving}/>
+          <button type="submit" className="primary" disabled={domainGroupSaving || !domainGroupName.trim()}>{domainGroupSaving ? '保存中…' : editingDomainGroupId ? '保存分组' : '创建分组'}</button>
+          {editingDomainGroupId && <button type="button" className="ghost" onClick={cancelDomainGroupEdit} disabled={domainGroupSaving}>取消</button>}
+        </form>}
+        <div className="domain-group-list">
+          {domainGroups.map(group => <div className="domain-group-card" key={group.id}>
+            <div className="domain-group-info"><strong>{group.name}</strong><small>{group.description || '暂无说明'}</small></div>
+            <span className="domain-group-count">{group.domainCount} 个域名</span>
+            {canManageGroups && <div className="domain-group-actions"><button type="button" className="link-button" onClick={() => editDomainGroup(group)} disabled={domainGroupBusyId === group.id}>编辑</button><button type="button" className="link-button danger-text" onClick={() => void deleteDomainGroup(group)} disabled={domainGroupBusyId === group.id}>{domainGroupBusyId === group.id ? '删除中…' : '删除'}</button></div>}
+          </div>)}
+          {domainGroups.length === 0 && <div className="empty">尚未创建分组。现有域名会保留在未分组状态。</div>}
+        </div>
+        {!canManageGroups && <p className="hint">当前访问令牌只能查看授权域名所在的分组，不能创建、修改或删除分组。</p>}
+      </section>
+      {canManageGroups && (
       <section data-page="servers" className="panel domain-import-panel">
   <div className="panel-head"><div><p className="eyebrow">BULK IMPORT</p><h2>批量导入域名</h2></div><span className="muted">CSV / Excel (.xlsx)</span></div>
   <p className="muted">支持最多 100 个域名、5 MiB 文件。表头必须包含 hostname（也支持 host / domain）；port 可选，默认 443；sni 可选，默认跟随域名。Excel 读取第一张工作表。</p>
   <div className="domain-import-actions">
     <label className="domain-import-file">选择 CSV / XLSX 文件<input key={domainImportInputKey} type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={domainImportBusy} onChange={e => { setDomainImportFile(e.target.files?.[0] || null); setDomainImportPreview(null); setError(''); setNotice('') }}/></label>
+    <label className="domain-import-group">导入到分组<select value={domainImportGroupID} onChange={e => { setDomainImportGroupID(e.target.value); setDomainImportPreview(null) }} disabled={domainImportBusy}><option value="">未分组</option>{domainGroups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>
     <span className="domain-import-filename">{domainImportFile?.name || '尚未选择文件'}</span>
     <button type="button" className="ghost" disabled={!domainImportFile || domainImportBusy} onClick={() => void previewDomainImport()}>{domainImportBusy ? '处理中…' : '预览并校验'}</button>
     <button type="button" className="primary" disabled={!domainImportFile || !domainImportPreview || domainImportPreview.validCount === 0 || domainImportPreview.errorCount > 0 || domainImportBusy} onClick={() => void commitDomainImport()}>{domainImportBusy ? '导入中…' : '确认导入'}</button>
@@ -1019,6 +1157,7 @@ export default function App() {
     <div className="table-wrap"><table><thead><tr><th>行</th><th>域名</th><th>端口</th><th>TLS SNI</th><th>校验结果</th></tr></thead><tbody>{domainImportPreview.items.map(item => <tr key={item.row}><td>{item.row}</td><td>{item.hostname || '—'}</td><td>{item.port || '—'}</td><td>{item.sni || '—'}</td><td><span className={item.valid ? 'import-valid-count' : 'import-error-count'}>{item.valid ? '可导入' : item.error || '无效'}</span></td></tr>)}</tbody></table></div>
   </div>}
 </section>
+      )}
 </>
 )}
       {canOperate && (
@@ -1087,11 +1226,19 @@ export default function App() {
 )}
             <section className="content-grid" data-page="servers agents"><div className="panel" data-page="servers">
           <div className="panel-head"><div><p className="eyebrow">DOMAINS</p><h2>域名巡检</h2></div><button className="ghost" onClick={() => void refresh()}>刷新</button></div>
+          <div className="domain-filter-toolbar">
+            <label>分组<select value={selectedDomainGroupFilter} onChange={e => setSelectedDomainGroupFilter(e.target.value)}><option value="all">全部分组</option><option value="__ungrouped__">未分组</option>{domainGroups.map(group => <option key={group.id} value={group.id}>{group.name}（{group.domainCount}）</option>)}</select></label>
+            <label>巡检状态<select value={selectedDomainStatusFilter} onChange={e => setSelectedDomainStatusFilter(e.target.value)}><option value="all">全部状态</option><option value="active">正常</option><option value="error">异常</option><option value="pending">待检测</option></select></label>
+            <span className="domain-filter-count">当前显示 {filteredDomains.length} / {domains.length} 个域名</span>
+            <button type="button" className="ghost" disabled={filteredDomains.length === 0} onClick={exportDomainReport}>导出当前报告</button>
+          </div>
           {canOperate && <div className="domain-batch-toolbar">
-            <div className="domain-batch-count"><strong>批量管理</strong><span>已选择 {selectedDomainIds.length} / {domains.length} 个域名</span></div>
+            <div className="domain-batch-count"><strong>批量管理</strong><span>已选择 {selectedDomainIds.length} / {filteredDomains.length} 个当前筛选域名</span></div>
             <div className="domain-batch-buttons">
               <button type="button" className="ghost" disabled={selectedDomainIds.length === 0 || domainBatchBusy} onClick={startBatchDomainEdit}>批量编辑</button>
               <button type="button" className="ghost" disabled={selectedDomainIds.length === 0 || domainBatchBusy} onClick={() => void batchProbeDomains()}>{domainBatchBusy ? '处理中…' : '批量重新检测'}</button>
+              <button type="button" className="ghost" disabled={filteredDomains.length === 0 || filteredDomains.length > 100 || domainBatchBusy} onClick={() => void probeFilteredDomains()}>巡检当前筛选</button>
+
               <button type="button" className="link-button danger-text" disabled={selectedDomainIds.length === 0 || domainBatchBusy} onClick={() => void batchDeleteDomains()}>批量删除</button>
               <button type="button" className="link-button" disabled={selectedDomainIds.length === 0 || domainBatchBusy} onClick={() => { setSelectedDomainIds([]); cancelBatchDomainEdit() }}>清除选择</button>
             </div>
@@ -1103,10 +1250,11 @@ export default function App() {
               <label>域名<input value={item.hostname} onChange={e => updateBatchDomainDraft(item.id, { hostname: e.target.value })} required disabled={domainBatchBusy}/></label>
               <label>端口<input type="number" min="1" max="65535" value={item.port} onChange={e => updateBatchDomainDraft(item.id, { port: e.target.value })} required disabled={domainBatchBusy}/></label>
               <label>TLS SNI<input value={item.sni} onChange={e => updateBatchDomainDraft(item.id, { sni: e.target.value })} placeholder="留空则跟随域名" disabled={domainBatchBusy}/></label>
+              <label>分组<select value={item.groupId} onChange={e => updateBatchDomainDraft(item.id, { groupId: e.target.value })} disabled={!canManageGroups || domainBatchBusy}><option value="">未分组</option>{domainGroups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>
             </div>)}</div>
             <div className="domain-batch-editor-actions"><button type="submit" className="primary" disabled={domainBatchBusy}>{domainBatchBusy ? '保存中…' : '保存全部并重新巡检'}</button></div>
           </form>}
-          <div className="table-wrap"><table><thead><tr>{canOperate && <th>选择 <input type="checkbox" checked={domains.length > 0 && selectedDomainIds.length === domains.length} onChange={e => toggleAllDomainSelection(e.target.checked)} aria-label="全选当前域名" disabled={domainBatchBusy}/></th>}<th>域名</th><th>状态</th><th>证书有效期</th><th>操作</th></tr></thead><tbody>{domains.map(d => { const c=latestByDomain.get(d.id); const days=c?daysLeft(c.notAfter):null; return <tr key={d.id}>{canOperate && <td className="domain-select-cell"><input type="checkbox" checked={selectedDomainIds.includes(d.id)} onChange={e => toggleDomainSelection(d.id, e.target.checked)} aria-label={'选择 ' + d.hostname} disabled={domainBatchBusy}/></td>}<td><strong>{d.hostname}</strong><small>:{d.port}{d.sni !== d.hostname ? ' · SNI ' + d.sni : ''}</small></td><td><Status value={d.status}/></td><td>{c ? <span className={days!==null&&days<=30?'warning-text':''}>{days!==null&&days<=0?'已过期':'剩余 ' + days + ' 天'}</span> : '等待探测'}</td><td><div className="domain-actions">{canOperate && <><button className="link-button" onClick={() => void probe(d.id)} disabled={deletingDomainId === d.id || domainBatchBusy}>重新检测</button><button className="link-button" onClick={() => editDomain(d)} disabled={deletingDomainId === d.id || domainBatchBusy}>编辑</button><button className="link-button danger-text" onClick={() => void deleteDomain(d)} disabled={deletingDomainId === d.id || domainBatchBusy}>{deletingDomainId === d.id ? '删除中…' : '删除'}</button></>}</div></td></tr> })}{domains.length===0&&<tr><td colSpan={canOperate ? 5 : 4} className="empty">尚未添加域名</td></tr>}</tbody></table></div>
+          <div className="table-wrap"><table><thead><tr>{canOperate && <th>选择 <input type="checkbox" checked={filteredDomains.length > 0 && selectedDomainIds.length === filteredDomains.length} onChange={e => toggleAllDomainSelection(e.target.checked)} aria-label="全选当前域名" disabled={domainBatchBusy}/></th>}<th>域名</th><th>状态</th><th>证书有效期</th><th>操作</th></tr></thead><tbody>{filteredDomains.map(d => { const c=latestByDomain.get(d.id); const days=c?daysLeft(c.notAfter):null; return <tr key={d.id}>{canOperate && <td className="domain-select-cell"><input type="checkbox" checked={selectedDomainIds.includes(d.id)} onChange={e => toggleDomainSelection(d.id, e.target.checked)} aria-label={'选择 ' + d.hostname} disabled={domainBatchBusy}/></td>}<td><strong>{d.hostname}</strong><small>:{d.port}{d.sni !== d.hostname ? ' · SNI ' + d.sni : ''}</small><small>{domainGroupNames.get(d.groupId) || '未分组'}</small></td><td><Status value={d.status}/></td><td>{c ? <span className={days!==null&&days<=30?'warning-text':''}>{days!==null&&days<=0?'已过期':'剩余 ' + days + ' 天'}</span> : '等待探测'}</td><td><div className="domain-actions">{canOperate && <><button className="link-button" onClick={() => void probe(d.id)} disabled={deletingDomainId === d.id || domainBatchBusy}>重新检测</button><button className="link-button" onClick={() => editDomain(d)} disabled={deletingDomainId === d.id || domainBatchBusy}>编辑</button><button className="link-button danger-text" onClick={() => void deleteDomain(d)} disabled={deletingDomainId === d.id || domainBatchBusy}>{deletingDomainId === d.id ? '删除中…' : '删除'}</button></>}</div></td></tr> })}{filteredDomains.length===0&&<tr><td colSpan={canOperate ? 5 : 4} className="empty">{domains.length === 0 ? '尚未添加域名' : '当前筛选没有匹配的域名'}</td></tr>}</tbody></table></div>
         </div><div className="panel" data-page="agents"><div className="panel-head"><div><p className="eyebrow">AGENTS</p><h2>Agent 节点</h2></div>{canOperate && <button className="ghost" onClick={() => void createEnrollmentToken()}>生成注册令牌</button>}</div><div className="agent-list">{agents.map(a=><div className="agent-entry" key={a.id}><div className="agent-row"><div className="agent-icon">{a.os.toLowerCase().includes('win')?'W':'L'}</div><div className="agent-info"><strong>{a.name}</strong><small>{a.os} · {a.arch} · {a.version || '版本未知'}</small></div><Status value={a.status}/><div className="agent-actions">{canOperate && <button className="link-button" onClick={() => void queueAgentPing(a.id)}>连通性测试</button>}{isAdmin && a.arch.toLowerCase() === 'amd64' && ['linux', 'windows'].includes(a.os.toLowerCase()) && <button className="link-button" onClick={() => { setUpgradeAgentId(upgradeAgentId === a.id ? '' : a.id); setUpgradeVersion(''); setUpgradeSHA256('') }}>{upgradeAgentId === a.id ? '取消升级' : '升级 Agent'}</button>}</div></div>{isAdmin && upgradeAgentId === a.id && <form className="agent-upgrade-form" onSubmit={e => void queueAgentUpgrade(e, a.id)}><label>发布版本<input value={upgradeVersion} onChange={e => setUpgradeVersion(e.target.value)} placeholder="0.7.0" pattern="(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)" required/><small>填写不带 v 前缀的 MAJOR.MINOR.PATCH 版本。</small></label><label>SHA-256<input value={upgradeSHA256} onChange={e => setUpgradeSHA256(e.target.value)} placeholder="64 位十六进制摘要" pattern="[A-Fa-f0-9]{64}" minLength={64} maxLength={64} required/><small>从已验证签名的 SHA256SUMS 清单复制对应平台 Agent 摘要。</small></label><div className="agent-upgrade-actions"><button className="primary" disabled={upgradeSubmitting}>{upgradeSubmitting ? '创建升级任务中…' : '确认升级'}</button><span className="hint">先验证 Sigstore 清单签名和构建证明；旧 Agent 需先手动安装 0.7.0 或更新版本。</span></div></form>}</div>)}{agents.length===0&&<div className="empty">暂无 Agent 注册。可在服务器安装 Agent 后进行注册。</div>}</div></div></section>
       <section data-page="agents" className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">AGENT TASK QUEUE</p><h2>Agent 任务队列</h2></div><span className="muted">最近 {agentTasks.length} 项</span></div><div className="table-wrap"><table><thead><tr><th>Agent</th><th>任务类型</th><th>状态</th><th>尝试次数</th><th>更新时间</th><th>错误信息</th></tr></thead><tbody>{agentTasks.map(t => { const agent = agents.find(a => a.id === t.agentId); return <tr key={t.id}><td><strong>{agent?.name || t.agentId.slice(0, 8)}</strong></td><td>{t.kind}</td><td><Status value={t.status}/></td><td>{t.attempts}/{t.maxAttempts}</td><td>{date(t.updatedAt)}</td><td>{t.error || '—'}</td></tr> })}{agentTasks.length===0&&<tr><td colSpan={6} className="empty">暂无 Agent 任务。可在 Agent 节点中下发连通性测试。</td></tr>}</tbody></table></div></section>
       <section data-page="deployments" className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">DEPLOYMENT LIFECYCLE</p><h2>部署历史与执行状态</h2></div><span className="muted">最近 {deploymentTasks.length} 项</span></div>
