@@ -168,6 +168,10 @@ func (s *Server) handleTestDNSProviderPermissions(w http.ResponseWriter, r *http
 	}
 	provider := strings.ToLower(strings.TrimSpace(req.Provider))
 	domainName := strings.TrimSpace(req.Domain)
+	if len(domainName) > 253 {
+		writeError(w, http.StatusBadRequest, "invalid_dns_test_domain", "DNS test domain must be 253 characters or fewer")
+		return
+	}
 	resource := provider + ":" + domainName
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
@@ -176,7 +180,7 @@ func (s *Server) handleTestDNSProviderPermissions(w http.ResponseWriter, r *http
 		message := redactSecrets(err.Error(), dnsCredentialValues(req.DNSCredentials)...)
 		if result.CleanupPending {
 			s.recordAudit(r, "acme.dns_provider.test", resource, "cleanup_failed")
-			writeError(w, http.StatusBadGateway, "dns_txt_cleanup_failed", message+"; remove the temporary _acme-challenge TXT record manually if it remains")
+			writeError(w, http.StatusBadGateway, "dns_txt_cleanup_failed", message+"; remove the temporary TXT record _acme-challenge."+result.Domain+" manually if it remains")
 			return
 		}
 		s.recordAudit(r, "acme.dns_provider.test", resource, "failed")
