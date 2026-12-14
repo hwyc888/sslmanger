@@ -313,6 +313,73 @@ export default function App() {
     setDomains([]); setCertificates([]); setManagedCertificates([]); setAgents([]); setAgentTasks([]); setNotificationSettings(null)
     setUpgradeAgentId(''); setUpgradeVersion(''); setUpgradeSHA256(''); setUpgradeSubmitting(false)
   }
+  function selectACMEProvider(value: string) {
+    setAcmeCA(value)
+    const custom = customProviders.find(provider => value === 'custom:' + provider.id)
+    if (custom) {
+      setProviderDirectoryURL(custom.directoryUrl)
+    } else {
+      setProviderDirectoryURL('')
+    }
+  }
+
+  function certificateCALabel(value: string) {
+    if (value.startsWith('custom:')) return '自定义 CA'
+    return acmeProviders.find(provider => provider.code === value)?.name || value
+  }
+
+  async function testCustomProvider() {
+    setError(''); setNotice(''); setProviderTestResult(null); setProviderTestedURL('')
+    setProviderTesting(true)
+    try {
+      const result = await api<ACMECheckResult>('/api/v1/acme/providers/test', {
+        method: 'POST', body: JSON.stringify({ directoryUrl: providerDirectoryURL.trim() }),
+      })
+      setProviderTestResult(result)
+      setProviderTestedURL(providerDirectoryURL.trim())
+      setNotice(result.externalAccountRequired ? '连接成功：该 ACME 服务商要求 EAB，签发时需要提供 KID 和 HMAC Key。' : '连接成功：已读取有效 ACME Directory，未声明必须使用 EAB。')
+    } catch (e) { setError(e instanceof Error ? e.message : 'ACME Directory 连接测试失败') }
+    finally { setProviderTesting(false) }
+  }
+
+  async function saveCustomProvider(e: FormEvent) {
+    e.preventDefault(); setError(''); setNotice('')
+    if (providerTestedURL !== providerDirectoryURL.trim()) {
+      setError('请先对当前 Directory URL 执行连接测试。')
+      return
+    }
+    setProviderSaving(true)
+    try {
+      const path = editingProviderId ? '/api/v1/acme/providers/' + encodeURIComponent(editingProviderId) : '/api/v1/acme/providers'
+      const saved = await api<CustomACMEProvider>(path, {
+        method: editingProviderId ? 'PUT' : 'POST',
+        body: JSON.stringify({ name: providerName.trim(), directoryUrl: providerDirectoryURL.trim() }),
+      })
+      setNotice('自定义服务商“' + saved.name + '”已保存。')
+      setProviderName(''); setProviderDirectoryURL(''); setEditingProviderId(''); setProviderTestResult(null); setProviderTestedURL('')
+      await refresh()
+    } catch (e) { setError(e instanceof Error ? e.message : '保存自定义服务商失败') }
+    finally { setProviderSaving(false) }
+  }
+
+  function editCustomProvider(provider: CustomACMEProvider) {
+    setEditingProviderId(provider.id); setProviderName(provider.name); setProviderDirectoryURL(provider.directoryUrl)
+    setProviderTestResult(null); setProviderTestedURL(''); setError(''); setNotice('')
+  }
+
+  async function deleteCustomProvider(provider: CustomACMEProvider) {
+    if (!window.confirm('确定删除自定义服务商“' + provider.name + '”吗？已签发证书不受影响，续期仍使用已保存的 Directory URL。')) return
+    setError(''); setNotice('')
+    try {
+      await api<{ status: string }>('/api/v1/acme/providers/' + encodeURIComponent(provider.id), { method: 'DELETE' })
+      if (editingProviderId === provider.id) {
+        setEditingProviderId(''); setProviderName(''); setProviderDirectoryURL(''); setProviderTestResult(null); setProviderTestedURL('')
+      }
+      setNotice('自定义服务商已删除。')
+      await refresh()
+    } catch (e) { setError(e instanceof Error ? e.message : '删除自定义服务商失败') }
+  }
+
   async function addDomain(e: FormEvent) {
     e.preventDefault(); setLoading(true); setError(''); setNotice('')
     try {
