@@ -213,7 +213,7 @@ func (s *Server) runACMEIssueJob(jobID string, req acmesvc.IssueRequest, actor s
 	cert, issueErr := s.acmeService.Issue(ctx, req)
 	if issueErr != nil {
 		job.Status = "failed"
-		job.Error = redactSecrets(issueErr.Error(), req.DNSAPIToken, req.EABHMAC)
+		job.Error = redactSecrets(issueErr.Error(), append([]string{req.DNSAPIToken, req.EABHMAC}, dnsCredentialValues(req.DNSCredentials)...)...)
 	} else {
 		job.Status = "succeeded"
 		job.Result = cert
@@ -253,4 +253,14 @@ func redactSecrets(message string, secrets ...string) string {
 		}
 	}
 	return message
+}
+
+func dnsCredentialValues(credentials map[string]string) []string {
+	values := make([]string, 0, len(credentials))
+	for _, value := range credentials {
+		if value != "" {
+			values = append(values, value)
+		}
+	}
+	return values
 }

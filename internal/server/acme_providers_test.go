@@ -52,3 +52,20 @@ func TestCustomACMEProviderRoutesAreBootstrapAdminOnly(t *testing.T) {
 		t.Fatalf("unsafe directory test status=%d body=%s", res.Code, res.Body.String())
 	}
 }
+func TestDNSCredentialValuesAreRedactedFromErrors(t *testing.T) {
+	secrets := map[string]string{
+		"accessKeyId": "test-access-id",
+		"accessKeySecret": "test-access-secret",
+		"sessionToken": "test-session-token",
+	}
+	message := "provider rejected test-access-id and test-access-secret"
+	redacted := redactSecrets(message, dnsCredentialValues(secrets)...)
+	for _, secret := range []string{"test-access-id", "test-access-secret"} {
+		if strings.Contains(redacted, secret) {
+			t.Fatalf("secret %q leaked in error: %s", secret, redacted)
+		}
+	}
+	if !strings.Contains(redacted, "[REDACTED]") {
+		t.Fatalf("expected redacted marker, got: %s", redacted)
+	}
+}

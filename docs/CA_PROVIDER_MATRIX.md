@@ -39,17 +39,35 @@ A successful directory test confirms protocol discovery only; it does not prove 
 
 ## What SSLGuard currently does
 
-- ACME issuance and renewal use the selected lego directory shortcode.
+- ACME issuance and renewal use the selected built-in lego directory shortcode or saved custom HTTPS Directory URL.
 - ZeroSSL EAB is generated through lego; for other CAs, SSLGuard checks the ACME directory metadata and uses the supplied KID/HMAC when required.
-- HTTP-01 is supported. DNS-01 currently supports Cloudflare only.
+- HTTP-01 is supported. DNS-01 supports Cloudflare, Alibaba Cloud DNS (AliDNS), Tencent Cloud DNSPod, AWS Route 53, and DigitalOcean. DNS API credentials are encrypted in the local Vault and reused for renewal; legacy Cloudflare token records remain compatible.
 - PEM/CRT/KEY and PFX/P12 commercial certificates can be imported, validated, stored encrypted, versioned, and deployed.
 - Manually imported commercial certificates are not automatically renewed.
+
+
+## DNS-01 provider support
+
+The certificate issuance form offers these DNS API providers:
+
+| Provider ID | DNS service | Required credentials | Optional credentials/settings |
+|---|---|---|---|
+| `cloudflare` | Cloudflare DNS | API Token | — |
+| `alidns` | Alibaba Cloud DNS | AccessKey ID, AccessKey Secret | STS Security Token, Region ID |
+| `tencentcloud` | Tencent Cloud DNSPod | SecretId, SecretKey | Session Token, Region |
+| `route53` | AWS Route 53 | Access Key ID, Secret Access Key, Region | Session Token, Hosted Zone ID, Assume Role ARN |
+| `digitalocean` | DigitalOcean DNS | API Token | — |
+
+Use a dedicated credential with only the DNS zone/record permissions needed to create, check, and remove ACME TXT records. Do not use a cloud account's root or owner credential.
+
+DNS credentials are serialized and encrypted by the local Vault under the managed certificate's secret purpose. They are not returned by certificate APIs. Renewal decrypts the same credential set and uses the recorded DNS provider. Existing Cloudflare certificates that stored a single encrypted API token remain supported.
+
+Provider construction is covered by unit tests. The CI Pebble integration exercises the generic ACME HTTP-01/EAB flow; it does not perform live DNS API changes against each cloud vendor. Each provider still needs a controlled account/zone acceptance test before being described as production-verified.
 
 ## Not implied by this matrix
 
 - A successful production account registration or certificate issuance for every listed CA.
 - A vendor-specific purchase, order, billing, or certificate lifecycle API integration.
-- Custom ACME directory URLs configured by the user.
 - Production validation of each CA's product profile, EAB credentials, chain policy, rate limits, and renewal behavior.
 
 CI uses Pebble to test the generic ACME issuance/renewal path and an EAB-required ACME profile. Each vendor still requires an authorized account and separate production acceptance before being advertised as live-verified.
