@@ -110,10 +110,7 @@ func (s *Service) Renew(ctx context.Context, id string) (domain.ManagedCertifica
 		if decryptErr != nil {
 			return domain.ManagedCertificate{}, fmt.Errorf("decrypt DNS credential: %w", decryptErr)
 		}
-		if json.Unmarshal(dnsCredentialBytes, &dnsCredentials) != nil {
-			// Backward compatibility for certificates created before multi-provider DNS support.
-			dnsCredentials = map[string]string{"apiToken": string(dnsCredentialBytes)}
-		}
+		dnsCredentials = decodeDNSCredentials(dnsCredentialBytes)
 	}
 	req := IssueRequest{Domains: existing.Domains, Email: existing.Email, CA: existing.CA, Challenge: existing.Challenge, DNSProvider: existing.DNSProvider, DNSCredentials: dnsCredentials}
 	if strings.HasPrefix(existing.CA, "custom:") {
@@ -364,10 +361,7 @@ func (s *Service) issue(ctx context.Context, req IssueRequest, existing *domain.
 			if decryptErr != nil {
 				return domain.ManagedCertificate{}, fmt.Errorf("decrypt DNS credential: %w", decryptErr)
 			}
-			credentials = map[string]string{}
-			if json.Unmarshal(decrypted, &credentials) != nil {
-				credentials = map[string]string{"apiToken": string(decrypted)}
-			}
+			credentials = decodeDNSCredentials(decrypted)
 		}
 		provider, providerErr := newDNS01Provider(dnsProviderName, credentials)
 		if providerErr != nil {
@@ -441,10 +435,7 @@ func (s *Service) issue(ctx context.Context, req IssueRequest, existing *domain.
 			if decryptErr != nil {
 				return domain.ManagedCertificate{}, decryptErr
 			}
-			credentials = map[string]string{}
-			if json.Unmarshal(plain, &credentials) != nil {
-				credentials = map[string]string{"apiToken": string(plain)}
-			}
+			credentials = decodeDNSCredentials(plain)
 		}
 		credentialJSON, marshalErr := json.Marshal(credentials)
 		if marshalErr != nil {
