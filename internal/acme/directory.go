@@ -74,6 +74,9 @@ func isPublicACMEAddress(addr netip.Addr) bool {
 }
 
 func validateDirectoryURL(raw string) (*url.URL, error) {
+	if len(raw) == 0 || len(raw) > 2048 {
+		return nil, errors.New("ACME directory URL must contain between 1 and 2048 characters")
+	}
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return nil, errors.New("ACME directory URL must be an HTTPS URL without credentials, query, or fragment")
