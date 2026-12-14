@@ -661,7 +661,7 @@ export default function App() {
           <article className="provider-summary"><span>自动 EAB 处理</span><strong>1</strong><small>ZeroSSL 由服务端自动获取 EAB</small></article>
           <article className="provider-summary"><span>商业 CA 专有 API</span><strong>未接入</strong><small>厂商购买、订单及专有续期 API 尚未连接</small></article>
         </div>
-        <section className="panel provider-notice"><strong>接入状态说明</strong><p>下列选项表示当前 ACME 客户端内置的 CA 目录代码，不代表已使用每家厂商的真实生产账户完成签发验收。CI 使用 Pebble 验证通用 ACME 流程；各 CA 的账号资格、EAB、产品策略和生产签发仍需逐家验收。</p><p>商业证书也可通过证书管理中的 PEM / CRT / KEY 或 PFX / P12 导入。手动导入不等于厂商 API 接入，也不会自动续期。</p></section>
+        <section className="panel provider-notice"><strong>接入状态说明</strong><p>下列选项表示当前 ACME 客户端内置的 CA 目录代码，不代表已使用每家厂商的真实生产账户完成签发验收。CI 使用 Pebble 验证通用 ACME 流程；各 CA 的账号资格、EAB、产品策略和生产签发仍需逐家验收。</p><p>商业证书也可通过证书管理中的 PEM / CRT / KEY 或 PFX / P12 导入。手动导入不等于厂商 API 接入，也不会自动续期。</p><p>当前仅提供内置 CA 目录代码，用户自定义 ACME Directory URL 尚未开放。</p></section>
         <div className="provider-list-head"><div><p className="eyebrow">ACME CERTIFICATE AUTHORITIES</p><h2>ACME 发行商目录</h2></div><span className="muted">生产与测试目录分开标识</span></div>
         <div className="provider-grid">
           {acmeProviders.map(provider => <article className="provider-card" key={provider.code}>
