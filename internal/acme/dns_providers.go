@@ -132,6 +132,7 @@ type DNSPermissionTestResult struct {
 	Domain          string `json:"domain"`
 	TXTRecordCreated bool  `json:"txtRecordCreated"`
 	TXTRecordRemoved bool  `json:"txtRecordRemoved"`
+	CleanupPending   bool  `json:"cleanupPending"`
 }
 
 // TestDNSProvider creates and removes a temporary ACME DNS-01 TXT record.
@@ -171,6 +172,7 @@ func runDNSPermissionProbe(ctx context.Context, provider challenge.Provider, pro
 	defer cancel()
 	cleanupErr := provider.CleanUp(cleanupCtx, domainName, token, keyAuth)
 	result.TXTRecordRemoved = cleanupErr == nil
+	result.CleanupPending = cleanupErr != nil
 
 	if presentErr != nil {
 		if cleanupErr != nil {
@@ -179,9 +181,10 @@ func runDNSPermissionProbe(ctx context.Context, provider challenge.Provider, pro
 		return result, fmt.Errorf("DNS TXT record creation failed: %w", presentErr)
 	}
 	if cleanupErr != nil {
-		return result, fmt.Errorf("DNS TXT record was created but cleanup failed: %w", cleanupErr)
+		return result, fmt.Errorf("DNS TXT record cleanup failed: %w", cleanupErr)
 	}
 	return result, nil
+}
 
 func randomDNSProbeValue() (string, error) {
 	value := make([]byte, 24)
