@@ -149,6 +149,10 @@ func TestDNSProvider(ctx context.Context, name, domainName string, credentials m
 	if err != nil {
 		return DNSPermissionTestResult{}, err
 	}
+	return runDNSPermissionProbe(ctx, provider, providerName, domains[0])
+}
+
+func runDNSPermissionProbe(ctx context.Context, provider challenge.Provider, providerName, domainName string) (DNSPermissionTestResult, error) {
 	token, err := randomDNSProbeValue()
 	if err != nil {
 		return DNSPermissionTestResult{}, err
@@ -159,13 +163,13 @@ func TestDNSProvider(ctx context.Context, name, domainName string, credentials m
 	}
 	keyAuth := token + "." + keyAuthSuffix
 
-	result := DNSPermissionTestResult{Provider: providerName, Domain: domains[0]}
-	presentErr := provider.Present(ctx, domains[0], token, keyAuth)
+	result := DNSPermissionTestResult{Provider: providerName, Domain: domainName}
+	presentErr := provider.Present(ctx, domainName, token, keyAuth)
 	result.TXTRecordCreated = presentErr == nil
 
 	cleanupCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cleanupErr := provider.CleanUp(cleanupCtx, domains[0], token, keyAuth)
+	cleanupErr := provider.CleanUp(cleanupCtx, domainName, token, keyAuth)
 	result.TXTRecordRemoved = cleanupErr == nil
 
 	if presentErr != nil {
@@ -178,7 +182,6 @@ func TestDNSProvider(ctx context.Context, name, domainName string, credentials m
 		return result, fmt.Errorf("DNS TXT record was created but cleanup failed: %w", cleanupErr)
 	}
 	return result, nil
-}
 
 func randomDNSProbeValue() (string, error) {
 	value := make([]byte, 24)
