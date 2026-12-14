@@ -179,7 +179,7 @@ export default function App() {
   useEffect(() => {
     document.querySelectorAll<HTMLTableElement>('.main-content table').forEach(table => {
       const labels = Array.from(table.querySelectorAll('thead th'), cell => cell.textContent?.trim() || '')
-      table.querySelectorAll('tbody tr').forEach(row => {
+      table.querySelectorAll<HTMLTableRowElement>('tbody tr').forEach(row => {
         Array.from(row.cells).forEach((cell, index) => {
           if (cell.colSpan > 1) cell.removeAttribute('data-label')
           else if (labels[index]) cell.setAttribute('data-label', labels[index])
