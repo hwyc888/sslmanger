@@ -124,7 +124,6 @@ func runPebbleIssueAndRenew(t *testing.T, eabKid, eabHMAC string) {
 	}
 }
 
-
 type pebbleDNS01Stats struct {
 	presentCalls int
 	cleanupCalls int
@@ -133,7 +132,6 @@ type pebbleDNS01Stats struct {
 
 type pebbleDNS01Provider struct {
 	managementURL string
-	client        *http.Client
 	stats         *pebbleDNS01Stats
 }
 
@@ -169,10 +167,7 @@ func (p *pebbleDNS01Provider) post(ctx context.Context, path string, payload map
 		return fmt.Errorf("create Pebble DNS challenge request: %w", err)
 	}
 	request.Header.Set("Content-Type", "application/json")
-	client := p.client
-	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Second}
-	}
+	client := &http.Client{Timeout: 10 * time.Second}
 	response, err := client.Do(request)
 	if err != nil {
 		return fmt.Errorf("call Pebble DNS challenge endpoint %s: %w", path, err)
