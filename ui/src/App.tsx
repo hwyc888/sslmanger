@@ -118,6 +118,7 @@ export default function App() {
   const [acmeDomains, setAcmeDomains] = useState('')
   const [acmeEmail, setAcmeEmail] = useState('')
   const [acmeCA, setAcmeCA] = useState('letsencrypt')
+  const [acmeDirectoryURL, setAcmeDirectoryURL] = useState('')
   const [providerName, setProviderName] = useState('')
   const [providerDirectoryURL, setProviderDirectoryURL] = useState('')
   const [editingProviderId, setEditingProviderId] = useState('')
@@ -317,9 +318,9 @@ export default function App() {
     setAcmeCA(value)
     const custom = customProviders.find(provider => value === 'custom:' + provider.id)
     if (custom) {
-      setProviderDirectoryURL(custom.directoryUrl)
+      setAcmeDirectoryURL(custom.directoryUrl)
     } else {
-      setProviderDirectoryURL('')
+      setAcmeDirectoryURL('')
     }
   }
 
@@ -375,7 +376,7 @@ export default function App() {
     setError(''); setNotice('')
     try {
       await api<{ status: string }>('/api/v1/acme/providers/' + encodeURIComponent(provider.id), { method: 'DELETE' })
-      if (acmeCA === 'custom:' + provider.id) { setAcmeCA('letsencrypt'); setProviderDirectoryURL('') }
+      if (acmeCA === 'custom:' + provider.id) { setAcmeCA('letsencrypt'); setAcmeDirectoryURL('') }
       if (editingProviderId === provider.id) {
         setEditingProviderId(''); setProviderName(''); setProviderDirectoryURL(''); setProviderTestResult(null); setProviderTestedURL('')
       }
@@ -399,7 +400,7 @@ export default function App() {
       const result = await api<{ jobId?: string; approval?: ApprovalRequest }>('/api/v1/acme/issue', { method: 'POST', body: JSON.stringify({
         domains: names, email: acmeEmail.trim(),
         ca: acmeCA.startsWith('custom:') ? 'custom' : acmeCA,
-        ...(acmeCA.startsWith('custom:') ? { directoryUrl: providerDirectoryURL, caName: customProviders.find(provider => acmeCA === 'custom:' + provider.id)?.name || 'Custom CA' } : {}),
+        ...(acmeCA.startsWith('custom:') ? { directoryUrl: acmeDirectoryURL, caName: customProviders.find(provider => acmeCA === 'custom:' + provider.id)?.name || 'Custom CA' } : {}),
         challenge: acmeChallenge,
         ...(acmeChallenge === 'dns-01' ? { dnsProvider: 'cloudflare', dnsApiToken: cloudflareToken } : {}),
         ...(acmeEABKid && acmeEABHMAC ? { eabKid: acmeEABKid, eabHmacKey: acmeEABHMAC } : {}),
@@ -790,7 +791,7 @@ export default function App() {
         <label>证书域名<input value={acmeDomains} onChange={e => setAcmeDomains(e.target.value)} placeholder="example.com, www.example.com, *.example.com" required/></label>
         <label>联系邮箱<input type="email" value={acmeEmail} onChange={e => setAcmeEmail(e.target.value)} placeholder="admin@example.com" required/></label>
         <label>证书颁发机构<select value={acmeCA} onChange={e => selectACMEProvider(e.target.value)}><optgroup label="内置 ACME 服务商">{acmeProviders.map(provider => <option key={provider.code} value={provider.code}>{provider.name}（{provider.product}）</option>)}</optgroup>{customProviders.length > 0 && <optgroup label="自定义服务商">{customProviders.map(provider => <option key={provider.id} value={'custom:' + provider.id}>{provider.name}{provider.eabRequired ? '（需要 EAB）' : ''}</option>)}</optgroup>}</select><small>没有列出的 CA？请到左侧「服务商配置」添加它的 ACME Directory URL。</small></label>
-        {acmeCA.startsWith('custom:') && <label className="wide-field">自定义 ACME Directory URL<input value={providerDirectoryURL} readOnly/><small>该地址来自已保存的自定义服务商。更新地址请到「服务商配置」编辑并重新测试。</small></label>}
+        {acmeCA.startsWith('custom:') && <label className="wide-field">自定义 ACME Directory URL<input value={acmeDirectoryURL} readOnly/><small>该地址来自已保存的自定义服务商。更新地址请到「服务商配置」编辑并重新测试。</small></label>}
         <label>域名验证方式<select value={acmeChallenge} onChange={e => setAcmeChallenge(e.target.value)}><option value="http-01">HTTP-01（需要公网 80 端口）</option><option value="dns-01">DNS-01（Cloudflare）</option></select></label>
         {acmeChallenge === 'dns-01' && <label className="wide-field">Cloudflare DNS API Token<input type="password" value={cloudflareToken} onChange={e => setCloudflareToken(e.target.value)} placeholder="需要 Zone:Read + DNS:Edit 最小权限" required/><small>Token 将加密保存在控制中心；不会在 API 响应中回显。</small></label>}
         {!['letsencrypt','letsencrypt-staging','zerossl'].includes(acmeCA) && <><label>External Account Binding KID<input value={acmeEABKid} onChange={e => setAcmeEABKid(e.target.value)} placeholder="CA 提供的 EAB KID（如需要）"/></label><label>External Account Binding HMAC Key<input type="password" value={acmeEABHMAC} onChange={e => setAcmeEABHMAC(e.target.value)} placeholder="CA 提供的 EAB HMAC Key（如需要）"/></label></>}
