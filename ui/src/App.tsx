@@ -20,6 +20,31 @@ type DashboardPage = 'overview' | 'servers' | 'certificates' | 'renewal' | 'noti
 type ACMEProvider = { code: string; name: string; product: string; directory: string; environment: 'production' | 'staging'; eab: 'none' | 'automatic' | 'server' }
 type CustomACMEProvider = { id: string; name: string; directoryUrl: string; eabRequired: boolean; createdAt: string; updatedAt: string }
 type ACMECheckResult = { directoryUrl: string; externalAccountRequired: boolean }
+type DNSCredentialField = { key: string; label: string; placeholder: string; required?: boolean }
+const dnsCredentialFields: Record<string, DNSCredentialField[]> = {
+  cloudflare: [{ key: 'apiToken', label: 'Cloudflare API Token', placeholder: 'Zone:Read + DNS:Edit 最小权限', required: true }],
+  alidns: [
+    { key: 'accessKeyId', label: '阿里云 AccessKey ID', placeholder: 'AccessKey ID', required: true },
+    { key: 'accessKeySecret', label: '阿里云 AccessKey Secret', placeholder: 'AccessKey Secret', required: true },
+    { key: 'securityToken', label: 'STS Security Token（可选）', placeholder: '临时凭证可填写' },
+    { key: 'regionId', label: 'Region ID（可选）', placeholder: 'cn-hangzhou' },
+  ],
+  tencentcloud: [
+    { key: 'secretId', label: '腾讯云 SecretId', placeholder: 'SecretId', required: true },
+    { key: 'secretKey', label: '腾讯云 SecretKey', placeholder: 'SecretKey', required: true },
+    { key: 'sessionToken', label: 'Session Token（可选）', placeholder: '临时凭证可填写' },
+    { key: 'region', label: '地域（可选）', placeholder: 'ap-guangzhou' },
+  ],
+  route53: [
+    { key: 'accessKeyId', label: 'AWS Access Key ID', placeholder: 'Access Key ID', required: true },
+    { key: 'secretAccessKey', label: 'AWS Secret Access Key', placeholder: 'Secret Access Key', required: true },
+    { key: 'sessionToken', label: 'Session Token（可选）', placeholder: 'STS 临时凭证可填写' },
+    { key: 'region', label: 'AWS Region', placeholder: 'us-east-1', required: true },
+    { key: 'hostedZoneId', label: 'Hosted Zone ID（可选）', placeholder: 'Z0123456789ABC' },
+    { key: 'assumeRoleArn', label: 'Assume Role ARN（可选）', placeholder: 'arn:aws:iam::123456789012:role/Route53DNS01' },
+  ],
+  digitalocean: [{ key: 'authToken', label: 'DigitalOcean API Token', placeholder: '具有 DNS 写入权限的 API Token', required: true }],
+}
 
 // Keep aligned with CA shortcodes in the pinned lego v5.3.1 dependency.
 const acmeProviders: ACMEProvider[] = [
@@ -127,7 +152,8 @@ export default function App() {
   const [providerTestedURL, setProviderTestedURL] = useState('')
   const [providerTestResult, setProviderTestResult] = useState<ACMECheckResult | null>(null)
   const [acmeChallenge, setAcmeChallenge] = useState('http-01')
-  const [cloudflareToken, setCloudflareToken] = useState('')
+  const [dnsProvider, setDNSProvider] = useState('cloudflare')
+  const [dnsCredentials, setDNSCredentials] = useState<Record<string, string>>({})
   const [acmeEABKid, setAcmeEABKid] = useState('')
   const [acmeEABHMAC, setAcmeEABHMAC] = useState('')
   const [pfxDomains, setPfxDomains] = useState('')
@@ -403,10 +429,10 @@ export default function App() {
         ca: acmeCA.startsWith('custom:') ? 'custom' : acmeCA,
         ...(acmeCA.startsWith('custom:') ? { directoryUrl: acmeDirectoryURL, caName: customProviders.find(provider => acmeCA === 'custom:' + provider.id)?.name || 'Custom CA' } : {}),
         challenge: acmeChallenge,
-        ...(acmeChallenge === 'dns-01' ? { dnsProvider: 'cloudflare', dnsApiToken: cloudflareToken } : {}),
+        ...(acmeChallenge === 'dns-01' ? { dnsProvider, dnsCredentials } : {}),
         ...(acmeEABKid && acmeEABHMAC ? { eabKid: acmeEABKid, eabHmacKey: acmeEABHMAC } : {}),
       }) })
-      setCloudflareToken(''); setAcmeEABKid(''); setAcmeEABHMAC('')
+      setDNSCredentials({}); setAcmeEABKid(''); setAcmeEABHMAC('')
       if (approvalNotice(result)) { await refresh(); return }
       setNotice(`证书申请任务 ${result.jobId} 已创建。可在任务状态中查看结果。`); await refresh()
     } catch (e) { setError(e instanceof Error ? e.message : '证书申请失败') }
@@ -793,8 +819,12 @@ export default function App() {
         <label>联系邮箱<input type="email" value={acmeEmail} onChange={e => setAcmeEmail(e.target.value)} placeholder="admin@example.com" required/></label>
         <label>证书颁发机构<select value={acmeCA} onChange={e => selectACMEProvider(e.target.value)}><optgroup label="内置 ACME 服务商">{acmeProviders.map(provider => <option key={provider.code} value={provider.code}>{provider.name}（{provider.product}）</option>)}</optgroup>{customProviders.length > 0 && <optgroup label="自定义服务商">{customProviders.map(provider => <option key={provider.id} value={'custom:' + provider.id}>{provider.name}{provider.eabRequired ? '（需要 EAB）' : ''}</option>)}</optgroup>}</select><small>没有列出的 CA？请到左侧「服务商配置」添加它的 ACME Directory URL。</small></label>
         {acmeCA.startsWith('custom:') && <label className="wide-field">自定义 ACME Directory URL<input value={acmeDirectoryURL} readOnly/><small>该地址来自已保存的自定义服务商。更新地址请到「服务商配置」编辑并重新测试。</small></label>}
-        <label>域名验证方式<select value={acmeChallenge} onChange={e => setAcmeChallenge(e.target.value)}><option value="http-01">HTTP-01（需要公网 80 端口）</option><option value="dns-01">DNS-01（Cloudflare）</option></select></label>
-        {acmeChallenge === 'dns-01' && <label className="wide-field">Cloudflare DNS API Token<input type="password" value={cloudflareToken} onChange={e => setCloudflareToken(e.target.value)} placeholder="需要 Zone:Read + DNS:Edit 最小权限" required/><small>Token 将加密保存在控制中心；不会在 API 响应中回显。</small></label>}
+        <label>域名验证方式<select value={acmeChallenge} onChange={e => setAcmeChallenge(e.target.value)}><option value="http-01">HTTP-01（需要公网 80 端口）</option><option value="dns-01">DNS-01（自动创建并清理 TXT 记录）</option></select></label>
+        {acmeChallenge === 'dns-01' && <>
+          <label>DNS 服务商<select value={dnsProvider} onChange={e => { setDNSProvider(e.target.value); setDNSCredentials({}) }}><option value="cloudflare">Cloudflare</option><option value="alidns">阿里云 DNS（AliDNS）</option><option value="tencentcloud">腾讯云 DNSPod</option><option value="route53">AWS Route 53</option><option value="digitalocean">DigitalOcean DNS</option></select></label>
+          {dnsCredentialFields[dnsProvider].map(field => <label key={field.key}>{field.label}<input type="password" autoComplete="off" value={dnsCredentials[field.key] || ''} onChange={e => setDNSCredentials(current => ({ ...current, [field.key]: e.target.value }))} placeholder={field.placeholder} required={field.required}/></label>)}
+          <p className="hint wide">DNS API 凭据仅用于创建和清理 ACME TXT 验证记录，提交后由 SSLGuard Vault 加密保存；不会在 API 响应中回显。建议使用只允许管理目标 DNS Zone 的最小权限凭据。</p>
+        </>}
         {!['letsencrypt','letsencrypt-staging','zerossl'].includes(acmeCA) && <><label>External Account Binding KID<input value={acmeEABKid} onChange={e => setAcmeEABKid(e.target.value)} placeholder="CA 提供的 EAB KID（如需要）"/></label><label>External Account Binding HMAC Key<input type="password" value={acmeEABHMAC} onChange={e => setAcmeEABHMAC(e.target.value)} placeholder="CA 提供的 EAB HMAC Key（如需要）"/></label></>}
         <div className="acme-actions"><button className="primary" disabled={acmeLoading}>{acmeLoading ? '提交中…' : '申请并托管证书'}</button><span className="hint">通配符证书必须使用 DNS-01。签发完成后可下载 PEM 证书包。</span></div>
       </form></section>
