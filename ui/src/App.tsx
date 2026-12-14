@@ -375,6 +375,7 @@ export default function App() {
     setError(''); setNotice('')
     try {
       await api<{ status: string }>('/api/v1/acme/providers/' + encodeURIComponent(provider.id), { method: 'DELETE' })
+      if (acmeCA === 'custom:' + provider.id) { setAcmeCA('letsencrypt'); setProviderDirectoryURL('') }
       if (editingProviderId === provider.id) {
         setEditingProviderId(''); setProviderName(''); setProviderDirectoryURL(''); setProviderTestResult(null); setProviderTestedURL('')
       }
