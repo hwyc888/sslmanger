@@ -418,3 +418,51 @@ func TestSecurityAcceptanceOperationalInventoryReadsAreAudited(t *testing.T) {
 		}
 	}
 }
+
+
+func TestSecurityAcceptanceDomainAndDiscoveryInventoryReadsAreAudited(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "inventory-reads.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	app := New(store, "bootstrap-secret", "enrollment-secret", filepath.Join(dir, "enrollment.token"), nil, false, "test")
+	for _, path := range []string{
+		"/api/v1/domain-groups",
+		"/api/v1/domains",
+		"/api/v1/certificates",
+	} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer bootstrap-secret")
+		res := httptest.NewRecorder()
+		app.Handler().ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("GET %s status=%d body=%s", path, res.Code, res.Body.String())
+		}
+	}
+
+	logs, err := store.ListAuditLogs(100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"domain_group.list": "domain-groups",
+		"domain.inventory.read": "domains",
+		"certificate.discovery.inventory.read": "discovered-certificates",
+	}
+	for _, item := range logs {
+		resource, ok := want[item.Action]
+		if !ok {
+			continue
+		}
+		if item.Actor != "bootstrap-admin" || item.Resource != resource || item.Result != "success" {
+			t.Errorf("unexpected audit entry for %s: actor=%q resource=%q result=%q", item.Action, item.Actor, item.Resource, item.Result)
+		}
+		delete(want, item.Action)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing inventory read audit events: %v", want)
+	}
+}
