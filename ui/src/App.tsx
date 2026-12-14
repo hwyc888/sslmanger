@@ -747,7 +747,7 @@ export default function App() {
           <article className="provider-summary"><span>商业 CA 专有 API</span><strong>未接入</strong><small>购买、订单及厂商专有续期 API 仍需单独开发</small></article>
         </div>
         <section className="panel provider-notice"><strong>接入与安全说明</strong><p>自定义服务商必须提供公开可访问的 HTTPS ACME Directory。SSLGuard 会在保存前读取并验证 Directory 元数据，自动识别是否要求 EAB；为防止 SSRF，当前拒绝 localhost、内网、链路本地和保留 IP 地址。</p><p>内置目录代码不代表已使用每家 CA 的真实生产账户完成签发验收。商业证书也可通过 PEM / CRT / KEY 或 PFX / P12 导入；手动导入不等于厂商 API 接入，也不会自动续期。</p></section>
-        <section className="panel provider-editor">
+        {isAdmin && <section className="panel provider-editor">
           <div className="panel-head"><div><p className="eyebrow">CUSTOM ACME DIRECTORY</p><h2>{editingProviderId ? '编辑自定义服务商' : '添加自定义服务商'}</h2></div><span className="muted">支持其他 ACME CA / 企业公网 ACME 服务</span></div>
           <form className="acme-form" onSubmit={saveCustomProvider}>
             <label>服务商名称<input value={providerName} onChange={e => { setProviderName(e.target.value); setProviderTestResult(null); setProviderTestedURL('') }} maxLength={80} placeholder="例如：My Enterprise CA" required/></label>
@@ -758,7 +758,7 @@ export default function App() {
             </div>
             <div className="acme-actions"><button className="primary" disabled={providerSaving || providerTesting || !providerName.trim() || providerTestedURL !== providerDirectoryURL.trim()}>{providerSaving ? '保存中…' : editingProviderId ? '保存修改' : '添加服务商'}</button>{editingProviderId && <button type="button" className="ghost" onClick={() => { setEditingProviderId(''); setProviderName(''); setProviderDirectoryURL(''); setProviderTestResult(null); setProviderTestedURL('') }}>取消编辑</button>}<span className="hint">保存前必须测试 Directory；EAB 凭据只在申请证书时输入，不保存在服务商目录中。</span></div>
           </form>
-        </section>
+        </section>}
         {customProviders.length > 0 && <>
           <div className="provider-list-head"><div><p className="eyebrow">CUSTOM PROVIDERS</p><h2>已添加的自定义服务商</h2></div><span className="muted">{customProviders.length} 个</span></div>
           <div className="provider-grid">
@@ -766,7 +766,7 @@ export default function App() {
               <div className="provider-card-top"><span className="provider-monogram">{provider.name.slice(0,2).toUpperCase()}</span><span className="provider-env">已保存</span></div>
               <h3>{provider.name}</h3><p className="provider-product">{provider.eabRequired ? 'ACME · 要求 EAB' : 'ACME · 未声明必须使用 EAB'}</p>
               <p className="provider-directory" title={provider.directoryUrl}>{provider.directoryUrl}</p>
-              <div className="provider-card-foot"><button type="button" className="link-button" onClick={() => { selectACMEProvider('custom:' + provider.id); setActivePage('certificates') }}>申请证书</button><button type="button" className="link-button" onClick={() => editCustomProvider(provider)}>编辑</button><button type="button" className="link-button danger-text" onClick={() => void deleteCustomProvider(provider)}>删除</button></div>
+              <div className="provider-card-foot"><button type="button" className="link-button" onClick={() => { selectACMEProvider('custom:' + provider.id); setActivePage('certificates') }}>申请证书</button>{isAdmin && <><button type="button" className="link-button" onClick={() => editCustomProvider(provider)}>编辑</button><button type="button" className="link-button danger-text" onClick={() => void deleteCustomProvider(provider)}>删除</button></>}</div>
             </article>)}
           </div>
         </>}
