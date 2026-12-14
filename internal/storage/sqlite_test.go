@@ -337,3 +337,53 @@ func TestStoreCreateJobsIsAtomic(t *testing.T) {
 		t.Fatalf("failed batch job insert was not rolled back: %v", err)
 	}
 }
+
+
+func TestStoreCreateDomainsAndJobsIsAtomic(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "domain-import.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	now := time.Now().UTC()
+	if err := store.CreateDomain(domain.Domain{
+		ID: "existing", Hostname: "existing.example.com", Port: 443, SNI: "existing.example.com", CreatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	domains := []domain.Domain{
+		{ID: "import-one", Hostname: "one.example.com", Port: 443, SNI: "one.example.com", CreatedAt: now},
+		{ID: "import-two", Hostname: "existing.example.com", Port: 443, SNI: "existing.example.com", CreatedAt: now},
+	}
+	jobs := []domain.Job{
+		{ID: "import-job-one", DomainID: "import-one", Kind: "certificate_probe", Status: "queued", CreatedAt: now, UpdatedAt: now},
+		{ID: "import-job-two", DomainID: "import-two", Kind: "certificate_probe", Status: "queued", CreatedAt: now, UpdatedAt: now},
+	}
+	if err := store.CreateDomainsAndJobs(domains, jobs); err == nil {
+		t.Fatal("duplicate domain should fail the complete import transaction")
+	}
+	if _, err := store.GetDomain("import-one"); err != sql.ErrNoRows {
+		t.Fatalf("failed import partially inserted first domain: %v", err)
+	}
+	if _, err := store.GetJob("import-job-one"); err != sql.ErrNoRows {
+		t.Fatalf("failed import partially inserted first job: %v", err)
+	}
+
+	domains[1] = domain.Domain{ID: "import-two", Hostname: "two.example.com", Port: 8443, SNI: "two.example.com", CreatedAt: now}
+	if err := store.CreateDomainsAndJobs(domains, jobs); err != nil {
+		t.Fatalf("create domains and probe jobs atomically: %v", err)
+	}
+	for index, item := range domains {
+		stored, err := store.GetDomain(item.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.Hostname != item.Hostname || stored.Port != item.Port || stored.SNI != item.SNI {
+			t.Fatalf("imported domain mismatch: got %#v, want %#v", stored, item)
+		}
+		if _, err := store.GetJob(jobs[index].ID); err != nil {
+			t.Fatalf("imported domain probe job missing: %v", err)
+		}
+	}
+}

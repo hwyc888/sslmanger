@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 
 type Domain = { id: string; hostname: string; port: number; sni: string; status: string; lastProbeAt?: string; lastError?: string }
 type DomainBatchEditDraft = { id: string; hostname: string; port: string; sni: string }
+type DomainImportPreviewItem = { row: number; hostname: string; port: number; sni: string; valid: boolean; duplicate: boolean; error?: string }
+type DomainImportPreview = { items: DomainImportPreviewItem[]; validCount: number; errorCount: number }
 type Certificate = { id: string; domainId: string; hostname: string; issuer: string; subject: string; fingerprintSha256: string; dnsNames: string[]; notBefore: string; notAfter: string; chainValid: boolean; chainError?: string }
 type ManagedCertificate = { id: string; domains: string[]; ca: string; email: string; challenge: string; dnsProvider?: string; issuer: string; subject: string; serialNumber: string; fingerprintSha256: string; notBefore: string; notAfter: string; status: string; lastIssuedAt: string }
 type ManagedCertificateVersion = { id: string; certificateId: string; version: number; domains: string[]; ca: string; issuer: string; subject: string; serialNumber: string; fingerprintSha256: string; notBefore: string; notAfter: string; status: string; replacedAt: string }
@@ -85,7 +87,7 @@ const pageMeta: Record<DashboardPage, { eyebrow: string; title: string }> = {
 const api = async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
   const token = sessionStorage.getItem('sslguard-token') || ''
   const headers = new Headers(init.headers)
-  if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
+  if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
   headers.set('Authorization', `Bearer ${token}`)
   const response = await fetch(path, { ...init, headers })
   const body = await response.json().catch(() => ({}))
@@ -148,6 +150,10 @@ export default function App() {
   const [selectedDomainIds, setSelectedDomainIds] = useState<string[]>([])
   const [batchEditDomains, setBatchEditDomains] = useState<DomainBatchEditDraft[]>([])
   const [domainBatchBusy, setDomainBatchBusy] = useState(false)
+  const [domainImportFile, setDomainImportFile] = useState<File | null>(null)
+  const [domainImportPreview, setDomainImportPreview] = useState<DomainImportPreview | null>(null)
+  const [domainImportBusy, setDomainImportBusy] = useState(false)
+  const [domainImportInputKey, setDomainImportInputKey] = useState(0)
   const [acmeDomains, setAcmeDomains] = useState('')
   const [acmeEmail, setAcmeEmail] = useState('')
   const [acmeCA, setAcmeCA] = useState('letsencrypt')
@@ -563,6 +569,34 @@ export default function App() {
   }
 
 
+  async function previewDomainImport() {
+    if (!domainImportFile) return
+    setDomainImportBusy(true); setError(''); setNotice('')
+    try {
+      const form = new FormData()
+      form.append('file', domainImportFile)
+      const result = await api<DomainImportPreview>('/api/v1/domains/import/preview', { method: 'POST', body: form })
+      setDomainImportPreview(result)
+      setNotice('导入预览完成：' + result.validCount + ' 个可导入，' + result.errorCount + ' 个需要修正。')
+    } catch (e) { setError(e instanceof Error ? e.message : '读取域名导入文件失败'); setDomainImportPreview(null) }
+    finally { setDomainImportBusy(false) }
+  }
+
+  async function commitDomainImport() {
+    if (!domainImportFile || !domainImportPreview || domainImportPreview.validCount === 0 || domainImportPreview.errorCount > 0) return
+    if (!window.confirm('确认导入 ' + domainImportPreview.validCount + ' 个域名并立即创建证书巡检任务吗？')) return
+    setDomainImportBusy(true); setError(''); setNotice('')
+    try {
+      const form = new FormData()
+      form.append('file', domainImportFile)
+      const result = await api<{ count: number; jobIds: string[] }>('/api/v1/domains/import', { method: 'POST', body: form })
+      setNotice('成功导入 ' + result.count + ' 个域名，并已创建对应的证书巡检任务。')
+      setDomainImportFile(null); setDomainImportPreview(null); setDomainImportInputKey(value => value + 1)
+      await refresh()
+    } catch (e) { setError(e instanceof Error ? e.message : '批量导入域名失败') }
+    finally { setDomainImportBusy(false) }
+  }
+
   async function testDNSProviderPermissions() {
     setError(''); setNotice(''); setDNSTestResult(null); setDNSTesting(true)
     try {
@@ -969,6 +1003,21 @@ export default function App() {
       </section>}
       {canOperate && (
 <section data-page="servers" className="panel add-panel"><div><p className="eyebrow">{editingDomainId ? 'EDIT TARGET' : 'NEW TARGET'}</p><h2>{editingDomainId ? '编辑监控域名' : '添加监控域名'}</h2><p className="muted">{editingDomainId ? '修改域名、端口或 TLS SNI 后会自动重新创建巡检任务。' : '输入域名后，系统将自动探测公开 TLS 证书。'}</p></div><form onSubmit={addDomain} className="add-form"><input value={hostname} onChange={e => setHostname(e.target.value)} placeholder="例如 www.example.com" required/><input className="port-input" type="number" min="1" max="65535" value={port} onChange={e => setPort(e.target.value)} required/>{editingDomainId && <input className="sni-input" value={domainSNI} onChange={e => setDomainSNI(e.target.value)} placeholder="TLS SNI（留空则跟随域名）" aria-label="TLS SNI"/>}<button className="primary" disabled={loading}>{loading ? '提交中…' : editingDomainId ? '保存修改' : '+ 添加域名'}</button>{editingDomainId && <button type="button" className="ghost" onClick={cancelDomainEdit}>取消编辑</button>}</form><p className="hint wide">公开证书探测不需要私钥；探测私有网络需显式启用 --allow-private-probes。</p></section>
+      <section data-page="servers" className="panel domain-import-panel">
+  <div className="panel-head"><div><p className="eyebrow">BULK IMPORT</p><h2>批量导入域名</h2></div><span className="muted">CSV / Excel (.xlsx)</span></div>
+  <p className="muted">支持最多 100 个域名、5 MiB 文件。表头必须包含 hostname（也支持 host / domain）；port 可选，默认 443；sni 可选，默认跟随域名。Excel 读取第一张工作表。</p>
+  <div className="domain-import-actions">
+    <label className="domain-import-file">选择 CSV / XLSX 文件<input key={domainImportInputKey} type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={domainImportBusy} onChange={e => { setDomainImportFile(e.target.files?.[0] || null); setDomainImportPreview(null); setError(''); setNotice('') }}/></label>
+    <span className="domain-import-filename">{domainImportFile?.name || '尚未选择文件'}</span>
+    <button type="button" className="ghost" disabled={!domainImportFile || domainImportBusy} onClick={() => void previewDomainImport()}>{domainImportBusy ? '处理中…' : '预览并校验'}</button>
+    <button type="button" className="primary" disabled={!domainImportFile || !domainImportPreview || domainImportPreview.validCount === 0 || domainImportPreview.errorCount > 0 || domainImportBusy} onClick={() => void commitDomainImport()}>{domainImportBusy ? '导入中…' : '确认导入'}</button>
+  </div>
+  {domainImportPreview && <div className="domain-import-preview">
+    <div className="domain-import-summary"><strong>预览结果</strong><span className="import-valid-count">{domainImportPreview.validCount} 个可导入</span><span className={domainImportPreview.errorCount > 0 ? 'import-error-count' : 'import-valid-count'}>{domainImportPreview.errorCount} 个问题</span></div>
+    {domainImportPreview.errorCount > 0 && <p className="domain-import-warning">存在格式错误或重复域名。为避免部分导入，请修正文件后重新预览；当前不会写入任何数据。</p>}
+    <div className="table-wrap"><table><thead><tr><th>行</th><th>域名</th><th>端口</th><th>TLS SNI</th><th>校验结果</th></tr></thead><tbody>{domainImportPreview.items.map(item => <tr key={item.row}><td>{item.row}</td><td>{item.hostname || '—'}</td><td>{item.port || '—'}</td><td>{item.sni || '—'}</td><td><span className={item.valid ? 'import-valid-count' : 'import-error-count'}>{item.valid ? '可导入' : item.error || '无效'}</span></td></tr>)}</tbody></table></div>
+  </div>}
+</section>
 )}
       {canOperate && (
 <section data-page="certificates" className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">ACME ISSUANCE</p><h2>申请 / 托管新证书</h2></div><span className="muted">Let's Encrypt · ZeroSSL · 其他 ACME CA</span></div><form onSubmit={issueCertificate} className="acme-form">
