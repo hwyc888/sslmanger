@@ -655,6 +655,25 @@ export default function App() {
         <div className="acme-actions"><button className="primary" disabled={policySaving || !policyCertificateId}>{policySaving ? '保存中…' : '保存自动续期策略'}</button><span className="hint">{renewalPolicies.find(item => item.certificateId === policyCertificateId)?.lastSuccessAt ? '上次续期成功：' + date(renewalPolicies.find(item => item.certificateId === policyCertificateId)?.lastSuccessAt) : '尚无自动续期成功记录。'}</span></div>
       </form></section>
 )}
+      {canOperate && activePage === 'providers' && <section data-page="providers" className="provider-center">
+        <div className="provider-summary-grid">
+          <article className="provider-summary"><span>ACME 目录选项</span><strong>{acmeProviders.length}</strong><small>与当前锁定的 lego v5.3.1 目录代码一致</small></article>
+          <article className="provider-summary"><span>自动 EAB 处理</span><strong>1</strong><small>ZeroSSL 由服务端自动获取 EAB</small></article>
+          <article className="provider-summary"><span>商业 CA 专有 API</span><strong>未接入</strong><small>厂商购买、订单及专有续期 API 尚未连接</small></article>
+        </div>
+        <section className="panel provider-notice"><strong>接入状态说明</strong><p>下列选项表示当前 ACME 客户端内置的 CA 目录代码，不代表已使用每家厂商的真实生产账户完成签发验收。CI 使用 Pebble 验证通用 ACME 流程；各 CA 的账号资格、EAB、产品策略和生产签发仍需逐家验收。</p><p>商业证书也可通过证书管理中的 PEM / CRT / KEY 或 PFX / P12 导入。手动导入不等于厂商 API 接入，也不会自动续期。</p></section>
+        <div className="provider-list-head"><div><p className="eyebrow">ACME CERTIFICATE AUTHORITIES</p><h2>ACME 发行商目录</h2></div><span className="muted">生产与测试目录分开标识</span></div>
+        <div className="provider-grid">
+          {acmeProviders.map(provider => <article className="provider-card" key={provider.code}>
+            <div className="provider-card-top"><span className="provider-monogram">{provider.name.slice(0, 2).toUpperCase()}</span><span className={provider.environment === 'staging' ? 'provider-env staging' : 'provider-env'}>{provider.environment === 'staging' ? '测试环境' : '生产目录'}</span></div>
+            <h3>{provider.name}</h3><p className="provider-product">{provider.product}</p>
+            <dl><div><dt>目录代码</dt><dd><code>{provider.code}</code></dd></div><div><dt>EAB</dt><dd>{provider.eab === 'none' ? '不要求' : provider.eab === 'automatic' ? 'SSLGuard 自动获取' : '以 CA 元数据要求为准'}</dd></div></dl>
+            <p className="provider-directory" title={provider.directory}>{provider.directory}</p>
+            <div className="provider-card-foot"><span className="provider-pending">真实生产账户待验收</span><button type="button" className="link-button" onClick={() => { setAcmeCA(provider.code); setActivePage('certificates') }}>选择此 CA</button></div>
+          </article>)}
+        </div>
+        <section className="panel provider-manual"><div><p className="eyebrow">COMMERCIAL CERTIFICATE IMPORT</p><h2>商业证书手动导入</h2><p className="muted">支持 PEM / CRT / KEY 与 PFX / P12；导入后统一纳入证书管理、版本历史和部署流程。</p></div><button type="button" className="primary" onClick={() => setActivePage('certificates')}>前往证书导入</button></section>
+      </section>}
       {canOperate && (
 <section data-page="servers" className="panel add-panel"><div><p className="eyebrow">NEW TARGET</p><h2>添加监控域名</h2><p className="muted">输入域名后，系统将自动探测公开 TLS 证书。</p></div><form onSubmit={addDomain} className="add-form"><input value={hostname} onChange={e => setHostname(e.target.value)} placeholder="例如 www.example.com" required/><input className="port-input" type="number" min="1" max="65535" value={port} onChange={e => setPort(e.target.value)} required/><button className="primary" disabled={loading}>{loading ? '提交中…' : '+ 添加域名'}</button></form><p className="hint wide">公开证书探测不需要私钥；探测私有网络需显式启用 --allow-private-probes。</p></section>
 )}
