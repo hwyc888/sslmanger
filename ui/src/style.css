@@ -19,3 +19,28 @@
 
 .agent-entry{border-bottom:1px solid #f0f2f5;padding:13px 0}.agent-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}.agent-entry .agent-row{padding:0;border-bottom:0}.agent-upgrade-form{display:grid;grid-template-columns:minmax(130px,1fr) minmax(180px,1.6fr);gap:10px;margin:12px 0 2px 41px;padding:13px;background:#f7faff;border:1px solid #e2ebf5;border-radius:8px}.agent-upgrade-form label{display:flex;flex-direction:column;gap:5px;font-size:10px;font-weight:650;color:#64758a}.agent-upgrade-form input{width:100%;min-width:0;border:1px solid #dce4ed;border-radius:7px;padding:9px 10px;font:inherit;font-size:11px;background:#fff;color:#34475f}.agent-upgrade-form input:focus{outline:none;border-color:#4b9ce8;box-shadow:0 0 0 3px #4b9ce81a}.agent-upgrade-form label small{font-size:9px;font-weight:400;color:#96a3b3}.agent-upgrade-actions{grid-column:1/-1;display:flex;align-items:center;gap:12px;flex-wrap:wrap}.agent-upgrade-actions .hint{line-height:1.5}
 @media(max-width:680px){.agent-row{flex-wrap:wrap}.agent-actions{width:100%;margin-left:41px}.agent-upgrade-form{grid-template-columns:1fr;margin-left:0}.agent-upgrade-actions{align-items:flex-start;flex-direction:column}}
+
+
+/* Sidebar-driven page navigation */
+.sidebar nav button.nav-link{appearance:none;display:block;width:100%;border:0;border-radius:8px;padding:11px;background:transparent;color:#aebed1;text-align:left;font:inherit;font-size:13px;cursor:pointer}
+.sidebar nav button.nav-link:hover{background:#1a3552;color:#fff}
+.sidebar nav button.nav-link.active{background:#234365;color:#fff;box-shadow:inset 3px 0 #46a6ff}
+.main-content[data-active-page="overview"] [data-page]:not([data-page~="overview"]),
+.main-content[data-active-page="servers"] [data-page]:not([data-page~="servers"]),
+.main-content[data-active-page="certificates"] [data-page]:not([data-page~="certificates"]),
+.main-content[data-active-page="renewal"] [data-page]:not([data-page~="renewal"]),
+.main-content[data-active-page="notifications"] [data-page]:not([data-page~="notifications"]),
+.main-content[data-active-page="notification-events"] [data-page]:not([data-page~="notification-events"]),
+.main-content[data-active-page="approvals"] [data-page]:not([data-page~="approvals"]),
+.main-content[data-active-page="agents"] [data-page]:not([data-page~="agents"]),
+.main-content[data-active-page="deployments"] [data-page]:not([data-page~="deployments"]),
+.main-content[data-active-page="access"] [data-page]:not([data-page~="access"]),
+.main-content[data-active-page="audit"] [data-page]:not([data-page~="audit"]),
+.main-content[data-active-page="providers"] [data-page]:not([data-page~="providers"]){display:none!important}
+.main-content[data-active-page="servers"] .content-grid,
+.main-content[data-active-page="agents"] .content-grid{grid-template-columns:minmax(0,1fr)}
+@media(max-width:680px){
+  .sidebar nav{display:flex;flex-direction:row;gap:6px;padding-top:10px;overflow-x:auto;overscroll-behavior-x:contain}
+  .sidebar nav .nav-label{display:none}
+  .sidebar nav button.nav-link{width:auto;flex:0 0 auto;white-space:nowrap;padding:9px 11px;font-size:11px}
+}
