@@ -215,3 +215,10 @@
   .dns-permission-test{align-items:stretch;flex-direction:column}
   .dns-permission-test button{width:100%}
 }
+
+
+.domain-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.domain-actions .link-button{padding:5px 2px}
+.domain-actions .link-button:disabled{opacity:.45;cursor:not-allowed}
+.domain-actions .danger-text{color:#b94b4b}
+.add-form .sni-input{flex:1;min-width:180px}
