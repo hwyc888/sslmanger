@@ -18,6 +18,8 @@ type AuditEntry = { id: string; actor: string; action: string; resource: string;
 type DashboardPage = 'overview' | 'servers' | 'certificates' | 'renewal' | 'notifications' | 'notification-events' | 'approvals' | 'agents' | 'deployments' | 'access' | 'audit' | 'providers'
 
 type ACMEProvider = { code: string; name: string; product: string; directory: string; environment: 'production' | 'staging'; eab: 'none' | 'automatic' | 'server' }
+type CustomACMEProvider = { id: string; name: string; directoryUrl: string; eabRequired: boolean; createdAt: string; updatedAt: string }
+type ACMECheckResult = { directoryUrl: string; externalAccountRequired: boolean }
 
 // Keep aligned with CA shortcodes in the pinned lego v5.3.1 dependency.
 const acmeProviders: ACMEProvider[] = [
@@ -88,6 +90,7 @@ export default function App() {
   const [domains, setDomains] = useState<Domain[]>([])
   const [certificates, setCertificates] = useState<Certificate[]>([])
   const [managedCertificates, setManagedCertificates] = useState<ManagedCertificate[]>([])
+  const [customProviders, setCustomProviders] = useState<CustomACMEProvider[]>([])
   const [agents, setAgents] = useState<Agent[]>([])
   const [agentTasks, setAgentTasks] = useState<AgentTask[]>([])
   const [deploymentTasks, setDeploymentTasks] = useState<DeploymentTask[]>([])
@@ -115,6 +118,13 @@ export default function App() {
   const [acmeDomains, setAcmeDomains] = useState('')
   const [acmeEmail, setAcmeEmail] = useState('')
   const [acmeCA, setAcmeCA] = useState('letsencrypt')
+  const [providerName, setProviderName] = useState('')
+  const [providerDirectoryURL, setProviderDirectoryURL] = useState('')
+  const [editingProviderId, setEditingProviderId] = useState('')
+  const [providerTesting, setProviderTesting] = useState(false)
+  const [providerSaving, setProviderSaving] = useState(false)
+  const [providerTestedURL, setProviderTestedURL] = useState('')
+  const [providerTestResult, setProviderTestResult] = useState<ACMECheckResult | null>(null)
   const [acmeChallenge, setAcmeChallenge] = useState('http-01')
   const [cloudflareToken, setCloudflareToken] = useState('')
   const [acmeEABKid, setAcmeEABKid] = useState('')
@@ -161,7 +171,7 @@ export default function App() {
     try {
       const identity = await api<AccessSession>('/api/v1/session')
       setSession(identity)
-      const [d, c, m, a, t, p, deployments, approvalResult] = await Promise.all([
+      const [d, c, m, a, t, p, deployments, approvalResult, providerResult] = await Promise.all([
         api<{ items: Domain[] }>('/api/v1/domains'),
         api<{ items: Certificate[] }>('/api/v1/certificates'),
         api<{ items: ManagedCertificate[] }>('/api/v1/managed-certificates'),
@@ -170,9 +180,10 @@ export default function App() {
         api<{ items: RenewalPolicy[] }>('/api/v1/renewal-policies'),
         api<{ items: DeploymentTask[] }>('/api/v1/deployments?limit=100'),
         api<{ items: ApprovalRequest[] }>('/api/v1/approvals'),
+        api<{ items: CustomACMEProvider[] }>('/api/v1/acme/providers'),
       ])
       setDomains(d.items); setCertificates(c.items); setManagedCertificates(m.items); setAgents(a.items); setAgentTasks(t.items); setDeploymentTasks(deployments.items)
-      setRenewalPolicies(p.items); setApprovals(approvalResult.items)
+      setRenewalPolicies(p.items); setApprovals(approvalResult.items); setCustomProviders(providerResult.items)
       if (identity.role === 'viewer') {
         setNotificationSettings(null); setNotificationEvents([])
       } else {
