@@ -221,10 +221,11 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "authenticated session required")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{
-		"id":   identity.ID,
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id": identity.ID,
 		"name": identity.Name,
 		"role": identity.Role,
+		"scoped": identity.Scoped,
 	})
 }
 

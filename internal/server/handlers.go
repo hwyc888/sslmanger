@@ -18,6 +18,161 @@ type createDomainRequest struct {
 	Hostname string `json:"hostname"`
 	Port     int    `json:"port"`
 	SNI      string `json:"sni"`
+	GroupID  string `json:"groupId"`
+}
+
+type domainGroupRequest struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+func normalizeDomainGroupRequest(req domainGroupRequest) (string, string, error) {
+	name := strings.TrimSpace(req.Name)
+	description := strings.TrimSpace(req.Description)
+	if name == "" || len(name) > 64 {
+		return "", "", fmt.Errorf("分组名称不能为空且不能超过 64 个字符")
+	}
+	if len(description) > 256 {
+		return "", "", fmt.Errorf("分组描述不能超过 256 个字符")
+	}
+	return name, description, nil
+}
+
+func (s *Server) validateDomainGroupID(w http.ResponseWriter, groupID string) bool {
+	if groupID == "" {
+		return true
+	}
+	if _, err := s.store.GetDomainGroup(groupID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusBadRequest, "invalid_group", "domain group not found")
+		} else {
+			writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		}
+		return false
+	}
+	return true
+}
+
+func (s *Server) handleListDomainGroups(w http.ResponseWriter, r *http.Request) {
+	groups, err := s.store.ListDomainGroups()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	domains, err := s.store.ListDomains()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	domains, err = s.filterDomainsByAccessScope(r, domains)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	counts := make(map[string]int, len(groups))
+	for _, item := range domains {
+		if item.GroupID != "" {
+			counts[item.GroupID]++
+		}
+	}
+	identity, _ := requestAccessIdentity(r)
+	scoped := identity.Role != "admin" && identity.Scoped
+	visible := make([]domain.DomainGroup, 0, len(groups))
+	for _, item := range groups {
+		item.DomainCount = counts[item.ID]
+		if scoped && item.DomainCount == 0 {
+			continue
+		}
+		visible = append(visible, item)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": visible})
+}
+
+func (s *Server) handleCreateDomainGroup(w http.ResponseWriter, r *http.Request) {
+	if !s.requireGlobalResourceScope(w, r) {
+		return
+	}
+	var req domainGroupRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	name, description, err := normalizeDomainGroupRequest(req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_group", err.Error())
+		return
+	}
+	id, err := security.NewID()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "id_error", err.Error())
+		return
+	}
+	now := time.Now().UTC()
+	item := domain.DomainGroup{ID: id, Name: name, Description: description, CreatedAt: now, UpdatedAt: now}
+	if err = s.store.CreateDomainGroup(item); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			writeError(w, http.StatusConflict, "group_exists", "domain group name already exists")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	s.recordAudit(r, "domain_group.create", item.ID, "created")
+	writeJSON(w, http.StatusCreated, map[string]any{"group": item})
+}
+
+func (s *Server) handleUpdateDomainGroup(w http.ResponseWriter, r *http.Request) {
+	if !s.requireGlobalResourceScope(w, r) {
+		return
+	}
+	id := r.PathValue("id")
+	item, err := s.store.GetDomainGroup(id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "not_found", "domain group not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	var req domainGroupRequest
+	if err = decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	name, description, err := normalizeDomainGroupRequest(req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_group", err.Error())
+		return
+	}
+	item.Name, item.Description, item.UpdatedAt = name, description, time.Now().UTC()
+	if err = s.store.UpdateDomainGroup(item); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			writeError(w, http.StatusConflict, "group_exists", "domain group name already exists")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	s.recordAudit(r, "domain_group.update", id, "updated")
+	writeJSON(w, http.StatusOK, map[string]any{"group": item})
+}
+
+func (s *Server) handleDeleteDomainGroup(w http.ResponseWriter, r *http.Request) {
+	if !s.requireGlobalResourceScope(w, r) {
+		return
+	}
+	id := r.PathValue("id")
+	if err := s.store.DeleteDomainGroup(id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "not_found", "domain group not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	s.recordAudit(r, "domain_group.delete", id, "deleted_domains_ungrouped")
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted", "domains": "ungrouped"})
 }
 
 func (s *Server) handleListDomains(w http.ResponseWriter, r *http.Request) {
@@ -63,12 +218,15 @@ func (s *Server) handleCreateDomain(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if !s.validateDomainGroupID(w, req.GroupID) {
+		return
+	}
 	id, err := security.NewID()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "id_error", err.Error())
 		return
 	}
-	d := domain.Domain{ID: id, Hostname: host, Port: req.Port, SNI: sni, Status: "pending", CreatedAt: time.Now().UTC()}
+	d := domain.Domain{ID: id, Hostname: host, Port: req.Port, SNI: sni, GroupID: req.GroupID, Status: "pending", CreatedAt: time.Now().UTC()}
 	if err = s.store.CreateDomain(d); err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			writeError(w, http.StatusConflict, "domain_exists", "domain and port already exist")
@@ -90,6 +248,7 @@ type updateDomainRequest struct {
 	Hostname string  `json:"hostname"`
 	Port     int     `json:"port"`
 	SNI      *string `json:"sni"`
+	GroupID  *string `json:"groupId"`
 }
 
 func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
@@ -138,6 +297,16 @@ func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if req.GroupID != nil {
+		groupID := strings.TrimSpace(*req.GroupID)
+		if groupID != d.GroupID && !s.requireGlobalResourceScope(w, r) {
+			return
+		}
+		if !s.validateDomainGroupID(w, groupID) {
+			return
+		}
+		d.GroupID = groupID
+	}
 	d.Hostname, d.Port, d.SNI = host, port, sni
 	d.Status, d.LastProbeAt, d.LastError = "pending", nil, ""
 	if err = s.store.UpdateDomain(d); err != nil {
@@ -192,10 +361,11 @@ type batchDomainIDsRequest struct {
 }
 
 type batchUpdateDomainItem struct {
-	ID       string `json:"id"`
-	Hostname string `json:"hostname"`
-	Port     int    `json:"port"`
-	SNI      string `json:"sni"`
+	ID       string  `json:"id"`
+	Hostname string  `json:"hostname"`
+	Port     int     `json:"port"`
+	SNI      string  `json:"sni"`
+	GroupID  *string `json:"groupId"`
 }
 
 type batchUpdateDomainsRequest struct {
@@ -352,6 +522,18 @@ func (s *Server) handleBatchUpdateDomains(w http.ResponseWriter, r *http.Request
 				writeError(w, http.StatusBadRequest, "invalid_sni", err.Error())
 				return
 			}
+		}
+		if input.GroupID != nil {
+			groupID := strings.TrimSpace(*input.GroupID)
+			if groupID != item.GroupID {
+				if !s.requireGlobalResourceScope(w, r) {
+					return
+				}
+			}
+			if !s.validateDomainGroupID(w, groupID) {
+				return
+			}
+			item.GroupID = groupID
 		}
 		item.Hostname, item.Port, item.SNI = host, port, sni
 		item.Status, item.LastProbeAt, item.LastError = "pending", nil, ""
