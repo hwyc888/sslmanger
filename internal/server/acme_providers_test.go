@@ -2,8 +2,8 @@ package server
 
 import (
 	"net/http"
-	"strings"
 	"net/http/httptest"
+	"strings"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -53,10 +53,6 @@ func TestCustomACMEProviderRoutesAreBootstrapAdminOnly(t *testing.T) {
 		t.Fatalf("unsafe directory test status=%d body=%s", res.Code, res.Body.String())
 	}
 }
-package server
-
-import "testing"
-
 func TestDNSCredentialValuesAreRedactedFromErrors(t *testing.T) {
 	secrets := map[string]string{
 		"accessKeyId": "test-access-id",
