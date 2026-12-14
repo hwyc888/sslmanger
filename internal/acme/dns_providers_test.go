@@ -155,4 +155,7 @@ func TestTestDNSProviderRejectsWildcardAndUnknownProvider(t *testing.T) {
 	if _, err := TestDNSProvider(context.Background(), "unknown", "example.com", map[string]string{"token":"test"}); err == nil {
 		t.Fatal("unknown DNS provider must be rejected")
 	}
+	if _, err := TestDNSProvider(context.Background(), "cloudflare", "192.0.2.1", map[string]string{"apiToken":"test"}); err == nil {
+		t.Fatal("IP addresses must not be accepted as DNS test zones")
+	}
 }

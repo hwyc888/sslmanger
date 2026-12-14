@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -143,8 +144,8 @@ func TestDNSProvider(ctx context.Context, name, domainName string, credentials m
 		return DNSPermissionTestResult{}, errors.New("unsupported DNS-01 provider")
 	}
 	domains, err := normalizeDomains([]string{domainName})
-	if err != nil || len(domains) != 1 || strings.HasPrefix(domains[0], "*.") {
-		return DNSPermissionTestResult{}, errors.New("enter a valid DNS zone domain without a wildcard")
+	if err != nil || len(domains) != 1 || strings.HasPrefix(domains[0], "*.") || net.ParseIP(domains[0]) != nil {
+		return DNSPermissionTestResult{}, errors.New("enter a valid DNS hostname, not an IP address or wildcard")
 	}
 	provider, err := newDNS01Provider(providerName, credentials)
 	if err != nil {

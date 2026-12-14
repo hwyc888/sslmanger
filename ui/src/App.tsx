@@ -841,12 +841,14 @@ export default function App() {
         {acmeChallenge === 'dns-01' && <>
           <label>DNS 服务商<select value={dnsProvider} onChange={e => { setDNSProvider(e.target.value); setDNSCredentials({}); setDNSTestResult(null) }}><option value="cloudflare">Cloudflare</option><option value="alidns">阿里云 DNS（AliDNS）</option><option value="tencentcloud">腾讯云 DNSPod</option><option value="route53">AWS Route 53</option><option value="digitalocean">DigitalOcean DNS</option></select></label>
           {dnsCredentialFields[dnsProvider].map(field => <label key={field.key}>{field.label}<input type="password" autoComplete="off" value={dnsCredentials[field.key] || ''} onChange={e => { setDNSCredentials(current => ({ ...current, [field.key]: e.target.value })); setDNSTestResult(null) }} placeholder={field.placeholder} required={field.required}/></label>)}
-          <label className="wide">权限测试域名<input value={dnsTestDomain} onChange={e => { setDNSTestDomain(e.target.value); setDNSTestResult(null) }} placeholder="example.com" /><small>填写你有权管理的 DNS Zone 域名，不要填写通配符。</small></label>
-          <div className="wide dns-permission-test">
-            <button type="button" className="ghost" disabled={dnsTesting || !dnsTestDomain.trim() || !dnsCredentialFields[dnsProvider].filter(field => field.required).every(field => Boolean(dnsCredentials[field.key]?.trim()))} onClick={() => void testDNSProviderPermissions()}>{dnsTesting ? '正在创建并清理临时 TXT…' : '测试 DNS 凭据和 TXT 权限'}</button>
-            {dnsTestResult && <span className="dns-test-success">通过：TXT 已创建并清理 · {dnsTestResult.domain}</span>}
-          </div>
-          <p className="hint wide">测试会在 _acme-challenge.{dnsTestDomain || 'example.com'} 临时创建一条随机 TXT 记录并立即清理，以验证实际写入和删除权限；请仅使用自己管理的域名。若清理失败，接口会明确提示并指导手动删除。凭据仅用于本次测试，不会保存；正式申请时才会由 Vault 加密保存。</p>
+          {isAdmin ? <>
+            <label className="wide">权限测试域名<input value={dnsTestDomain} onChange={e => { setDNSTestDomain(e.target.value); setDNSTestResult(null) }} placeholder="example.com" /><small>填写你有权管理的 DNS Zone 域名，不要填写通配符。</small></label>
+            <div className="wide dns-permission-test">
+              <button type="button" className="ghost" disabled={dnsTesting || !dnsTestDomain.trim() || !dnsCredentialFields[dnsProvider].filter(field => field.required).every(field => Boolean(dnsCredentials[field.key]?.trim()))} onClick={() => void testDNSProviderPermissions()}>{dnsTesting ? '正在创建并清理临时 TXT…' : '测试 DNS 凭据和 TXT 权限'}</button>
+              {dnsTestResult && <span className="dns-test-success">通过：TXT 已创建并清理 · {dnsTestResult.domain}</span>}
+            </div>
+            <p className="hint wide">测试会在 _acme-challenge.{dnsTestDomain || 'example.com'} 临时创建一条随机 TXT 记录并立即清理，以验证实际写入和删除权限；请仅使用自己管理的域名。若清理失败，接口会明确提示并指导手动删除。凭据仅用于本次测试，不会保存；正式申请时才会由 Vault 加密保存。</p>
+          </> : <p className="hint wide">DNS 凭据和 TXT 权限测试仅限 Bootstrap Admin 执行。Operator 可以继续提交证书申请，等待 Bootstrap Admin 审批。</p>}
         </>}
         {!['letsencrypt','letsencrypt-staging','zerossl'].includes(acmeCA) && <><label>External Account Binding KID<input value={acmeEABKid} onChange={e => setAcmeEABKid(e.target.value)} placeholder="CA 提供的 EAB KID（如需要）"/></label><label>External Account Binding HMAC Key<input type="password" value={acmeEABHMAC} onChange={e => setAcmeEABHMAC(e.target.value)} placeholder="CA 提供的 EAB HMAC Key（如需要）"/></label></>}
         <div className="acme-actions"><button className="primary" disabled={acmeLoading}>{acmeLoading ? '提交中…' : '申请并托管证书'}</button><span className="hint">通配符证书必须使用 DNS-01。签发完成后可下载 PEM 证书包。</span></div>
