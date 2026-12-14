@@ -241,7 +241,7 @@ jobs:
             -e PEBBLE_AUTHZREUSE=0 \
             -e PEBBLE_WFE_NONCEREJECT=0 \
             ghcr.io/letsencrypt/pebble:latest \
-            -strict false -dnsserver 10.30.50.3:8053
+            -dnsserver 10.30.50.3:8053
           for attempt in $(seq 1 30); do
             if curl --fail --silent --show-error --insecure https://localhost:14000/dir >/dev/null; then
               break
