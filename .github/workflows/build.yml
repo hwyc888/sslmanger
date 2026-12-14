@@ -66,6 +66,7 @@ jobs:
         run: |
           go mod tidy
           git diff -- go.mod
+          git diff -- go.sum
           go mod verify
 
       - name: Run tests
