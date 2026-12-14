@@ -50,6 +50,7 @@ export default function App() {
   const [token, setToken] = useState(sessionStorage.getItem('sslguard-token') || '')
   const [authenticated, setAuthenticated] = useState(Boolean(sessionStorage.getItem('sslguard-token')))
   const [activePage, setActivePage] = useState<DashboardPage>('overview')
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [session, setSession] = useState<AccessSession | null>(null)
   const [accessTokens, setAccessTokens] = useState<AccessToken[]>([])
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([])
@@ -175,6 +176,17 @@ export default function App() {
 
   useEffect(() => { void refresh(); const timer = window.setInterval(() => void refresh(), 15000); return () => window.clearInterval(timer) }, [refresh])
   useEffect(() => { window.scrollTo({ top: 0, behavior: 'auto' }) }, [activePage])
+  useEffect(() => {
+    document.querySelectorAll<HTMLTableElement>('.main-content table').forEach(table => {
+      const labels = Array.from(table.querySelectorAll('thead th'), cell => cell.textContent?.trim() || '')
+      table.querySelectorAll('tbody tr').forEach(row => {
+        Array.from(row.cells).forEach((cell, index) => {
+          if (cell.colSpan > 1) cell.removeAttribute('data-label')
+          else if (labels[index]) cell.setAttribute('data-label', labels[index])
+        })
+      })
+    })
+  }, [activePage, domains, certificates, managedCertificates, agents, agentTasks, deploymentTasks, notificationEvents, approvals, accessTokens, auditLogs, certificateVersions])
 
   useEffect(() => {
     if (!notificationSettings) return
@@ -576,25 +588,25 @@ export default function App() {
 
   if (!authenticated) return <main className="login-shell"><section className="login-card"><div className="brand-mark">SG</div><p className="eyebrow">CERTIFICATE OPERATIONS</p><h1>SSLGuard</h1><p className="muted">SSL/TLS 证书集中监控与自动化管理</p><label>访问令牌</label><input type="password" value={token} onChange={e => setToken(e.target.value)} placeholder="输入 Bootstrap Admin / Operator / Viewer 令牌" onKeyDown={e => e.key === 'Enter' && void login()} /><button className="primary full" onClick={() => void login()} disabled={!token.trim()}>进入控制台</button>{error && <div className="alert error">{error}</div>}<p className="hint">令牌仅保存在当前浏览器会话中。请勿将令牌分享给他人。</p></section></main>
 
-  return <div className="app-shell">
-    <aside className="sidebar"><div className="brand"><div className="brand-mark">SG</div><div><strong>SSLGuard</strong><small>Certificate Manager</small></div></div><nav aria-label="主导航"><span className="nav-label">管理中心</span>
-      <button type="button" className={activePage === 'overview' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'overview' ? 'page' : undefined} onClick={() => setActivePage('overview')}>▦　控制台总览</button>
-      <button type="button" className={activePage === 'certificates' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'certificates' ? 'page' : undefined} onClick={() => setActivePage('certificates')}>◇　证书管理</button>
+  return <div className={sidebarCollapsed ? "app-shell sidebar-collapsed" : "app-shell"}>
+    <aside className="sidebar"><div className="brand"><div className="brand-mark">SG</div><div className="brand-copy"><strong>SSLGuard</strong><small>Certificate Manager</small></div></div><button type="button" className="sidebar-collapse" aria-label={sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"} title={sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"} onClick={() => setSidebarCollapsed(value => !value)}><span aria-hidden="true">{sidebarCollapsed ? "»" : "«"}</span></button><nav aria-label="主导航"><span className="nav-label">管理中心</span>
+      <button type="button" className={activePage === 'overview' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'overview' ? 'page' : undefined} onClick={() => setActivePage('overview')}><span className="nav-icon" aria-hidden="true">▦</span><span className="nav-text">控制台总览</span></button>
+      <button type="button" className={activePage === 'certificates' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'certificates' ? 'page' : undefined} onClick={() => setActivePage('certificates')}><span className="nav-icon" aria-hidden="true">◇</span><span className="nav-text">证书管理</span></button>
       {canOperate && <>
-        <button type="button" className={activePage === 'renewal' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'renewal' ? 'page' : undefined} onClick={() => setActivePage('renewal')}>↻　自动续期</button>
-        <button type="button" className={activePage === 'notifications' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'notifications' ? 'page' : undefined} onClick={() => setActivePage('notifications')}>◉　告警通知</button>
-        <button type="button" className={activePage === 'notification-events' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'notification-events' ? 'page' : undefined} onClick={() => setActivePage('notification-events')}>≡　通知记录</button>
+        <button type="button" className={activePage === 'renewal' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'renewal' ? 'page' : undefined} onClick={() => setActivePage('renewal')}><span className="nav-icon" aria-hidden="true">↻</span><span className="nav-text">自动续期</span></button>
+        <button type="button" className={activePage === 'notifications' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'notifications' ? 'page' : undefined} onClick={() => setActivePage('notifications')}><span className="nav-icon" aria-hidden="true">◉</span><span className="nav-text">告警通知</span></button>
+        <button type="button" className={activePage === 'notification-events' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'notification-events' ? 'page' : undefined} onClick={() => setActivePage('notification-events')}><span className="nav-icon" aria-hidden="true">≡</span><span className="nav-text">通知记录</span></button>
       </>}
-      {session?.role !== 'viewer' && <button type="button" className={activePage === 'approvals' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'approvals' ? 'page' : undefined} onClick={() => setActivePage('approvals')}>✓　操作审批</button>}
-      <button type="button" className={activePage === 'servers' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'servers' ? 'page' : undefined} onClick={() => setActivePage('servers')}>▣　服务器管理</button>
-      <button type="button" className={activePage === 'agents' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'agents' ? 'page' : undefined} onClick={() => setActivePage('agents')}>⌘　Agent 管理</button>
-      <button type="button" className={activePage === 'deployments' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'deployments' ? 'page' : undefined} onClick={() => setActivePage('deployments')}>⇧　部署任务</button>
+      {session?.role !== 'viewer' && <button type="button" className={activePage === 'approvals' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'approvals' ? 'page' : undefined} onClick={() => setActivePage('approvals')}><span className="nav-icon" aria-hidden="true">✓</span><span className="nav-text">操作审批</span></button>}
+      <button type="button" className={activePage === 'servers' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'servers' ? 'page' : undefined} onClick={() => setActivePage('servers')}><span className="nav-icon" aria-hidden="true">▣</span><span className="nav-text">服务器管理</span></button>
+      <button type="button" className={activePage === 'agents' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'agents' ? 'page' : undefined} onClick={() => setActivePage('agents')}><span className="nav-icon" aria-hidden="true">⌘</span><span className="nav-text">Agent 管理</span></button>
+      <button type="button" className={activePage === 'deployments' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'deployments' ? 'page' : undefined} onClick={() => setActivePage('deployments')}><span className="nav-icon" aria-hidden="true">⇧</span><span className="nav-text">部署任务</span></button>
       {isAdmin && <>
-        <button type="button" className={activePage === 'access' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'access' ? 'page' : undefined} onClick={() => setActivePage('access')}>♙　访问权限</button>
-        <button type="button" className={activePage === 'audit' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'audit' ? 'page' : undefined} onClick={() => setActivePage('audit')}>≡　审计记录</button>
+        <button type="button" className={activePage === 'access' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'access' ? 'page' : undefined} onClick={() => setActivePage('access')}><span className="nav-icon" aria-hidden="true">♙</span><span className="nav-text">访问权限</span></button>
+        <button type="button" className={activePage === 'audit' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'audit' ? 'page' : undefined} onClick={() => setActivePage('audit')}><span className="nav-icon" aria-hidden="true">≡</span><span className="nav-text">审计记录</span></button>
       </>}
       <span className="nav-label spaced">系统管理</span>
-      {canOperate && <button type="button" className={activePage === 'providers' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'providers' ? 'page' : undefined} onClick={() => setActivePage('providers')}>⚙　服务商配置</button>}
+      {canOperate && <button type="button" className={activePage === 'providers' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'providers' ? 'page' : undefined} onClick={() => setActivePage('providers')}><span className="nav-icon" aria-hidden="true">⚙</span><span className="nav-text">服务商配置</span></button>}
     </nav><div className="sidebar-bottom"><span className="online-dot"/> 控制中心已连接</div></aside>
     <main className="main-content" data-active-page={activePage}><header className="topbar"><div><p className="eyebrow">{currentPage.eyebrow}</p><h1>{currentPage.title}</h1></div><div className="top-actions"><span className="role-pill">{session ? roleLabel(session.role) : "身份验证中"}</span><span className="server-state"><i/>系统运行中</span><button className="ghost" onClick={logout}>退出</button></div></header>
       {error && <div className="alert error">{error}</div>}{notice && <div className="alert success">{notice}</div>}
