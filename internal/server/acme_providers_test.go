@@ -69,3 +69,53 @@ func TestDNSCredentialValuesAreRedactedFromErrors(t *testing.T) {
 		t.Fatalf("expected redacted marker, got: %s", redacted)
 	}
 }
+
+func TestDNSProviderPermissionTestIsOwnerOnlyAndAudited(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "dns-provider-permission-test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err = store.CreateAccessToken(domain.AccessToken{
+		ID: "operator-dns-test", Name: "Operator", Role: "operator", CreatedAt: time.Now().UTC(),
+	}, security.TokenHash("operator-dns-secret")); err != nil {
+		t.Fatal(err)
+	}
+	app := New(store, "bootstrap-dns-secret", "enrollment-secret", filepath.Join(dir, "enrollment.token"), nil, false, "test")
+	request := func(token string) *httptest.ResponseRecorder {
+		t.Helper()
+		body := `{"provider":"unknown","domain":"example.com","dnsCredentials":{"apiToken":"must-not-leak"}}`
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/acme/dns-providers/test", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		res := httptest.NewRecorder()
+		app.Handler().ServeHTTP(res, req)
+		return res
+	}
+	if res := request("operator-dns-secret"); res.Code != http.StatusForbidden {
+		t.Fatalf("operator DNS permission test status=%d body=%s", res.Code, res.Body.String())
+	}
+	res := request("bootstrap-dns-secret")
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("unsupported provider status=%d body=%s", res.Code, res.Body.String())
+	}
+	if strings.Contains(res.Body.String(), "must-not-leak") {
+		t.Fatalf("DNS credential leaked in response: %s", res.Body.String())
+	}
+	logs, err := store.ListAuditLogs(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundAudit := false
+	for _, item := range logs {
+		if strings.Contains(item.Actor, "must-not-leak") || strings.Contains(item.Action, "must-not-leak") || strings.Contains(item.Resource, "must-not-leak") || strings.Contains(item.Result, "must-not-leak") {
+			t.Fatalf("DNS credentials leaked into audit log: %#v", item)
+		}
+		if item.Action == "acme.dns_provider.test" && item.Resource == "unknown:example.com" && item.Result == "failed" {
+			foundAudit = true
+		}
+	}
+	if !foundAudit {
+		t.Fatal("DNS provider permission test failure was not audited")
+	}
+}

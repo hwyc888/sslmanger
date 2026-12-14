@@ -21,6 +21,7 @@ type ACMEProvider = { code: string; name: string; product: string; directory: st
 type CustomACMEProvider = { id: string; name: string; directoryUrl: string; eabRequired: boolean; createdAt: string; updatedAt: string }
 type ACMECheckResult = { directoryUrl: string; externalAccountRequired: boolean }
 type DNSCredentialField = { key: string; label: string; placeholder: string; required?: boolean }
+type DNSPermissionTestResult = { provider: string; domain: string; txtRecordCreated: boolean; txtRecordRemoved: boolean }
 const dnsCredentialFields: Record<string, DNSCredentialField[]> = {
   cloudflare: [{ key: 'apiToken', label: 'Cloudflare API Token', placeholder: 'Zone:Read + DNS:Edit 最小权限', required: true }],
   alidns: [
@@ -154,6 +155,9 @@ export default function App() {
   const [acmeChallenge, setAcmeChallenge] = useState('http-01')
   const [dnsProvider, setDNSProvider] = useState('cloudflare')
   const [dnsCredentials, setDNSCredentials] = useState<Record<string, string>>({})
+  const [dnsTestDomain, setDNSTestDomain] = useState('')
+  const [dnsTesting, setDNSTesting] = useState(false)
+  const [dnsTestResult, setDNSTestResult] = useState<DNSPermissionTestResult | null>(null)
   const [acmeEABKid, setAcmeEABKid] = useState('')
   const [acmeEABHMAC, setAcmeEABHMAC] = useState('')
   const [pfxDomains, setPfxDomains] = useState('')
@@ -420,6 +424,20 @@ export default function App() {
     } catch (e) { setError(e instanceof Error ? e.message : '添加失败') }
     finally { setLoading(false) }
   }
+  async function testDNSProviderPermissions() {
+    setError(''); setNotice(''); setDNSTestResult(null); setDNSTesting(true)
+    try {
+      const result = await api<DNSPermissionTestResult>('/api/v1/acme/dns-providers/test', {
+        method: 'POST',
+        body: JSON.stringify({ provider: dnsProvider, domain: dnsTestDomain.trim(), dnsCredentials }),
+      })
+      setDNSTestResult(result)
+      setNotice(`DNS 权限验证成功：${result.domain} 的临时 TXT 记录已创建并清理。`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'DNS 服务商权限验证失败')
+    } finally { setDNSTesting(false) }
+  }
+
   async function issueCertificate(e: FormEvent) {
     e.preventDefault(); setAcmeLoading(true); setError(''); setNotice('')
     const names = acmeDomains.split(/[\s,;]+/).map(v => v.trim()).filter(Boolean)
@@ -821,9 +839,16 @@ export default function App() {
         {acmeCA.startsWith('custom:') && <label className="wide-field">自定义 ACME Directory URL<input value={acmeDirectoryURL} readOnly/><small>该地址来自已保存的自定义服务商。更新地址请到「服务商配置」编辑并重新测试。</small></label>}
         <label>域名验证方式<select value={acmeChallenge} onChange={e => setAcmeChallenge(e.target.value)}><option value="http-01">HTTP-01（需要公网 80 端口）</option><option value="dns-01">DNS-01（自动创建并清理 TXT 记录）</option></select></label>
         {acmeChallenge === 'dns-01' && <>
-          <label>DNS 服务商<select value={dnsProvider} onChange={e => { setDNSProvider(e.target.value); setDNSCredentials({}) }}><option value="cloudflare">Cloudflare</option><option value="alidns">阿里云 DNS（AliDNS）</option><option value="tencentcloud">腾讯云 DNSPod</option><option value="route53">AWS Route 53</option><option value="digitalocean">DigitalOcean DNS</option></select></label>
-          {dnsCredentialFields[dnsProvider].map(field => <label key={field.key}>{field.label}<input type="password" autoComplete="off" value={dnsCredentials[field.key] || ''} onChange={e => setDNSCredentials(current => ({ ...current, [field.key]: e.target.value }))} placeholder={field.placeholder} required={field.required}/></label>)}
-          <p className="hint wide">DNS API 凭据仅用于创建和清理 ACME TXT 验证记录，提交后由 SSLGuard Vault 加密保存；不会在 API 响应中回显。建议使用只允许管理目标 DNS Zone 的最小权限凭据。</p>
+          <label>DNS 服务商<select value={dnsProvider} onChange={e => { setDNSProvider(e.target.value); setDNSCredentials({}); setDNSTestResult(null) }}><option value="cloudflare">Cloudflare</option><option value="alidns">阿里云 DNS（AliDNS）</option><option value="tencentcloud">腾讯云 DNSPod</option><option value="route53">AWS Route 53</option><option value="digitalocean">DigitalOcean DNS</option></select></label>
+          {dnsCredentialFields[dnsProvider].map(field => <label key={field.key}>{field.label}<input type="password" autoComplete="off" value={dnsCredentials[field.key] || ''} onChange={e => { setDNSCredentials(current => ({ ...current, [field.key]: e.target.value })); setDNSTestResult(null) }} placeholder={field.placeholder} required={field.required}/></label>)}
+          {isAdmin ? <>
+            <label className="wide">权限测试域名<input value={dnsTestDomain} onChange={e => { setDNSTestDomain(e.target.value); setDNSTestResult(null) }} placeholder="example.com" /><small>填写你有权管理的 DNS Zone 域名，不要填写通配符。</small></label>
+            <div className="wide dns-permission-test">
+              <button type="button" className="ghost" disabled={dnsTesting || !dnsTestDomain.trim() || !dnsCredentialFields[dnsProvider].filter(field => field.required).every(field => Boolean(dnsCredentials[field.key]?.trim()))} onClick={() => void testDNSProviderPermissions()}>{dnsTesting ? '正在创建并清理临时 TXT…' : '测试 DNS 凭据和 TXT 权限'}</button>
+              {dnsTestResult && <span className="dns-test-success">通过：TXT 已创建并清理 · {dnsTestResult.domain}</span>}
+            </div>
+            <p className="hint wide">测试会在 _acme-challenge.{dnsTestDomain || 'example.com'} 临时创建一条随机 TXT 记录并立即清理，以验证实际写入和删除权限；请仅使用自己管理的域名。若清理失败，接口会明确提示并指导手动删除。凭据仅用于本次测试，不会保存；正式申请时才会由 Vault 加密保存。</p>
+          </> : <p className="hint wide">DNS 凭据和 TXT 权限测试仅限 Bootstrap Admin 执行。Operator 可以继续提交证书申请，等待 Bootstrap Admin 审批。</p>}
         </>}
         {!['letsencrypt','letsencrypt-staging','zerossl'].includes(acmeCA) && <><label>External Account Binding KID<input value={acmeEABKid} onChange={e => setAcmeEABKid(e.target.value)} placeholder="CA 提供的 EAB KID（如需要）"/></label><label>External Account Binding HMAC Key<input type="password" value={acmeEABHMAC} onChange={e => setAcmeEABHMAC(e.target.value)} placeholder="CA 提供的 EAB HMAC Key（如需要）"/></label></>}
         <div className="acme-actions"><button className="primary" disabled={acmeLoading}>{acmeLoading ? '提交中…' : '申请并托管证书'}</button><span className="hint">通配符证书必须使用 DNS-01。签发完成后可下载 PEM 证书包。</span></div>

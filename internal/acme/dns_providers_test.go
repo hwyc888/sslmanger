@@ -1,8 +1,12 @@
 package acme
 
 import (
+	"context"
+	"errors"
 	"reflect"
 	"testing"
+
+	"github.com/go-acme/lego/v5/challenge"
 )
 
 func TestNormalizeDNSProvider(t *testing.T) {
@@ -73,5 +77,85 @@ func TestNewDNS01ProviderConstructsSupportedProviders(t *testing.T) {
 				t.Fatalf("provider configuration failed: %v", err)
 			}
 		})
+	}
+}
+
+type fakeDNSChallengeProvider struct {
+	presentErr error
+	cleanupErr error
+	presentCalls int
+	cleanupCalls int
+	domain string
+	token string
+	keyAuth string
+}
+
+func (p *fakeDNSChallengeProvider) Present(_ context.Context, domain, token, keyAuth string) error {
+	p.presentCalls++
+	p.domain, p.token, p.keyAuth = domain, token, keyAuth
+	return p.presentErr
+}
+
+func (p *fakeDNSChallengeProvider) CleanUp(_ context.Context, domain, token, keyAuth string) error {
+	p.cleanupCalls++
+	if p.domain != domain || p.token != token || p.keyAuth != keyAuth {
+		return errors.New("cleanup did not target the created probe record")
+	}
+	return p.cleanupErr
+}
+
+var _ challenge.Provider = (*fakeDNSChallengeProvider)(nil)
+
+func TestRunDNSPermissionProbeCreatesAndRemovesTemporaryRecord(t *testing.T) {
+	provider := &fakeDNSChallengeProvider{}
+	result, err := runDNSPermissionProbe(context.Background(), provider, "cloudflare", "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if provider.presentCalls != 1 || provider.cleanupCalls != 1 {
+		t.Fatalf("expected one create and one cleanup, got present=%d cleanup=%d", provider.presentCalls, provider.cleanupCalls)
+	}
+	if !result.TXTRecordCreated || !result.TXTRecordRemoved || result.Provider != "cloudflare" || result.Domain != "example.com" {
+		t.Fatalf("unexpected DNS permission test result: %#v", result)
+	}
+	if provider.token == "" || provider.keyAuth == "" {
+		t.Fatal("temporary DNS challenge values must be generated")
+	}
+}
+
+func TestRunDNSPermissionProbeAttemptsCleanupAfterCreateFailure(t *testing.T) {
+	provider := &fakeDNSChallengeProvider{presentErr: errors.New("permission denied")}
+	result, err := runDNSPermissionProbe(context.Background(), provider, "alidns", "example.com")
+	if err == nil {
+		t.Fatal("expected DNS record creation failure")
+	}
+	if provider.presentCalls != 1 || provider.cleanupCalls != 1 {
+		t.Fatalf("expected cleanup after failed create, got present=%d cleanup=%d", provider.presentCalls, provider.cleanupCalls)
+	}
+	if result.TXTRecordCreated || !result.TXTRecordRemoved {
+		t.Fatalf("unexpected result after failed create: %#v", result)
+	}
+}
+
+func TestRunDNSPermissionProbeReportsCleanupFailure(t *testing.T) {
+	provider := &fakeDNSChallengeProvider{cleanupErr: errors.New("delete permission denied")}
+	result, err := runDNSPermissionProbe(context.Background(), provider, "route53", "example.com")
+	if err == nil {
+		t.Fatal("expected cleanup failure")
+	}
+	if !result.TXTRecordCreated || result.TXTRecordRemoved || !result.CleanupPending {
+		t.Fatalf("cleanup failure must report a created but uncleared record: %#v", result)
+	}
+}
+
+func TestTestDNSProviderRejectsWildcardAndUnknownProvider(t *testing.T) {
+	if _, err := TestDNSProvider(context.Background(), "cloudflare", "*.example.com", map[string]string{"apiToken":"test"}); err == nil {
+		t.Fatal("wildcard probe domain must be rejected")
+	}
+	if _, err := TestDNSProvider(context.Background(), "unknown", "example.com", map[string]string{"token":"test"}); err == nil {
+		t.Fatal("unknown DNS provider must be rejected")
+	}
+	if _, err := TestDNSProvider(context.Background(), "cloudflare", "192.0.2.1", map[string]string{"apiToken":"test"}); err == nil {
+		t.Fatal("IP addresses must not be accepted as DNS test zones")
 	}
 }
