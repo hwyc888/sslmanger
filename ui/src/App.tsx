@@ -18,6 +18,8 @@ type AuditEntry = { id: string; actor: string; action: string; resource: string;
 type DashboardPage = 'overview' | 'servers' | 'certificates' | 'renewal' | 'notifications' | 'notification-events' | 'approvals' | 'agents' | 'deployments' | 'access' | 'audit' | 'providers'
 
 type ACMEProvider = { code: string; name: string; product: string; directory: string; environment: 'production' | 'staging'; eab: 'none' | 'automatic' | 'server' }
+type CustomACMEProvider = { id: string; name: string; directoryUrl: string; eabRequired: boolean; createdAt: string; updatedAt: string }
+type ACMECheckResult = { directoryUrl: string; externalAccountRequired: boolean }
 
 // Keep aligned with CA shortcodes in the pinned lego v5.3.1 dependency.
 const acmeProviders: ACMEProvider[] = [
@@ -88,6 +90,7 @@ export default function App() {
   const [domains, setDomains] = useState<Domain[]>([])
   const [certificates, setCertificates] = useState<Certificate[]>([])
   const [managedCertificates, setManagedCertificates] = useState<ManagedCertificate[]>([])
+  const [customProviders, setCustomProviders] = useState<CustomACMEProvider[]>([])
   const [agents, setAgents] = useState<Agent[]>([])
   const [agentTasks, setAgentTasks] = useState<AgentTask[]>([])
   const [deploymentTasks, setDeploymentTasks] = useState<DeploymentTask[]>([])
@@ -115,6 +118,14 @@ export default function App() {
   const [acmeDomains, setAcmeDomains] = useState('')
   const [acmeEmail, setAcmeEmail] = useState('')
   const [acmeCA, setAcmeCA] = useState('letsencrypt')
+  const [acmeDirectoryURL, setAcmeDirectoryURL] = useState('')
+  const [providerName, setProviderName] = useState('')
+  const [providerDirectoryURL, setProviderDirectoryURL] = useState('')
+  const [editingProviderId, setEditingProviderId] = useState('')
+  const [providerTesting, setProviderTesting] = useState(false)
+  const [providerSaving, setProviderSaving] = useState(false)
+  const [providerTestedURL, setProviderTestedURL] = useState('')
+  const [providerTestResult, setProviderTestResult] = useState<ACMECheckResult | null>(null)
   const [acmeChallenge, setAcmeChallenge] = useState('http-01')
   const [cloudflareToken, setCloudflareToken] = useState('')
   const [acmeEABKid, setAcmeEABKid] = useState('')
@@ -161,7 +172,7 @@ export default function App() {
     try {
       const identity = await api<AccessSession>('/api/v1/session')
       setSession(identity)
-      const [d, c, m, a, t, p, deployments, approvalResult] = await Promise.all([
+      const [d, c, m, a, t, p, deployments, approvalResult, providerResult] = await Promise.all([
         api<{ items: Domain[] }>('/api/v1/domains'),
         api<{ items: Certificate[] }>('/api/v1/certificates'),
         api<{ items: ManagedCertificate[] }>('/api/v1/managed-certificates'),
@@ -170,9 +181,10 @@ export default function App() {
         api<{ items: RenewalPolicy[] }>('/api/v1/renewal-policies'),
         api<{ items: DeploymentTask[] }>('/api/v1/deployments?limit=100'),
         api<{ items: ApprovalRequest[] }>('/api/v1/approvals'),
+        api<{ items: CustomACMEProvider[] }>('/api/v1/acme/providers'),
       ])
       setDomains(d.items); setCertificates(c.items); setManagedCertificates(m.items); setAgents(a.items); setAgentTasks(t.items); setDeploymentTasks(deployments.items)
-      setRenewalPolicies(p.items); setApprovals(approvalResult.items)
+      setRenewalPolicies(p.items); setApprovals(approvalResult.items); setCustomProviders(providerResult.items)
       if (identity.role === 'viewer') {
         setNotificationSettings(null); setNotificationEvents([])
       } else {
@@ -302,6 +314,78 @@ export default function App() {
     setDomains([]); setCertificates([]); setManagedCertificates([]); setAgents([]); setAgentTasks([]); setNotificationSettings(null)
     setUpgradeAgentId(''); setUpgradeVersion(''); setUpgradeSHA256(''); setUpgradeSubmitting(false)
   }
+  function selectACMEProvider(value: string) {
+    setAcmeCA(value)
+    const custom = customProviders.find(provider => value === 'custom:' + provider.id)
+    if (custom) {
+      setAcmeDirectoryURL(custom.directoryUrl)
+    } else {
+      setAcmeDirectoryURL('')
+    }
+  }
+
+  function certificateCALabel(value: string) {
+    if (value.startsWith('custom:')) {
+      const directoryURL = value.slice('custom:'.length)
+      return customProviders.find(provider => provider.directoryUrl === directoryURL)?.name || '自定义 CA'
+    }
+    return acmeProviders.find(provider => provider.code === value)?.name || value
+  }
+
+  async function testCustomProvider() {
+    setError(''); setNotice(''); setProviderTestResult(null); setProviderTestedURL('')
+    setProviderTesting(true)
+    try {
+      const result = await api<ACMECheckResult>('/api/v1/acme/providers/test', {
+        method: 'POST', body: JSON.stringify({ directoryUrl: providerDirectoryURL.trim() }),
+      })
+      setProviderTestResult(result)
+      setProviderTestedURL(providerDirectoryURL.trim())
+      setNotice(result.externalAccountRequired ? '连接成功：该 ACME 服务商要求 EAB，签发时需要提供 KID 和 HMAC Key。' : '连接成功：已读取有效 ACME Directory，未声明必须使用 EAB。')
+    } catch (e) { setError(e instanceof Error ? e.message : 'ACME Directory 连接测试失败') }
+    finally { setProviderTesting(false) }
+  }
+
+  async function saveCustomProvider(e: FormEvent) {
+    e.preventDefault(); setError(''); setNotice('')
+    if (providerTestedURL !== providerDirectoryURL.trim()) {
+      setError('请先对当前 Directory URL 执行连接测试。')
+      return
+    }
+    setProviderSaving(true)
+    try {
+      const path = editingProviderId ? '/api/v1/acme/providers/' + encodeURIComponent(editingProviderId) : '/api/v1/acme/providers'
+      const saved = await api<CustomACMEProvider>(path, {
+        method: editingProviderId ? 'PUT' : 'POST',
+        body: JSON.stringify({ name: providerName.trim(), directoryUrl: providerDirectoryURL.trim() }),
+      })
+      if (acmeCA === 'custom:' + saved.id) setAcmeDirectoryURL(saved.directoryUrl)
+      setNotice('自定义服务商“' + saved.name + '”已保存。')
+      setProviderName(''); setProviderDirectoryURL(''); setEditingProviderId(''); setProviderTestResult(null); setProviderTestedURL('')
+      await refresh()
+    } catch (e) { setError(e instanceof Error ? e.message : '保存自定义服务商失败') }
+    finally { setProviderSaving(false) }
+  }
+
+  function editCustomProvider(provider: CustomACMEProvider) {
+    setEditingProviderId(provider.id); setProviderName(provider.name); setProviderDirectoryURL(provider.directoryUrl)
+    setProviderTestResult(null); setProviderTestedURL(''); setError(''); setNotice('')
+  }
+
+  async function deleteCustomProvider(provider: CustomACMEProvider) {
+    if (!window.confirm('确定删除自定义服务商“' + provider.name + '”吗？已签发证书不受影响，续期仍使用已保存的 Directory URL。')) return
+    setError(''); setNotice('')
+    try {
+      await api<{ status: string }>('/api/v1/acme/providers/' + encodeURIComponent(provider.id), { method: 'DELETE' })
+      if (acmeCA === 'custom:' + provider.id) { setAcmeCA('letsencrypt'); setAcmeDirectoryURL('') }
+      if (editingProviderId === provider.id) {
+        setEditingProviderId(''); setProviderName(''); setProviderDirectoryURL(''); setProviderTestResult(null); setProviderTestedURL('')
+      }
+      setNotice('自定义服务商已删除。')
+      await refresh()
+    } catch (e) { setError(e instanceof Error ? e.message : '删除自定义服务商失败') }
+  }
+
   async function addDomain(e: FormEvent) {
     e.preventDefault(); setLoading(true); setError(''); setNotice('')
     try {
@@ -315,7 +399,10 @@ export default function App() {
     const names = acmeDomains.split(/[\s,;]+/).map(v => v.trim()).filter(Boolean)
     try {
       const result = await api<{ jobId?: string; approval?: ApprovalRequest }>('/api/v1/acme/issue', { method: 'POST', body: JSON.stringify({
-        domains: names, email: acmeEmail.trim(), ca: acmeCA, challenge: acmeChallenge,
+        domains: names, email: acmeEmail.trim(),
+        ca: acmeCA.startsWith('custom:') ? 'custom' : acmeCA,
+        ...(acmeCA.startsWith('custom:') ? { directoryUrl: acmeDirectoryURL, caName: customProviders.find(provider => acmeCA === 'custom:' + provider.id)?.name || 'Custom CA' } : {}),
+        challenge: acmeChallenge,
         ...(acmeChallenge === 'dns-01' ? { dnsProvider: 'cloudflare', dnsApiToken: cloudflareToken } : {}),
         ...(acmeEABKid && acmeEABHMAC ? { eabKid: acmeEABKid, eabHmacKey: acmeEABHMAC } : {}),
       }) })
@@ -635,7 +722,7 @@ export default function App() {
       <section data-page="overview" className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">CERTIFICATE EXPIRY ALERTS</p><h2>托管证书到期预警</h2></div><span className="muted">提前 30 / 15 / 7 / 3 / 1 天关注</span></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>剩余时间</th><th>到期时间</th><th>处理建议</th></tr></thead><tbody>{expiryAlerts.map(({cert,days}) => <tr key={cert.id}><td><strong>{cert.domains.join(', ')}</strong></td><td><Status value={days<=0?'expired':'pending'}/><span className={days<=7?'warning-text':''}>{days<=0?'已过期':days+' 天'}</span></td><td>{date(cert.notAfter)}</td><td>{cert.ca==='manual'?'请向商业 CA 续购 / 重新签发后导入更新':'检查 ACME 续期状态'}</td></tr>)}{expiryAlerts.length===0&&<tr><td colSpan={4} className="empty">目前没有 30 天内到期的托管证书。</td></tr>}</tbody></table></div></section>
       {canOperate && (
 <section id="renewal-settings" data-page="renewal" className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">AUTOMATED RENEWAL · PHASE 5</p><h2>自动续期策略</h2></div><span className="muted">仅对 ACME 托管证书开放</span></div><form onSubmit={saveRenewalPolicy} className="acme-form">
-        <label>选择证书<select value={policyCertificateId} onChange={e => selectRenewalCertificate(e.target.value)} required><option value="">选择需要设置的 ACME 证书</option>{managedCertificates.filter(cert => cert.ca !== 'manual' && cert.status === 'active').map(cert => <option key={cert.id} value={cert.id}>{cert.domains.join(', ')} · {cert.ca}</option>)}</select></label>
+        <label>选择证书<select value={policyCertificateId} onChange={e => selectRenewalCertificate(e.target.value)} required><option value="">选择需要设置的 ACME 证书</option>{managedCertificates.filter(cert => cert.ca !== 'manual' && cert.status === 'active').map(cert => <option key={cert.id} value={cert.id}>{cert.domains.join(', ')} · {certificateCALabel(cert.ca)}</option>)}</select></label>
         <label>续期提前天数<input type="number" min="1" max="90" value={policyRenewBeforeDays} onChange={e => setPolicyRenewBeforeDays(e.target.value)} required/><small>默认提前 30 天触发；失败后按 1 小时、6 小时、12 小时、24 小时退避重试。</small></label>
         <label className="wide-field"><span><input type="checkbox" checked={policyEnabled} onChange={e => { setPolicyEnabled(e.target.checked); if (!e.target.checked) setPolicyDeploymentTargets([]) }}/> 启用自动续期</span><small>默认关闭，必须由管理员明确启用。手动导入的商业证书不会自动续期。</small></label>
         <label className="wide-field"><span><input type="checkbox" checked={policyDeploymentTargets.length > 0} onChange={e => { if (!e.target.checked) setPolicyDeploymentTargets([]); else if (policyDeploymentTargets.length === 0) addPolicyDeploymentTarget('nginx') }} disabled={!policyEnabled}/> 续期成功后自动部署到多个目标</span><small>支持 Nginx 和 IIS；每个目标独立排队、执行 TLS 指纹验证和失败告警，不影响其他目标。</small></label>
@@ -657,19 +744,42 @@ export default function App() {
 )}
       {canOperate && activePage === 'providers' && <section data-page="providers" className="provider-center">
         <div className="provider-summary-grid">
-          <article className="provider-summary"><span>ACME 目录选项</span><strong>{acmeProviders.length}</strong><small>与当前锁定的 lego v5.3.1 目录代码一致</small></article>
-          <article className="provider-summary"><span>自动 EAB 处理</span><strong>1</strong><small>ZeroSSL 由服务端自动获取 EAB</small></article>
-          <article className="provider-summary"><span>商业 CA 专有 API</span><strong>未接入</strong><small>厂商购买、订单及专有续期 API 尚未连接</small></article>
+          <article className="provider-summary"><span>内置 ACME 目录</span><strong>{acmeProviders.length}</strong><small>由当前锁定的 lego v5.3.1 提供</small></article>
+          <article className="provider-summary"><span>自定义 ACME 服务商</span><strong>{customProviders.length}</strong><small>保存在 SSLGuard 数据库，可重复使用</small></article>
+          <article className="provider-summary"><span>商业 CA 专有 API</span><strong>未接入</strong><small>购买、订单及厂商专有续期 API 仍需单独开发</small></article>
         </div>
-        <section className="panel provider-notice"><strong>接入状态说明</strong><p>下列选项表示当前 ACME 客户端内置的 CA 目录代码，不代表已使用每家厂商的真实生产账户完成签发验收。CI 使用 Pebble 验证通用 ACME 流程；各 CA 的账号资格、EAB、产品策略和生产签发仍需逐家验收。</p><p>商业证书也可通过证书管理中的 PEM / CRT / KEY 或 PFX / P12 导入。手动导入不等于厂商 API 接入，也不会自动续期。</p><p>当前仅提供内置 CA 目录代码，用户自定义 ACME Directory URL 尚未开放。</p></section>
-        <div className="provider-list-head"><div><p className="eyebrow">ACME CERTIFICATE AUTHORITIES</p><h2>ACME 发行商目录</h2></div><span className="muted">生产与测试目录分开标识</span></div>
+        <section className="panel provider-notice"><strong>接入与安全说明</strong><p>自定义服务商必须提供公开可访问的 HTTPS ACME Directory。SSLGuard 会在保存前读取并验证 Directory 元数据，自动识别是否要求 EAB；为防止 SSRF，当前拒绝 localhost、内网、链路本地和保留 IP 地址。</p><p>内置目录代码不代表已使用每家 CA 的真实生产账户完成签发验收。商业证书也可通过 PEM / CRT / KEY 或 PFX / P12 导入；手动导入不等于厂商 API 接入，也不会自动续期。</p></section>
+        {isAdmin && <section className="panel provider-editor">
+          <div className="panel-head"><div><p className="eyebrow">CUSTOM ACME DIRECTORY</p><h2>{editingProviderId ? '编辑自定义服务商' : '添加自定义服务商'}</h2></div><span className="muted">支持其他 ACME CA / 企业公网 ACME 服务</span></div>
+          <form className="acme-form" onSubmit={saveCustomProvider}>
+            <label>服务商名称<input value={providerName} onChange={e => { setProviderName(e.target.value); setProviderTestResult(null); setProviderTestedURL('') }} maxLength={80} placeholder="例如：My Enterprise CA" required/></label>
+            <label className="wide-field">ACME Directory URL<input type="url" value={providerDirectoryURL} onChange={e => { setProviderDirectoryURL(e.target.value); setProviderTestResult(null); setProviderTestedURL('') }} placeholder="https://acme.example.com/directory" required/><small>填写 CA 提供的完整 Directory 地址，不是官网首页、购买页面或 API 管理地址。</small></label>
+            <div className="wide-field provider-test-row">
+              <button type="button" className="ghost" disabled={providerTesting || !providerDirectoryURL.trim()} onClick={() => void testCustomProvider()}>{providerTesting ? '测试连接中…' : '测试 ACME Directory'}</button>
+              {providerTestResult && providerTestedURL === providerDirectoryURL.trim() && <span className="provider-test-success">连接成功 · {providerTestResult.externalAccountRequired ? '该 CA 要求 EAB' : 'Directory 未声明必须使用 EAB'}</span>}
+            </div>
+            <div className="acme-actions"><button className="primary" disabled={providerSaving || providerTesting || !providerName.trim() || providerTestedURL !== providerDirectoryURL.trim()}>{providerSaving ? '保存中…' : editingProviderId ? '保存修改' : '添加服务商'}</button>{editingProviderId && <button type="button" className="ghost" onClick={() => { setEditingProviderId(''); setProviderName(''); setProviderDirectoryURL(''); setProviderTestResult(null); setProviderTestedURL('') }}>取消编辑</button>}<span className="hint">保存前必须测试 Directory；EAB 凭据只在申请证书时输入，不保存在服务商目录中。</span></div>
+          </form>
+        </section>}
+        {customProviders.length > 0 && <>
+          <div className="provider-list-head"><div><p className="eyebrow">CUSTOM PROVIDERS</p><h2>已添加的自定义服务商</h2></div><span className="muted">{customProviders.length} 个</span></div>
+          <div className="provider-grid">
+            {customProviders.map(provider => <article className="provider-card" key={provider.id}>
+              <div className="provider-card-top"><span className="provider-monogram">{provider.name.slice(0,2).toUpperCase()}</span><span className="provider-env">已保存</span></div>
+              <h3>{provider.name}</h3><p className="provider-product">{provider.eabRequired ? 'ACME · 要求 EAB' : 'ACME · 未声明必须使用 EAB'}</p>
+              <p className="provider-directory" title={provider.directoryUrl}>{provider.directoryUrl}</p>
+              <div className="provider-card-foot"><button type="button" className="link-button" onClick={() => { selectACMEProvider('custom:' + provider.id); setActivePage('certificates') }}>申请证书</button>{isAdmin && <><button type="button" className="link-button" onClick={() => editCustomProvider(provider)}>编辑</button><button type="button" className="link-button danger-text" onClick={() => void deleteCustomProvider(provider)}>删除</button></>}</div>
+            </article>)}
+          </div>
+        </>}
+        <div className="provider-list-head"><div><p className="eyebrow">BUILT-IN ACME CERTIFICATE AUTHORITIES</p><h2>内置发行商目录</h2></div><span className="muted">生产与测试目录分开标识</span></div>
         <div className="provider-grid">
           {acmeProviders.map(provider => <article className="provider-card" key={provider.code}>
             <div className="provider-card-top"><span className="provider-monogram">{provider.name.slice(0, 2).toUpperCase()}</span><span className={provider.environment === 'staging' ? 'provider-env staging' : 'provider-env'}>{provider.environment === 'staging' ? '测试环境' : '生产目录'}</span></div>
             <h3>{provider.name}</h3><p className="provider-product">{provider.product}</p>
             <dl><div><dt>目录代码</dt><dd><code>{provider.code}</code></dd></div><div><dt>EAB</dt><dd>{provider.eab === 'none' ? '不要求' : provider.eab === 'automatic' ? 'SSLGuard 自动获取' : '以 CA 元数据要求为准'}</dd></div></dl>
             <p className="provider-directory" title={provider.directory}>{provider.directory}</p>
-            <div className="provider-card-foot"><span className="provider-pending">真实生产账户待验收</span><button type="button" className="link-button" onClick={() => { setAcmeCA(provider.code); setActivePage('certificates') }}>选择此 CA</button></div>
+            <div className="provider-card-foot"><span className="provider-pending">真实生产账户待验收</span><button type="button" className="link-button" onClick={() => { selectACMEProvider(provider.code); setActivePage('certificates') }}>选择此 CA</button></div>
           </article>)}
         </div>
         <section className="panel provider-manual"><div><p className="eyebrow">COMMERCIAL CERTIFICATE IMPORT</p><h2>商业证书手动导入</h2><p className="muted">支持 PEM / CRT / KEY 与 PFX / P12；导入后统一纳入证书管理、版本历史和部署流程。</p></div><button type="button" className="primary" onClick={() => setActivePage('certificates')}>前往证书导入</button></section>
@@ -681,7 +791,8 @@ export default function App() {
 <section data-page="certificates" className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">ACME ISSUANCE</p><h2>申请 / 托管新证书</h2></div><span className="muted">Let's Encrypt · ZeroSSL · 其他 ACME CA</span></div><form onSubmit={issueCertificate} className="acme-form">
         <label>证书域名<input value={acmeDomains} onChange={e => setAcmeDomains(e.target.value)} placeholder="example.com, www.example.com, *.example.com" required/></label>
         <label>联系邮箱<input type="email" value={acmeEmail} onChange={e => setAcmeEmail(e.target.value)} placeholder="admin@example.com" required/></label>
-        <label>证书颁发机构<select value={acmeCA} onChange={e => setAcmeCA(e.target.value)}>{acmeProviders.map(provider => <option key={provider.code} value={provider.code}>{provider.name}（{provider.product}）</option>)}</select><small>目录由当前 lego 版本提供；各厂商真实账户及生产签发需单独验收。</small></label>
+        <label>证书颁发机构<select value={acmeCA} onChange={e => selectACMEProvider(e.target.value)}><optgroup label="内置 ACME 服务商">{acmeProviders.map(provider => <option key={provider.code} value={provider.code}>{provider.name}（{provider.product}）</option>)}</optgroup>{customProviders.length > 0 && <optgroup label="自定义服务商">{customProviders.map(provider => <option key={provider.id} value={'custom:' + provider.id}>{provider.name}{provider.eabRequired ? '（需要 EAB）' : ''}</option>)}</optgroup>}</select><small>没有列出的 CA？请到左侧「服务商配置」添加它的 ACME Directory URL。</small></label>
+        {acmeCA.startsWith('custom:') && <label className="wide-field">自定义 ACME Directory URL<input value={acmeDirectoryURL} readOnly/><small>该地址来自已保存的自定义服务商。更新地址请到「服务商配置」编辑并重新测试。</small></label>}
         <label>域名验证方式<select value={acmeChallenge} onChange={e => setAcmeChallenge(e.target.value)}><option value="http-01">HTTP-01（需要公网 80 端口）</option><option value="dns-01">DNS-01（Cloudflare）</option></select></label>
         {acmeChallenge === 'dns-01' && <label className="wide-field">Cloudflare DNS API Token<input type="password" value={cloudflareToken} onChange={e => setCloudflareToken(e.target.value)} placeholder="需要 Zone:Read + DNS:Edit 最小权限" required/><small>Token 将加密保存在控制中心；不会在 API 响应中回显。</small></label>}
         {!['letsencrypt','letsencrypt-staging','zerossl'].includes(acmeCA) && <><label>External Account Binding KID<input value={acmeEABKid} onChange={e => setAcmeEABKid(e.target.value)} placeholder="CA 提供的 EAB KID（如需要）"/></label><label>External Account Binding HMAC Key<input type="password" value={acmeEABHMAC} onChange={e => setAcmeEABHMAC(e.target.value)} placeholder="CA 提供的 EAB HMAC Key（如需要）"/></label></>}
@@ -691,7 +802,7 @@ export default function App() {
       {canOperate && (
 <section data-page="certificates" className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">IMPORT CERTIFICATE</p><h2>导入现有 PFX / P12 证书</h2></div><span className="muted">商业 CA / 其他系统导出的证书包</span></div><form onSubmit={importPFX} className="acme-form">
         <label>证书域名<input value={pfxDomains} onChange={e => setPfxDomains(e.target.value)} placeholder="example.com, www.example.com" required/></label>
-        <label>更新已有证书（可选）<select value={pfxReplaceId} onChange={e => { const id = e.target.value; setPfxReplaceId(id); const cert = managedCertificates.find(item => item.id === id); if (cert) setPfxDomains(cert.domains.join(', ')) }}><option value="">作为新证书导入</option>{managedCertificates.map(cert => <option key={cert.id} value={cert.id}>{cert.domains.join(', ')} · {cert.ca}</option>)}</select></label>
+        <label>更新已有证书（可选）<select value={pfxReplaceId} onChange={e => { const id = e.target.value; setPfxReplaceId(id); const cert = managedCertificates.find(item => item.id === id); if (cert) setPfxDomains(cert.domains.join(', ')) }}><option value="">作为新证书导入</option>{managedCertificates.map(cert => <option key={cert.id} value={cert.id}>{cert.domains.join(', ')} · {certificateCALabel(cert.ca)}</option>)}</select></label>
         <label>PFX / P12 文件<input key={pfxInputKey} type="file" accept=".pfx,.p12,application/x-pkcs12" onChange={e => setPfxFile(e.target.files?.[0] || null)} required/></label>
         <label>导出密码<input type="password" value={pfxPassword} onChange={e => setPfxPassword(e.target.value)} placeholder="输入 PFX 密码；无密码可留空"/></label>
         <div className="acme-actions"><button className="primary" disabled={loading || !pfxFile}>{loading ? "导入中…" : pfxReplaceId ? "更新并保存历史版本" : "导入并托管 PFX"}</button><span className="hint">密码仅用于本次导入。更新时必须与原证书域名集合一致，旧版本自动归档。</span></div>
@@ -700,7 +811,7 @@ export default function App() {
       {canOperate && (
 <section data-page="certificates" className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">PEM IMPORT</p><h2>导入 PEM / CRT / KEY 证书</h2></div><span className="muted">适用于 DigiCert / Sectigo / GlobalSign 等商业证书</span></div><form onSubmit={importPEM} className="acme-form">
         <label>证书域名<input value={pemDomains} onChange={e => setPemDomains(e.target.value)} placeholder="example.com, www.example.com" required/></label>
-        <label>更新已有证书（可选）<select value={pemReplaceId} onChange={e => { const id = e.target.value; setPemReplaceId(id); const cert = managedCertificates.find(item => item.id === id); if (cert) setPemDomains(cert.domains.join(', ')) }}><option value="">作为新证书导入</option>{managedCertificates.map(cert => <option key={cert.id} value={cert.id}>{cert.domains.join(', ')} · {cert.ca}</option>)}</select></label>
+        <label>更新已有证书（可选）<select value={pemReplaceId} onChange={e => { const id = e.target.value; setPemReplaceId(id); const cert = managedCertificates.find(item => item.id === id); if (cert) setPemDomains(cert.domains.join(', ')) }}><option value="">作为新证书导入</option>{managedCertificates.map(cert => <option key={cert.id} value={cert.id}>{cert.domains.join(', ')} · {certificateCALabel(cert.ca)}</option>)}</select></label>
         <label>证书文件（CRT / CER / PEM / Fullchain）<input key={pemInputKey} type="file" accept=".crt,.cer,.pem,application/x-pem-file" onChange={e => setPemCertificateFile(e.target.files?.[0] || null)} required/></label>
         <label>私钥文件（KEY / PEM）<input key={pemInputKey + 1000} type="file" accept=".key,.pem" onChange={e => setPemPrivateKeyFile(e.target.files?.[0] || null)} required/></label>
         <label>中间证书链（可选）<input key={pemInputKey + 2000} type="file" accept=".crt,.cer,.pem" onChange={e => setPemIssuerFile(e.target.files?.[0] || null)}/></label>
@@ -815,7 +926,7 @@ export default function App() {
         </tbody></table></div>
       </section>
       </>}
-      <section id="managed-certificates" data-page="certificates" className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">MANAGED CERTIFICATES</p><h2>托管证书</h2></div><span className="muted">共 {managedCertificates.length} 张</span></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>CA / 验证</th><th>到期时间</th><th>状态</th><th>操作</th></tr></thead><tbody>{managedCertificates.map(c=>{const days=daysLeft(c.notAfter);return <tr key={c.id}><td><strong>{c.domains.join(', ')}</strong><small>{c.fingerprintSha256.slice(0,24)}…</small><small>{renewalPolicies.find(p => p.certificateId === c.id)?.enabled ? '自动续期已启用' : (c.ca === 'manual' ? '手动商业证书' : '自动续期未启用')}</small></td><td>{c.ca==='manual'?'手动导入':c.ca}<small>{c.issuer}{c.challenge?` · ${c.challenge}`:''}{c.dnsProvider?` · ${c.dnsProvider}`:''}</small></td><td><span className={days<=30?'warning-text':''}>{date(c.notAfter)}（{days<=0?'已过期':`剩余 ${days} 天`}）</span></td><td><Status value={c.status}/></td><td><button className="link-button" onClick={()=>void openCertificateHistory(c.id)}>历史</button>{canOperate && <button className="link-button" onClick={()=>void renewManaged(c.id)}>续期</button>}{isAdmin && <button className="link-button" onClick={()=>void downloadManaged(c.id)}>下载</button>}</td></tr>})}{managedCertificates.length===0&&<tr><td colSpan={5} className="empty">尚无托管证书。使用上方 ACME 表单申请，或通过 API 导入 PEM 证书。</td></tr>}</tbody></table></div></section>
+      <section id="managed-certificates" data-page="certificates" className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">MANAGED CERTIFICATES</p><h2>托管证书</h2></div><span className="muted">共 {managedCertificates.length} 张</span></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>CA / 验证</th><th>到期时间</th><th>状态</th><th>操作</th></tr></thead><tbody>{managedCertificates.map(c=>{const days=daysLeft(c.notAfter);return <tr key={c.id}><td><strong>{c.domains.join(', ')}</strong><small>{c.fingerprintSha256.slice(0,24)}…</small><small>{renewalPolicies.find(p => p.certificateId === c.id)?.enabled ? '自动续期已启用' : (c.ca === 'manual' ? '手动商业证书' : '自动续期未启用')}</small></td><td>{c.ca==='manual'?'手动导入':certificateCALabel(c.ca)}<small>{c.issuer}{c.challenge?` · ${c.challenge}`:''}{c.dnsProvider?` · ${c.dnsProvider}`:''}</small></td><td><span className={days<=30?'warning-text':''}>{date(c.notAfter)}（{days<=0?'已过期':`剩余 ${days} 天`}）</span></td><td><Status value={c.status}/></td><td><button className="link-button" onClick={()=>void openCertificateHistory(c.id)}>历史</button>{canOperate && <button className="link-button" onClick={()=>void renewManaged(c.id)}>续期</button>}{isAdmin && <button className="link-button" onClick={()=>void downloadManaged(c.id)}>下载</button>}</td></tr>})}{managedCertificates.length===0&&<tr><td colSpan={5} className="empty">尚无托管证书。使用上方 ACME 表单申请，或通过 API 导入 PEM 证书。</td></tr>}</tbody></table></div></section>
       <section data-page="certificates" className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">DISCOVERED CERTIFICATES</p><h2>最近发现的公开证书</h2></div><span className="muted">共 {certificates.length} 条记录</span></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>颁发者</th><th>到期时间</th><th>证书链</th><th>SHA-256 指纹</th></tr></thead><tbody>{certificates.slice(0,12).map(c=><tr key={c.id}><td><strong>{c.hostname}</strong><small>{c.subject}</small></td><td>{c.issuer}</td><td>{date(c.notAfter)}</td><td><Status value={c.chainValid?'valid':'invalid'}/></td><td><code>{c.fingerprintSha256.slice(0,20)}…</code></td></tr>)}{certificates.length===0&&<tr><td colSpan={5} className="empty">暂无证书数据。添加域名后自动开始探测。</td></tr>}</tbody></table></div></section>
       <footer>SSLGuard v0.6.0 · 自动续期调度 · 邮件 / Webhook 告警</footer>
     </main>

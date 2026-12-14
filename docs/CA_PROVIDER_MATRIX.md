@@ -21,6 +21,22 @@ This matrix describes the ACME directory shortcodes available through the reposi
 | LiteSSL | `litessl` | ACME | Supplied if the directory metadata requires it |
 | PeeringHub | `peeringhub` | ACME | Supplied if the directory metadata requires it |
 
+
+## Add a CA that is not in the built-in list
+
+A Bootstrap Administrator can add a reusable custom provider in **Service Providers → Add Custom Provider**:
+
+1. Enter a display name.
+2. Paste the complete HTTPS ACME Directory URL supplied by the CA (for example, `https://acme.example.com/directory`).
+3. Select **Test ACME Directory**. SSLGuard reads the ACME directory document and reports whether `meta.externalAccountRequired` is set.
+4. Save the provider. It is stored in the local SQLite database and becomes selectable in the certificate issuance form.
+5. If the CA requires EAB, enter its KID and HMAC key in the issuance form. EAB credentials are not stored in the provider definition.
+6. The issued certificate retains the selected Directory URL so later ACME renewal uses the same CA directory, even if the provider entry is later edited or removed.
+
+Custom directory requests require HTTPS and publicly routable destinations. SSLGuard blocks localhost, private, link-local, and reserved IP ranges to prevent server-side request forgery. Private/internal ACME endpoints are not supported by this default configuration. The directory's advertised ACME resource URLs must also use HTTPS.
+
+A successful directory test confirms protocol discovery only; it does not prove account eligibility, successful EAB registration, certificate issuance, product entitlement, or production renewal. Those still require a CA account and separate acceptance.
+
 ## What SSLGuard currently does
 
 - ACME issuance and renewal use the selected lego directory shortcode.

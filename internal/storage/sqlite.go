@@ -138,6 +138,10 @@ CREATE TABLE IF NOT EXISTS acme_accounts (
  id TEXT PRIMARY KEY, ca_url TEXT NOT NULL, email TEXT NOT NULL, private_key_encrypted BLOB NOT NULL,
  registration_json BLOB NOT NULL, updated_at TEXT NOT NULL, UNIQUE(ca_url,email)
 );
+CREATE TABLE IF NOT EXISTS custom_acme_providers (
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, directory_url TEXT NOT NULL UNIQUE,
+ eab_required INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS managed_certificates (
  id TEXT PRIMARY KEY, domains_json TEXT NOT NULL, ca TEXT NOT NULL, email TEXT NOT NULL,
  challenge TEXT NOT NULL, dns_provider TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL, issuer TEXT NOT NULL,

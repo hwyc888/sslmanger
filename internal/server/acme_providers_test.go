@@ -1,0 +1,54 @@
+package server
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hwyc888/sslmanger/internal/domain"
+	"github.com/hwyc888/sslmanger/internal/security"
+	"github.com/hwyc888/sslmanger/internal/storage"
+)
+
+func TestCustomACMEProviderRoutesAreBootstrapAdminOnly(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "custom-providers.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err = store.CreateAccessToken(domain.AccessToken{
+		ID: "operator-provider", Name: "Operator", Role: "operator", CreatedAt: time.Now().UTC(),
+	}, security.TokenHash("operator-secret")); err != nil {
+		t.Fatal(err)
+	}
+	app := New(store, "bootstrap-secret", "enrollment-secret", filepath.Join(dir, "enrollment.token"), nil, false, "test")
+	request := func(method, path, token, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		res := httptest.NewRecorder()
+		app.Handler().ServeHTTP(res, req)
+		return res
+	}
+
+	if res := request(http.MethodGet, "/api/v1/acme/providers", "bootstrap-secret", ""); res.Code != http.StatusOK {
+		t.Fatalf("admin provider list status=%d body=%s", res.Code, res.Body.String())
+	}
+	for _, item := range []struct{ method, path, body string }{
+		{http.MethodPost, "/api/v1/acme/providers", `{"name":"Corp CA","directoryUrl":"https://acme.example.com/directory"}`},
+		{http.MethodPost, "/api/v1/acme/providers/test", `{"directoryUrl":"https://acme.example.com/directory"}`},
+		{http.MethodPut, "/api/v1/acme/providers/provider-1", `{"name":"Corp CA","directoryUrl":"https://acme.example.com/directory"}`},
+		{http.MethodDelete, "/api/v1/acme/providers/provider-1", ""},
+	} {
+		if res := request(item.method, item.path, "operator-secret", item.body); res.Code != http.StatusForbidden {
+			t.Errorf("operator %s %s status=%d body=%s", item.method, item.path, res.Code, res.Body.String())
+		}
+	}
+	if res := request(http.MethodPost, "/api/v1/acme/providers/test", "bootstrap-secret", `{"directoryUrl":"http://127.0.0.1/directory"}`); res.Code != http.StatusBadRequest {
+		t.Fatalf("unsafe directory test status=%d body=%s", res.Code, res.Body.String())
+	}
+}

@@ -46,14 +46,16 @@ type Service struct {
 }
 
 type IssueRequest struct {
-	Domains     []string `json:"domains"`
-	Email       string   `json:"email"`
-	CA          string   `json:"ca"`
-	Challenge   string   `json:"challenge"`
-	DNSProvider string   `json:"dnsProvider,omitempty"`
-	DNSAPIToken string   `json:"dnsApiToken,omitempty"`
-	EABKid      string   `json:"eabKid,omitempty"`
-	EABHMAC     string   `json:"eabHmacKey,omitempty"`
+	Domains      []string `json:"domains"`
+	Email        string   `json:"email"`
+	CA           string   `json:"ca"`
+	DirectoryURL string   `json:"directoryUrl,omitempty"`
+	CAName       string   `json:"caName,omitempty"`
+	Challenge    string   `json:"challenge"`
+	DNSProvider  string   `json:"dnsProvider,omitempty"`
+	DNSAPIToken  string   `json:"dnsApiToken,omitempty"`
+	EABKid       string   `json:"eabKid,omitempty"`
+	EABHMAC      string   `json:"eabHmacKey,omitempty"`
 }
 
 type ImportRequest struct {
@@ -111,6 +113,10 @@ func (s *Service) Renew(ctx context.Context, id string) (domain.ManagedCertifica
 		dnsToken = string(dnsTokenBytes)
 	}
 	req := IssueRequest{Domains: existing.Domains, Email: existing.Email, CA: existing.CA, Challenge: existing.Challenge, DNSProvider: existing.DNSProvider, DNSAPIToken: dnsToken}
+	if strings.HasPrefix(existing.CA, "custom:") {
+		req.CA = "custom"
+		req.DirectoryURL = strings.TrimPrefix(existing.CA, "custom:")
+	}
 	return s.issue(ctx, req, &existing)
 }
 
@@ -232,8 +238,19 @@ func (s *Service) issue(ctx context.Context, req IssueRequest, existing *domain.
 	if caCode == "" {
 		caCode = lego.CodeLetsEncrypt
 	}
+	customDirectory := strings.TrimSpace(req.DirectoryURL)
+	if customDirectory == "" && strings.HasPrefix(caCode, "custom:") {
+		customDirectory = strings.TrimPrefix(caCode, "custom:")
+	}
 	caURL := s.directoryURLOverride
-	if caURL == "" {
+	if customDirectory != "" {
+		parsed, parseErr := validateDirectoryURL(customDirectory)
+		if parseErr != nil {
+			return domain.ManagedCertificate{}, parseErr
+		}
+		caURL = parsed.String()
+		caCode = "custom"
+	} else if caURL == "" {
 		caURL, err = lego.GetDirectoryURL(caCode)
 		if err != nil {
 			return domain.ManagedCertificate{}, err
@@ -296,6 +313,9 @@ func (s *Service) issue(ctx context.Context, req IssueRequest, existing *domain.
 
 	config := lego.NewConfig(account)
 	config.CADirURL = caURL
+	if customDirectory != "" {
+		config.HTTPClient = NewDirectoryHTTPClient()
+	}
 	client, err := lego.NewClient(config)
 	if err != nil {
 		return domain.ManagedCertificate{}, fmt.Errorf("create ACME client: %w", err)
@@ -415,8 +435,12 @@ func (s *Service) issue(ctx context.Context, req IssueRequest, existing *domain.
 		}
 	}
 	now := time.Now().UTC()
+	storedCA := caCode
+	if customDirectory != "" {
+		storedCA = "custom:" + caURL
+	}
 	cert := domain.ManagedCertificate{
-		ID: id, Domains: domains, CA: caCode, Email: email, Challenge: challengeType, DNSProvider: dnsProvider,
+		ID: id, Domains: domains, CA: storedCA, Email: email, Challenge: challengeType, DNSProvider: dnsProvider,
 		Subject: leaf.Subject.String(), Issuer: leaf.Issuer.String(), SerialNumber: leaf.SerialNumber.Text(16),
 		FingerprintSHA256: fingerprint(leaf), NotBefore: leaf.NotBefore.UTC(), NotAfter: leaf.NotAfter.UTC(),
 		Status: "active", LastIssuedAt: now, CreatedAt: created, UpdatedAt: now,
@@ -434,7 +458,7 @@ func (s *Service) issue(ctx context.Context, req IssueRequest, existing *domain.
 
 func (s *Service) registerAccount(ctx context.Context, client *lego.Client, account *acmeUser, caCode string, req IssueRequest) (*acme.ExtendedAccount, error) {
 	metadata := client.GetServerMetadata()
-	if caCode == lego.CodeZeroSSL {
+	if caCode == lego.CodeZeroSSL && req.EABKid == "" && req.EABHMAC == "" {
 		eab, err := zerossl.NewClient().GenerateEABFromEmail(ctx, account.email)
 		if err != nil {
 			return nil, fmt.Errorf("generate ZeroSSL EAB: %w", err)
@@ -443,9 +467,9 @@ func (s *Service) registerAccount(ctx context.Context, client *lego.Client, acco
 			TermsOfServiceAgreed: true, Kid: eab.Kid, HmacEncoded: eab.HmacKey,
 		})
 	}
-	if metadata.ExternalAccountRequired {
+	if metadata.ExternalAccountRequired || req.EABKid != "" || req.EABHMAC != "" {
 		if req.EABKid == "" || req.EABHMAC == "" {
-			return nil, errors.New("this CA requires external account binding; provide eabKid and eabHmacKey")
+			return nil, errors.New("this CA requires both EAB KID and HMAC key")
 		}
 		return client.Registration.RegisterWithExternalAccountBinding(ctx, registration.RegisterEABOptions{
 			TermsOfServiceAgreed: true, Kid: req.EABKid, HmacEncoded: req.EABHMAC,

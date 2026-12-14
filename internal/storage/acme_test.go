@@ -63,3 +63,53 @@ func TestStoreACMEAccountAndManagedCertificate(t *testing.T) {
 		t.Fatalf("unexpected managed certificates: %#v", items)
 	}
 }
+
+func TestCustomACMEProviderCRUD(t *testing.T) {
+	dir := t.TempDir()
+	store, err := Open(filepath.Join(dir, "custom-acme.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	now := time.Now().UTC()
+	provider := domain.CustomACMEProvider{
+		ID: "corp-ca", Name: "Corporate CA", DirectoryURL: "https://acme.example.test/directory",
+		EABRequired: true, CreatedAt: now, UpdatedAt: now,
+	}
+	if err = store.SaveCustomACMEProvider(provider); err != nil {
+		t.Fatal(err)
+	}
+	items, err := store.ListCustomACMEProviders()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].ID != provider.ID || items[0].Name != provider.Name ||
+		items[0].DirectoryURL != provider.DirectoryURL || !items[0].EABRequired {
+		t.Fatalf("unexpected custom ACME provider: %#v", items)
+	}
+
+	provider.Name = "Updated Corporate CA"
+	provider.UpdatedAt = now.Add(time.Minute)
+	if err = store.SaveCustomACMEProvider(provider); err != nil {
+		t.Fatal(err)
+	}
+	items, err = store.ListCustomACMEProviders()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Name != provider.Name {
+		t.Fatalf("custom ACME provider update failed: %#v", items)
+	}
+	deleted, err := store.DeleteCustomACMEProvider(provider.ID)
+	if err != nil || !deleted {
+		t.Fatalf("delete custom ACME provider: deleted=%v err=%v", deleted, err)
+	}
+	items, err = store.ListCustomACMEProviders()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 0 {
+		t.Fatalf("custom ACME provider was not deleted: %#v", items)
+	}
+}
