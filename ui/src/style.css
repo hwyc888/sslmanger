@@ -44,3 +44,111 @@
   .sidebar nav .nav-label{display:none}
   .sidebar nav button.nav-link{width:auto;flex:0 0 auto;white-space:nowrap;padding:9px 11px;font-size:11px}
 }
+
+
+/* Collapsible desktop sidebar */
+.sidebar{z-index:20;overflow:hidden}
+.sidebar nav{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#45617e transparent;padding-bottom:18px}
+.sidebar nav::-webkit-scrollbar{width:6px}
+.sidebar nav::-webkit-scrollbar-thumb{background:#45617e;border-radius:8px}
+.sidebar-collapse{position:absolute;z-index:2;top:50%;right:-13px;transform:translateY(-50%);width:28px;height:48px;border:1px solid #36516f;border-radius:12px;background:#1b3858;color:#dce9f7;display:grid;place-items:center;cursor:pointer;box-shadow:0 3px 12px #07182a55}
+.sidebar-collapse span{font-size:20px;line-height:1}
+.nav-link{display:flex!important;align-items:center;gap:12px}
+.nav-icon{width:22px;height:22px;flex:0 0 22px;display:inline-grid;place-items:center;border-radius:6px;background:#ffffff0c;color:#b8cee4;font-size:15px;line-height:1}
+.nav-text{min-width:0}
+.sidebar nav button.nav-link.active .nav-icon{background:#ffffff18;color:#fff}
+.main-content{min-width:0;transition:margin-left .18s ease,padding .18s ease}
+.app-shell.sidebar-collapsed .sidebar{width:76px;padding-left:12px;padding-right:12px}
+.app-shell.sidebar-collapsed .main-content{margin-left:76px}
+.app-shell.sidebar-collapsed .brand{justify-content:center;padding-left:0;padding-right:0}
+.app-shell.sidebar-collapsed .brand-copy,
+.app-shell.sidebar-collapsed .sidebar nav .nav-label,
+.app-shell.sidebar-collapsed .sidebar-bottom{display:none}
+.app-shell.sidebar-collapsed .sidebar nav button.nav-link{justify-content:center;padding:10px 4px}
+.app-shell.sidebar-collapsed .sidebar nav button.nav-link .nav-text{display:none}
+.app-shell.sidebar-collapsed .sidebar nav button.nav-link .nav-icon{width:34px;height:34px;flex-basis:34px;font-size:17px}
+.app-shell.sidebar-collapsed .sidebar-collapse{right:-13px}
+
+/* Tablet layout */
+@media(min-width:681px) and (max-width:1050px){
+  .sidebar{width:205px;padding:20px 12px}
+  .main-content{margin-left:205px;padding:24px 20px}
+  .stats-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .acme-form{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .panel{padding:17px}
+}
+
+/* Phone layout: bottom navigation and data cards */
+@media(max-width:680px){
+  .sidebar,
+  .app-shell.sidebar-collapsed .sidebar{
+    position:fixed;inset:auto 0 0;width:100%;height:auto;max-height:34vh;
+    padding:8px 8px calc(8px + env(safe-area-inset-bottom));
+    border-top:1px solid #29425f;box-shadow:0 -5px 22px #0b1d3033;
+    overflow:visible;background:#10243d;z-index:50
+  }
+  .sidebar .brand,.sidebar .sidebar-bottom,.sidebar-collapse{display:none}
+  .sidebar nav,
+  .app-shell.sidebar-collapsed .sidebar nav{
+    display:flex;flex:0 1 auto;flex-direction:row;align-items:stretch;gap:4px;
+    width:100%;min-height:0;max-height:calc(34vh - 16px);
+    padding:0 0 2px;overflow-x:auto;overflow-y:hidden;
+    overscroll-behavior-x:contain;scrollbar-width:thin
+  }
+  .sidebar nav .nav-label,
+  .app-shell.sidebar-collapsed .sidebar nav .nav-label{display:none}
+  .sidebar nav button.nav-link,
+  .app-shell.sidebar-collapsed .sidebar nav button.nav-link{
+    display:flex!important;flex:0 0 72px;flex-direction:column;justify-content:center;
+    align-items:center;gap:5px;width:72px;min-height:62px;padding:7px 4px;
+    border-radius:9px;text-align:center;white-space:normal;font-size:10px;line-height:1.2
+  }
+  .sidebar nav button.nav-link .nav-icon,
+  .app-shell.sidebar-collapsed .sidebar nav button.nav-link .nav-icon{
+    width:25px;height:25px;flex:0 0 25px;font-size:16px
+  }
+  .sidebar nav button.nav-link .nav-text,
+  .app-shell.sidebar-collapsed .sidebar nav button.nav-link .nav-text{
+    display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis
+  }
+  .main-content,
+  .app-shell.sidebar-collapsed .main-content{
+    margin:0;padding:18px 12px calc(94px + env(safe-area-inset-bottom));max-width:none
+  }
+  .topbar{gap:10px;align-items:flex-start;margin-bottom:16px}
+  .topbar h1{font-size:20px}
+  .top-actions{gap:7px;flex-wrap:wrap;justify-content:flex-end}
+  .role-pill,.server-state{font-size:9px}
+  .stats-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+  .stat-card{min-width:0;padding:12px;min-height:98px}
+  .stat-card strong{font-size:24px}
+  .panel{padding:14px;margin-bottom:12px}
+  .panel-head{align-items:flex-start;gap:8px;flex-wrap:wrap}
+  .panel-head .muted{text-align:left}
+  .add-panel{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+  .add-form{display:grid;grid-template-columns:minmax(0,1fr) 76px}
+  .add-form input:first-child{grid-column:1/-1}
+  .add-form button{grid-column:1/-1}
+  .acme-form,.target-fields{grid-template-columns:minmax(0,1fr)}
+  .acme-form .wide-field,.acme-actions{grid-column:1}
+  .acme-actions{align-items:stretch;flex-direction:column}
+  .acme-actions .primary,.acme-actions .ghost{width:100%}
+  .content-grid{grid-template-columns:minmax(0,1fr);gap:12px}
+  .agent-row{align-items:flex-start}
+  .agent-actions{margin-left:0}
+  .agent-upgrade-form{grid-template-columns:minmax(0,1fr);margin-left:0}
+  .agent-upgrade-actions{grid-column:1;align-items:stretch;flex-direction:column}
+  .table-wrap{overflow:visible}
+  .table-wrap table{display:block;width:100%;min-width:0;white-space:normal}
+  .table-wrap thead{display:none}
+  .table-wrap tbody{display:grid;gap:10px;width:100%}
+  .table-wrap tr{display:block;width:100%;padding:7px 11px;border:1px solid #e6ebf1;border-radius:9px;background:#fbfcfe;box-shadow:0 2px 8px #1b385008}
+  .table-wrap td{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;width:100%;padding:9px 2px;border-bottom:1px solid #edf0f4;text-align:right;white-space:normal;overflow-wrap:anywhere;font-size:11px}
+  .table-wrap td:last-child{border-bottom:0}
+  .table-wrap td:before{content:attr(data-label);flex:0 0 34%;max-width:34%;color:#8796a8;text-align:left;font-size:10px;font-weight:650}
+  .table-wrap td.empty{display:block;text-align:center;padding:18px 6px}
+  .table-wrap td[colspan]:before{content:none}
+  .table-wrap td strong,.table-wrap td small{max-width:100%;overflow-wrap:anywhere}
+  .table-wrap td code{overflow-wrap:anywhere}
+  footer{padding-bottom:10px}
+}
