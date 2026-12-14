@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"math/big"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -294,5 +295,26 @@ func TestImportReplacementKeepsAssetIDAndCreatesVersionHistory(t *testing.T) {
 	}
 	if len(versions) != 1 {
 		t.Fatalf("rejected replacement must not create a history version: %#v", versions)
+	}
+}
+
+func TestIssueRejectsUnsafeCustomDirectoryBeforeNetwork(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.Open(filepath.Join(dir, "custom-directory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	vault, err := security.NewVault(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := New(store, vault, 80)
+	_, err = service.Issue(t.Context(), IssueRequest{
+		Domains: []string{"example.com"}, Email: "admin@example.com",
+		CA: "custom", DirectoryURL: "http://127.0.0.1:8080/directory",
+	})
+	if err == nil || !strings.Contains(err.Error(), "HTTPS") {
+		t.Fatalf("unsafe custom directory should be rejected before network access, got: %v", err)
 	}
 }
