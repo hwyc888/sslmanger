@@ -254,3 +254,13 @@ func redactSecrets(message string, secrets ...string) string {
 	}
 	return message
 }
+
+func dnsCredentialValues(credentials map[string]string) []string {
+	values := make([]string, 0, len(credentials))
+	for _, value := range credentials {
+		if value != "" {
+			values = append(values, value)
+		}
+	}
+	return values
+}
