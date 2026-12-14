@@ -153,3 +153,40 @@ func validateCustomProviderName(value string) (string, error) {
 	}
 	return name, nil
 }
+
+type dnsProviderPermissionTestRequest struct {
+	Provider       string            `json:"provider"`
+	Domain         string            `json:"domain"`
+	DNSCredentials map[string]string `json:"dnsCredentials"`
+}
+
+func (s *Server) handleTestDNSProviderPermissions(w http.ResponseWriter, r *http.Request) {
+	var req dnsProviderPermissionTestRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	provider := strings.ToLower(strings.TrimSpace(req.Provider))
+	domainName := strings.TrimSpace(req.Domain)
+	resource := provider + ":" + domainName
+	if s.acmeService == nil {
+		writeError(w, http.StatusServiceUnavailable, "acme_unavailable", "ACME service is not initialized")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	result, err := acme.TestDNSProvider(ctx, provider, domainName, req.DNSCredentials)
+	if err != nil {
+		message := redactSecrets(err.Error(), dnsCredentialValues(req.DNSCredentials)...)
+		if result.TXTRecordCreated && !result.TXTRecordRemoved {
+			s.recordAudit(r, "acme.dns_provider.test", resource, "cleanup_failed")
+			writeError(w, http.StatusBadGateway, "dns_txt_cleanup_failed", message+"; remove the temporary _acme-challenge TXT record manually if it remains")
+			return
+		}
+		s.recordAudit(r, "acme.dns_provider.test", resource, "failed")
+		writeError(w, http.StatusBadRequest, "dns_provider_test_failed", message)
+		return
+	}
+	s.recordAudit(r, "acme.dns_provider.test", resource, "success")
+	writeJSON(w, http.StatusOK, result)
+}
