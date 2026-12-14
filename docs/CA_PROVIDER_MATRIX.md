@@ -39,7 +39,7 @@ A successful directory test confirms protocol discovery only; it does not prove 
 
 ## What SSLGuard currently does
 
-- ACME issuance and renewal use the selected lego directory shortcode.
+- ACME issuance and renewal use the selected built-in lego directory shortcode or saved custom HTTPS Directory URL.
 - ZeroSSL EAB is generated through lego; for other CAs, SSLGuard checks the ACME directory metadata and uses the supplied KID/HMAC when required.
 - HTTP-01 is supported. DNS-01 supports Cloudflare, Alibaba Cloud DNS (AliDNS), Tencent Cloud DNSPod, AWS Route 53, and DigitalOcean. DNS API credentials are encrypted in the local Vault and reused for renewal; legacy Cloudflare token records remain compatible.
 - PEM/CRT/KEY and PFX/P12 commercial certificates can be imported, validated, stored encrypted, versioned, and deployed.
@@ -68,7 +68,6 @@ Provider construction is covered by unit tests. The CI Pebble integration exerci
 
 - A successful production account registration or certificate issuance for every listed CA.
 - A vendor-specific purchase, order, billing, or certificate lifecycle API integration.
-- Custom ACME directory URLs configured by the user.
 - Production validation of each CA's product profile, EAB credentials, chain policy, rate limits, and renewal behavior.
 
 CI uses Pebble to test the generic ACME issuance/renewal path and an EAB-required ACME profile. Each vendor still requires an authorized account and separate production acceptance before being advertised as live-verified.
