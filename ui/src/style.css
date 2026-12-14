@@ -222,3 +222,35 @@
 .domain-actions .link-button:disabled{opacity:.45;cursor:not-allowed}
 .domain-actions .danger-text{color:#b94b4b}
 .add-form .sni-input{flex:1;min-width:180px}
+
+
+.domain-batch-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid #edf0f4}
+.domain-batch-count{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:11px;color:#53667c}
+.domain-batch-count strong{color:#263e5b}
+.domain-batch-count span{color:#8b9aac;font-size:10px}
+.domain-batch-buttons{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.domain-batch-buttons button:disabled{opacity:.45;cursor:not-allowed}
+.domain-batch-editor{margin:14px 0;padding:14px;background:#f7faff;border:1px solid #e2ebf5;border-radius:9px}
+.domain-batch-editor-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}
+.domain-batch-editor-head strong,.domain-batch-editor-head small{display:block}
+.domain-batch-editor-head strong{font-size:12px;color:#263e5b}
+.domain-batch-editor-head small{font-size:10px;color:#8998aa;margin-top:4px}
+.domain-batch-list{display:grid;gap:10px}
+.domain-batch-row{display:grid;grid-template-columns:minmax(120px,1fr) repeat(3,minmax(120px,1.3fr));gap:10px;align-items:end;padding:10px 0;border-top:1px solid #e7edf5}
+.domain-batch-origin{min-width:0;padding-bottom:9px}
+.domain-batch-origin strong,.domain-batch-origin small{display:block;overflow-wrap:anywhere}
+.domain-batch-origin strong{font-size:11px;color:#314b68}
+.domain-batch-origin small{font-size:9px;color:#94a2b3;margin-top:4px}
+.domain-batch-row label{display:flex;flex-direction:column;gap:5px;font-size:10px;font-weight:650;color:#64758a}
+.domain-batch-row input{width:100%;min-width:0;border:1px solid #dce4ed;border-radius:7px;padding:9px 10px;font:inherit;font-size:11px;background:#fff;color:#34475f}
+.domain-batch-editor-actions{display:flex;justify-content:flex-end;margin-top:12px}
+.domain-select-cell{width:42px;text-align:center}
+.domain-select-cell input{width:15px;height:15px;vertical-align:middle;accent-color:#236fc1}
+@media(max-width:680px){
+  .domain-batch-buttons{width:100%}
+  .domain-batch-buttons button{flex:1;min-width:calc(50% - 8px)}
+  .domain-batch-row{grid-template-columns:1fr}
+  .domain-batch-origin{padding-bottom:0}
+  .domain-batch-editor-actions .primary{width:100%}
+  .domain-select-cell{width:auto;text-align:right}
+}

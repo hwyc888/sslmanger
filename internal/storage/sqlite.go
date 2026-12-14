@@ -368,30 +368,100 @@ func (s *Store) UpdateDomain(d domain.Domain) error {
 }
 
 func (s *Store) DeleteDomain(id string) error {
+	return s.DeleteDomains([]string{id})
+}
+
+func (s *Store) DeleteDomains(ids []string) error {
+	if len(ids) == 0 {
+		return fmt.Errorf("at least one domain ID is required")
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 
-	if _, err = tx.Exec("DELETE FROM certificates WHERE domain_id=?", id); err != nil {
-		return err
-	}
-	if _, err = tx.Exec("DELETE FROM jobs WHERE domain_id=?", id); err != nil {
-		return err
-	}
-	result, err := tx.Exec("DELETE FROM domains WHERE id=?", id)
-	if err != nil {
-		return err
-	}
-	rows, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if rows == 0 {
-		return sql.ErrNoRows
+	for _, id := range ids {
+		if strings.TrimSpace(id) == "" {
+			return fmt.Errorf("domain ID cannot be empty")
+		}
+		if _, err = tx.Exec("DELETE FROM certificates WHERE domain_id=?", id); err != nil {
+			return err
+		}
+		if _, err = tx.Exec("DELETE FROM jobs WHERE domain_id=?", id); err != nil {
+			return err
+		}
+		result, execErr := tx.Exec("DELETE FROM domains WHERE id=?", id)
+		if execErr != nil {
+			return execErr
+		}
+		rows, rowsErr := result.RowsAffected()
+		if rowsErr != nil {
+			return rowsErr
+		}
+		if rows == 0 {
+			return sql.ErrNoRows
+		}
 	}
 	return tx.Commit()
+}
+
+func (s *Store) UpdateDomainsAndCreateJobs(items []domain.Domain, jobs []domain.Job) error {
+	if len(items) == 0 || len(items) != len(jobs) {
+		return fmt.Errorf("matching non-empty domain and job lists are required")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	for i, item := range items {
+		if item.ID == "" || jobs[i].DomainID != item.ID {
+			return fmt.Errorf("domain and probe job IDs do not match")
+		}
+		result, execErr := tx.Exec(`UPDATE domains
+			SET hostname=?,port=?,sni=?,status='pending',last_probe_at=NULL,last_error=''
+			WHERE id=?`, item.Hostname, item.Port, item.SNI, item.ID)
+		if execErr != nil {
+			return fmt.Errorf("update domain: %w", execErr)
+		}
+		rows, rowsErr := result.RowsAffected()
+		if rowsErr != nil {
+			return rowsErr
+		}
+		if rows == 0 {
+			return sql.ErrNoRows
+		}
+		if err = insertJob(tx, jobs[i]); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) CreateJobs(jobs []domain.Job) error {
+	if len(jobs) == 0 {
+		return fmt.Errorf("at least one probe job is required")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, job := range jobs {
+		if err = insertJob(tx, job); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func insertJob(tx *sql.Tx, job domain.Job) error {
+	_, err := tx.Exec(`INSERT INTO jobs(id,domain_id,kind,status,created_at,updated_at) VALUES(?,?,?,?,?,?)`,
+		job.ID, job.DomainID, job.Kind, job.Status,
+		job.CreatedAt.UTC().Format(time.RFC3339Nano), job.UpdatedAt.UTC().Format(time.RFC3339Nano))
+	return err
 }
 
 func (s *Store) SaveProbe(domainID string, cert domain.Certificate) error {
@@ -446,8 +516,7 @@ func (s *Store) ListCertificates() ([]domain.Certificate, error) {
 }
 
 func (s *Store) CreateJob(j domain.Job) error {
-	_, err := s.db.Exec(`INSERT INTO jobs(id,domain_id,kind,status,created_at,updated_at) VALUES(?,?,?,?,?,?)`, j.ID, j.DomainID, j.Kind, j.Status, j.CreatedAt.UTC().Format(time.RFC3339Nano), j.UpdatedAt.UTC().Format(time.RFC3339Nano))
-	return err
+	return s.CreateJobs([]domain.Job{j})
 }
 
 func (s *Store) UpdateJob(j domain.Job) error {

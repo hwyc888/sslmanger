@@ -198,3 +198,142 @@ func TestStoreDeleteDomainRemovesOnlyRelatedInventory(t *testing.T) {
 		t.Fatalf("delete missing domain error=%v, want sql.ErrNoRows", err)
 	}
 }
+
+
+func TestStoreBatchDomainOperationsAreAtomic(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "domain-batch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	now := time.Now().UTC()
+	for _, item := range []domain.Domain{
+		{ID: "domain-1", Hostname: "one.example.com", Port: 443, SNI: "one.example.com", CreatedAt: now},
+		{ID: "domain-2", Hostname: "two.example.com", Port: 443, SNI: "two.example.com", CreatedAt: now},
+		{ID: "domain-3", Hostname: "reserved.example.com", Port: 443, SNI: "reserved.example.com", CreatedAt: now},
+	} {
+		if err := store.CreateDomain(item); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	updates := []domain.Domain{
+		{ID: "domain-1", Hostname: "new-one.example.com", Port: 8443, SNI: "tls-one.example.com"},
+		{ID: "domain-2", Hostname: "new-two.example.com", Port: 9443, SNI: "new-two.example.com"},
+	}
+	jobs := []domain.Job{
+		{ID: "batch-job-1", DomainID: "domain-1", Kind: "certificate_probe", Status: "queued", CreatedAt: now, UpdatedAt: now},
+		{ID: "batch-job-2", DomainID: "domain-2", Kind: "certificate_probe", Status: "queued", CreatedAt: now, UpdatedAt: now},
+	}
+	if err := store.UpdateDomainsAndCreateJobs(updates, jobs); err != nil {
+		t.Fatalf("update domains and create jobs: %v", err)
+	}
+	for i, id := range []string{"domain-1", "domain-2"} {
+		stored, err := store.GetDomain(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.Hostname != updates[i].Hostname || stored.Port != updates[i].Port || stored.SNI != updates[i].SNI || stored.Status != "pending" {
+			t.Fatalf("unexpected updated domain %s: %#v", id, stored)
+		}
+		if _, err := store.GetJob(jobs[i].ID); err != nil {
+			t.Fatalf("probe job %s was not committed with domain update: %v", jobs[i].ID, err)
+		}
+	}
+
+	conflicting := []domain.Domain{
+		{ID: "domain-1", Hostname: "reserved.example.com", Port: 443, SNI: "reserved.example.com"},
+		{ID: "domain-2", Hostname: "must-rollback.example.com", Port: 443, SNI: "must-rollback.example.com"},
+	}
+	failedJobs := []domain.Job{
+		{ID: "failed-batch-job-1", DomainID: "domain-1", Kind: "certificate_probe", Status: "queued", CreatedAt: now, UpdatedAt: now},
+		{ID: "failed-batch-job-2", DomainID: "domain-2", Kind: "certificate_probe", Status: "queued", CreatedAt: now, UpdatedAt: now},
+	}
+	if err := store.UpdateDomainsAndCreateJobs(conflicting, failedJobs); err == nil {
+		t.Fatal("conflicting batch update should fail")
+	}
+	for i, id := range []string{"domain-1", "domain-2"} {
+		stored, err := store.GetDomain(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.Hostname != updates[i].Hostname || stored.Port != updates[i].Port {
+			t.Fatalf("failed batch update partially changed %s: %#v", id, stored)
+		}
+		if _, err := store.GetJob(failedJobs[i].ID); err != sql.ErrNoRows {
+			t.Fatalf("failed batch update left job %s behind: %v", failedJobs[i].ID, err)
+		}
+	}
+
+	for _, item := range updates {
+		if err := store.SaveProbe(item.ID, domain.Certificate{
+			ID: "cert-" + item.ID, DomainID: item.ID, Subject: "CN=" + item.Hostname,
+			Issuer: "Test CA", SerialNumber: "01", FingerprintSHA256: "fingerprint-" + item.ID,
+			DNSNames: []string{item.Hostname}, NotBefore: now.Add(-time.Hour),
+			NotAfter: now.Add(24 * time.Hour), ChainLength: 2, ChainValid: true, DiscoveredAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := store.DeleteDomains([]string{"domain-1", "missing-domain"}); err != sql.ErrNoRows {
+		t.Fatalf("partial batch delete error=%v, want sql.ErrNoRows", err)
+	}
+	for _, id := range []string{"domain-1", "domain-2"} {
+		if _, err := store.GetDomain(id); err != nil {
+			t.Fatalf("failed batch delete removed %s: %v", id, err)
+		}
+	}
+	certificates, err := store.ListCertificates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(certificates) != 2 {
+		t.Fatalf("failed batch delete changed certificate inventory: got %d, want 2", len(certificates))
+	}
+
+	if err := store.DeleteDomains([]string{"domain-1", "domain-2"}); err != nil {
+		t.Fatalf("delete selected domains: %v", err)
+	}
+	for _, id := range []string{"domain-1", "domain-2"} {
+		if _, err := store.GetDomain(id); err != sql.ErrNoRows {
+			t.Fatalf("deleted domain %s lookup error=%v, want sql.ErrNoRows", id, err)
+		}
+	}
+	if _, err := store.GetDomain("domain-3"); err != nil {
+		t.Fatalf("unselected domain was deleted: %v", err)
+	}
+	for _, id := range []string{"batch-job-1", "batch-job-2"} {
+		if _, err := store.GetJob(id); err != sql.ErrNoRows {
+			t.Fatalf("deleted domain job %s lookup error=%v, want sql.ErrNoRows", id, err)
+		}
+	}
+	certificates, err = store.ListCertificates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(certificates) != 0 {
+		t.Fatalf("deleted domains retained discovered certificate snapshots: %#v", certificates)
+	}
+}
+
+func TestStoreCreateJobsIsAtomic(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "batch-jobs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	now := time.Now().UTC()
+	jobs := []domain.Job{
+		{ID: "job-first", DomainID: "domain-first", Kind: "certificate_probe", Status: "queued", CreatedAt: now, UpdatedAt: now},
+		{ID: "job-first", DomainID: "domain-second", Kind: "certificate_probe", Status: "queued", CreatedAt: now, UpdatedAt: now},
+	}
+	if err := store.CreateJobs(jobs); err == nil {
+		t.Fatal("duplicate job IDs should fail the batch")
+	}
+	if _, err := store.GetJob("job-first"); err != sql.ErrNoRows {
+		t.Fatalf("failed batch job insert was not rolled back: %v", err)
+	}
+}

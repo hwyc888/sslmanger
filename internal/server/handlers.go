@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -181,6 +182,235 @@ func (s *Server) handleDeleteDomain(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordAudit(r, "domain.delete", id, "deleted")
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+
+const maxDomainBatchSize = 100
+
+type batchDomainIDsRequest struct {
+	IDs []string `json:"ids"`
+}
+
+type batchUpdateDomainItem struct {
+	ID       string `json:"id"`
+	Hostname string `json:"hostname"`
+	Port     int    `json:"port"`
+	SNI      string `json:"sni"`
+}
+
+type batchUpdateDomainsRequest struct {
+	Domains []batchUpdateDomainItem `json:"domains"`
+}
+
+func normalizeBatchDomainIDs(ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("select at least one domain")
+	}
+	if len(ids) > maxDomainBatchSize {
+		return nil, fmt.Errorf("a batch can contain at most %d domains", maxDomainBatchSize)
+	}
+	seen := make(map[string]struct{}, len(ids))
+	for i := range ids {
+		ids[i] = strings.TrimSpace(ids[i])
+		if ids[i] == "" {
+			return nil, fmt.Errorf("domain IDs cannot be empty")
+		}
+		if _, exists := seen[ids[i]]; exists {
+			return nil, fmt.Errorf("duplicate domain ID")
+		}
+		seen[ids[i]] = struct{}{}
+	}
+	return ids, nil
+}
+
+func (s *Server) loadAuthorizedDomains(w http.ResponseWriter, r *http.Request, ids []string) ([]domain.Domain, bool) {
+	items := make([]domain.Domain, 0, len(ids))
+	for _, id := range ids {
+		item, err := s.store.GetDomain(id)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				writeError(w, http.StatusNotFound, "not_found", "one or more domains were not found")
+			} else {
+				writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+			}
+			return nil, false
+		}
+		if !s.requireDomainScope(w, r, item) {
+			return nil, false
+		}
+		items = append(items, item)
+	}
+	return items, true
+}
+
+func (s *Server) makeProbeJobs(items []domain.Domain) ([]domain.Job, error) {
+	jobs := make([]domain.Job, 0, len(items))
+	for _, item := range items {
+		id, err := security.NewID()
+		if err != nil {
+			return nil, err
+		}
+		now := time.Now().UTC()
+		jobs = append(jobs, domain.Job{
+			ID: id, DomainID: item.ID, Kind: "certificate_probe",
+			Status: "queued", CreatedAt: now, UpdatedAt: now,
+		})
+	}
+	return jobs, nil
+}
+
+func (s *Server) startProbeJobs(items []domain.Domain, jobs []domain.Job, actor string) {
+	for i, item := range items {
+		go s.runProbe(jobs[i].ID, item.ID, item.Hostname, item.Port, item.SNI, actor)
+	}
+}
+
+func (s *Server) handleBatchProbeDomains(w http.ResponseWriter, r *http.Request) {
+	var req batchDomainIDsRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	ids, err := normalizeBatchDomainIDs(req.IDs)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_batch", err.Error())
+		return
+	}
+	items, ok := s.loadAuthorizedDomains(w, r, ids)
+	if !ok {
+		return
+	}
+	jobs, err := s.makeProbeJobs(items)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "job_error", err.Error())
+		return
+	}
+	if err = s.store.CreateJobs(jobs); err != nil {
+		writeError(w, http.StatusInternalServerError, "job_error", err.Error())
+		return
+	}
+	actor := s.auditActor(r)
+	s.startProbeJobs(items, jobs, actor)
+	jobIDs := make([]string, 0, len(jobs))
+	for i, item := range items {
+		jobIDs = append(jobIDs, jobs[i].ID)
+		s.recordAudit(r, "domain.probe.batch", item.ID, "accepted")
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"jobIds": jobIDs, "count": len(jobIDs)})
+}
+
+func (s *Server) handleBatchUpdateDomains(w http.ResponseWriter, r *http.Request) {
+	var req batchUpdateDomainsRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if len(req.Domains) == 0 || len(req.Domains) > maxDomainBatchSize {
+		writeError(w, http.StatusBadRequest, "invalid_batch", fmt.Sprintf("select between 1 and %d domains", maxDomainBatchSize))
+		return
+	}
+	ids := make([]string, 0, len(req.Domains))
+	for _, item := range req.Domains {
+		ids = append(ids, item.ID)
+	}
+	ids, err := normalizeBatchDomainIDs(ids)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_batch", err.Error())
+		return
+	}
+	for i := range req.Domains {
+		req.Domains[i].ID = ids[i]
+	}
+	current, ok := s.loadAuthorizedDomains(w, r, ids)
+	if !ok {
+		return
+	}
+	currentByID := make(map[string]domain.Domain, len(current))
+	for _, item := range current {
+		currentByID[item.ID] = item
+	}
+	updates := make([]domain.Domain, 0, len(req.Domains))
+	for _, input := range req.Domains {
+		item := currentByID[input.ID]
+		host, err := domain.NormalizeHostname(input.Hostname)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_hostname", err.Error())
+			return
+		}
+		port := input.Port
+		if port == 0 {
+			port = item.Port
+		}
+		if err = domain.ValidatePort(port); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_port", err.Error())
+			return
+		}
+		sni := host
+		if value := strings.TrimSpace(input.SNI); value != "" {
+			sni, err = domain.NormalizeHostname(value)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "invalid_sni", err.Error())
+				return
+			}
+		}
+		item.Hostname, item.Port, item.SNI = host, port, sni
+		item.Status, item.LastProbeAt, item.LastError = "pending", nil, ""
+		updates = append(updates, item)
+	}
+	jobs, err := s.makeProbeJobs(updates)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "job_error", err.Error())
+		return
+	}
+	if err = s.store.UpdateDomainsAndCreateJobs(updates, jobs); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			writeError(w, http.StatusConflict, "domain_exists", "one or more domain and port combinations already exist")
+			return
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "not_found", "one or more domains were not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	actor := s.auditActor(r)
+	s.startProbeJobs(updates, jobs, actor)
+	jobIDs := make([]string, 0, len(jobs))
+	for i, item := range updates {
+		jobIDs = append(jobIDs, jobs[i].ID)
+		s.recordAudit(r, "domain.update.batch", item.ID, "accepted")
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"items": updates, "jobIds": jobIDs, "count": len(updates)})
+}
+
+func (s *Server) handleBatchDeleteDomains(w http.ResponseWriter, r *http.Request) {
+	var req batchDomainIDsRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	ids, err := normalizeBatchDomainIDs(req.IDs)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_batch", err.Error())
+		return
+	}
+	items, ok := s.loadAuthorizedDomains(w, r, ids)
+	if !ok {
+		return
+	}
+	if err = s.store.DeleteDomains(ids); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "not_found", "one or more domains were not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	for _, item := range items {
+		s.recordAudit(r, "domain.delete.batch", item.ID, "deleted")
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "deleted", "count": len(items)})
 }
 
 func (s *Server) handleProbeDomain(w http.ResponseWriter, r *http.Request) {
