@@ -1,6 +1,7 @@
 package acme
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -27,6 +28,19 @@ func normalizeDNSProvider(value string) string {
 	default:
 		return ""
 	}
+}
+
+// decodeDNSCredentials accepts both the structured credential format and the
+// legacy plaintext Cloudflare token encrypted by earlier SSLGuard releases.
+func decodeDNSCredentials(data []byte) map[string]string {
+	credentials := map[string]string{}
+	if json.Unmarshal(data, &credentials) == nil && len(credentials) > 0 {
+		return credentials
+	}
+	if len(data) > 0 {
+		return map[string]string{"apiToken": string(data)}
+	}
+	return credentials
 }
 
 func newDNS01Provider(name string, credentials map[string]string) (challenge.Provider, error) {
