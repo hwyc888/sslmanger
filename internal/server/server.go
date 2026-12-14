@@ -97,6 +97,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/acme/issue", s.requireAdmin(http.HandlerFunc(s.handleIssueACME)))
 	mux.Handle("GET /api/v1/acme/providers", s.requireAdmin(http.HandlerFunc(s.handleListCustomACMEProviders)))
 	mux.Handle("POST /api/v1/acme/providers/test", s.requireOwner(http.HandlerFunc(s.handleTestCustomACMEProvider)))
+	mux.Handle("POST /api/v1/acme/dns-providers/test", s.requireOwner(http.HandlerFunc(s.handleTestDNSProviderPermissions)))
 	mux.Handle("POST /api/v1/acme/providers", s.requireOwner(http.HandlerFunc(s.handleCreateCustomACMEProvider)))
 	mux.Handle("PUT /api/v1/acme/providers/{id}", s.requireOwner(http.HandlerFunc(s.handleUpdateCustomACMEProvider)))
 	mux.Handle("DELETE /api/v1/acme/providers/{id}", s.requireOwner(http.HandlerFunc(s.handleDeleteCustomACMEProvider)))
