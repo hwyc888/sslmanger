@@ -169,10 +169,6 @@ func (s *Server) handleTestDNSProviderPermissions(w http.ResponseWriter, r *http
 	provider := strings.ToLower(strings.TrimSpace(req.Provider))
 	domainName := strings.TrimSpace(req.Domain)
 	resource := provider + ":" + domainName
-	if s.acmeService == nil {
-		writeError(w, http.StatusServiceUnavailable, "acme_unavailable", "ACME service is not initialized")
-		return
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
 	result, err := acme.TestDNSProvider(ctx, provider, domainName, req.DNSCredentials)
