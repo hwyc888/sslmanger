@@ -22,10 +22,7 @@ Record only non-secret evidence. Never attach bearer tokens, EAB HMAC values, DN
 
 - [ ] Select a domain the operator controls and confirm its public DNS records.
 - [ ] For HTTP-01, confirm the CA validation path can reach TCP port 80 on the SSLGuard challenge responder or the configured reverse proxy. A custom local `--http-01-port` does not change the CA's public port requirement.
-- [ ] For DNS-01, select one of the supported providers: Cloudflare, Alibaba Cloud DNS (AliDNS), Tencent Cloud DNSPod, AWS Route 53, or DigitalOcean. Use a dedicated credential limited to target-zone discovery/read and TXT-record create/delete permissions; for Cloudflare, scope `Zone:Read` and `DNS:Edit` to the target zone. Do not use root or account-owner credentials.
-- [ ] As Bootstrap Admin, run the DNS permission test against a fully qualified domain in a zone you control. Confirm the temporary random `_acme-challenge.<domain>` TXT record is created and removed. If cleanup fails, manually remove the exact record owner reported by SSLGuard before continuing.
-- [ ] Treat the permission test as an API permission check only; it does not prove public DNS propagation or successful ACME validation. Continue with a staging issuance and renewal test.
-- [ ] Confirm permission-test credentials are not persisted. For actual certificate issuance, verify DNS credentials are encrypted in the Vault and reused for renewal.
+- [ ] For DNS-01, use a Cloudflare API token with only the required `Zone:Read` and `DNS:Edit` permissions.
 - [ ] Issue a staging certificate and confirm the SAN set, issuer, serial number, fingerprint, validity dates, and certificate/private-key match.
 - [ ] Confirm the ACME account key and certificate private keys are encrypted at rest in the local Vault, ordinary metadata APIs do not return private-key material, and private-key ZIP export remains Bootstrap-Admin-only.
 - [ ] Trigger a staging renewal and verify that the managed certificate ID remains stable and the previous certificate version is retained.
@@ -118,7 +115,6 @@ Never delete the original directory or backup as part of the acceptance test. Lo
 - [ ] Verify an out-of-scope `agent.ping` request returns HTTP 403 and writes an audit denial without disclosing whether an unknown Agent ID exists.
 - [ ] Submit a sensitive Operator action and verify it remains pending until Bootstrap Admin approval; test both approval and rejection in staging.
 - [ ] Verify revoked/expired requester tokens cannot execute pending approvals.
-- [ ] Verify only Bootstrap Admin can run the DNS permission test; Operator can submit an issuance request but cannot perform the live DNS write test. Confirm the audit event records provider/domain/outcome only and never credentials.
 - [ ] Inspect audit logs and confirm they contain actor, resource identifiers, and outcomes but no credentials, raw tokens, private keys, EAB secrets, or PFX passwords.
 
 See `SECURITY_ACCEPTANCE.md`, `SCOPED_ACCESS_TOKENS.md`, and `APPROVAL_WORKFLOW.md` for the automated policy and recovery coverage.
@@ -132,7 +128,6 @@ Record each gate as **Pass**, **Fail**, or **Not run** with the environment, sof
 | Go tests, Vet, UI build, Windows/Linux builds | Required CI jobs | Main-branch CI run |
 | RBAC, scopes, approvals, audit, backup/rotation tests | Security and package tests | Role/scope checks against intended operating policy |
 | ACME and EAB | Pebble issuance/renewal and mandatory-EAB profiles | Authorized production CA account and controlled domain |
-| DNS-01 provider permissions | Provider construction, temporary TXT create/cleanup, cleanup-failure reporting, role enforcement and credential-redaction tests | Live permission test and staging issuance/renewal for each provider on operator-owned zones |
 | Linux Nginx | Real Nginx and rollback smoke tests | Actual Linux host, vhost, firewall, trust store |
 | Windows IIS | Real IIS PFX/SNI/rollback smoke test | Actual target Windows Server/IIS environment |
 | SMTP and Webhook | Code-path and unit coverage | Real mail provider and receiving HTTPS endpoint |

@@ -25,6 +25,8 @@ import (
 	"github.com/go-acme/lego/v5/acme"
 	"github.com/go-acme/lego/v5/certcrypto"
 	"github.com/go-acme/lego/v5/certificate"
+	"github.com/go-acme/lego/v5/challenge"
+	"github.com/go-acme/lego/v5/challenge/dns01"
 	"github.com/go-acme/lego/v5/challenge/http01"
 	lego "github.com/go-acme/lego/v5/lego"
 	"github.com/go-acme/lego/v5/registration"
@@ -41,6 +43,8 @@ type Service struct {
 	vault                *security.Vault
 	http01Port           int
 	directoryURLOverride string
+	dnsProviderFactory   func(string, map[string]string) (challenge.Provider, error)
+	dnsChallengeOptions  []dns01.ChallengeOption
 	issueMu              sync.Mutex
 }
 
@@ -89,7 +93,7 @@ func New(store *storage.Store, vault *security.Vault, http01Port int) *Service {
 	if http01Port <= 0 || http01Port > 65535 {
 		http01Port = 80
 	}
-	return &Service{store: store, vault: vault, http01Port: http01Port}
+	return &Service{store: store, vault: vault, http01Port: http01Port, dnsProviderFactory: newDNS01Provider}
 }
 
 func (s *Service) Issue(ctx context.Context, req IssueRequest) (domain.ManagedCertificate, error) {
@@ -363,11 +367,15 @@ func (s *Service) issue(ctx context.Context, req IssueRequest, existing *domain.
 			}
 			credentials = decodeDNSCredentials(decrypted)
 		}
-		provider, providerErr := newDNS01Provider(dnsProviderName, credentials)
+		providerFactory := s.dnsProviderFactory
+		if providerFactory == nil {
+			providerFactory = newDNS01Provider
+		}
+		provider, providerErr := providerFactory(dnsProviderName, credentials)
 		if providerErr != nil {
 			return domain.ManagedCertificate{}, providerErr
 		}
-		if err = client.Challenge.SetDNS01Provider(provider); err != nil {
+		if err = client.Challenge.SetDNS01Provider(provider, s.dnsChallengeOptions...); err != nil {
 			return domain.ManagedCertificate{}, fmt.Errorf("configure DNS-01 provider: %w", err)
 		}
 	}
