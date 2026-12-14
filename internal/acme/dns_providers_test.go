@@ -143,7 +143,7 @@ func TestRunDNSPermissionProbeReportsCleanupFailure(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected cleanup failure")
 	}
-	if !result.TXTRecordCreated || result.TXTRecordRemoved {
+	if !result.TXTRecordCreated || result.TXTRecordRemoved || !result.CleanupPending {
 		t.Fatalf("cleanup failure must report a created but uncleared record: %#v", result)
 	}
 }
