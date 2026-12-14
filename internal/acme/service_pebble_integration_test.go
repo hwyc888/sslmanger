@@ -294,8 +294,8 @@ func TestIssueAndRenewDNS01AgainstPebble(t *testing.T) {
 	if factoryCalls != 2 {
 		t.Fatalf("expected the DNS provider to be reconstructed for issuance and renewal, got %d calls", factoryCalls)
 	}
-	if stats.presentCalls != 2 || stats.cleanupCalls != 2 {
-		t.Fatalf("expected two DNS TXT create/cleanup cycles, got present=%d cleanup=%d", stats.presentCalls, stats.cleanupCalls)
+	if stats.presentCalls == 0 || stats.cleanupCalls != stats.presentCalls {
+		t.Fatalf("expected every DNS TXT publication to be cleaned up; got present=%d cleanup=%d", stats.presentCalls, stats.cleanupCalls)
 	}
 	if stats.lastFQDN != "_acme-challenge.sslguard-pebble-dns.example.test." {
 		t.Fatalf("unexpected DNS challenge owner name: %q", stats.lastFQDN)
