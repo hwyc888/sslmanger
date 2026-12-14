@@ -309,6 +309,32 @@ func (s *Store) CreateDomain(d domain.Domain) error {
 	return nil
 }
 
+func (s *Store) CreateDomainsAndJobs(domains []domain.Domain, jobs []domain.Job) error {
+	if len(domains) == 0 || len(domains) != len(jobs) {
+		return fmt.Errorf("matching non-empty domain and job lists are required")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	for index, item := range domains {
+		if item.ID == "" || jobs[index].DomainID != item.ID {
+			return fmt.Errorf("domain and probe job IDs do not match")
+		}
+		_, err = tx.Exec(`INSERT INTO domains(id,hostname,port,sni,status,created_at) VALUES(?,?,?,?,?,?)`,
+			item.ID, item.Hostname, item.Port, item.SNI, "pending", item.CreatedAt.UTC().Format(time.RFC3339Nano))
+		if err != nil {
+			return fmt.Errorf("create imported domain: %w", err)
+		}
+		if err = insertJob(tx, jobs[index]); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func (s *Store) ListDomains() ([]domain.Domain, error) {
 	rows, err := s.db.Query(`SELECT id,hostname,port,sni,status,last_probe_at,last_error,created_at FROM domains ORDER BY created_at DESC`)
 	if err != nil {
