@@ -106,10 +106,16 @@ func TestDNSProviderPermissionTestIsOwnerOnlyAndAudited(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	foundAudit := false
 	for _, item := range logs {
+		if strings.Contains(item.Actor, "must-not-leak") || strings.Contains(item.Action, "must-not-leak") || strings.Contains(item.Resource, "must-not-leak") || strings.Contains(item.Result, "must-not-leak") {
+			t.Fatalf("DNS credentials leaked into audit log: %#v", item)
+		}
 		if item.Action == "acme.dns_provider.test" && item.Resource == "unknown:example.com" && item.Result == "failed" {
-			return
+			foundAudit = true
 		}
 	}
-	t.Fatal("DNS provider permission test failure was not audited")
+	if !foundAudit {
+		t.Fatal("DNS provider permission test failure was not audited")
+	}
 }
