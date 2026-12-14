@@ -105,3 +105,96 @@ CREATE TABLE agent_tasks (
 		t.Fatal("legacy agent_tasks table was not migrated with a signature column")
 	}
 }
+
+
+func TestStoreUpdateDomainResetsProbeState(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "domain-update.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	now := time.Now().UTC()
+	item := domain.Domain{ID: "domain-update", Hostname: "old.example.com", Port: 443, SNI: "old.example.com", CreatedAt: now}
+	if err := store.CreateDomain(item); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkProbeError(item.ID, "previous probe failed"); err != nil {
+		t.Fatal(err)
+	}
+	item.Hostname, item.Port, item.SNI = "new.example.com", 8443, "tls.example.net"
+	if err := store.UpdateDomain(item); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := store.GetDomain(item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Hostname != "new.example.com" || updated.Port != 8443 || updated.SNI != "tls.example.net" {
+		t.Fatalf("domain settings were not updated: %#v", updated)
+	}
+	if updated.Status != "pending" || updated.LastProbeAt != nil || updated.LastError != "" {
+		t.Fatalf("domain probe state was not reset: %#v", updated)
+	}
+	if err := store.UpdateDomain(domain.Domain{ID: "missing-domain", Hostname: "missing.example.com", Port: 443, SNI: "missing.example.com"}); err != sql.ErrNoRows {
+		t.Fatalf("update missing domain error=%v, want sql.ErrNoRows", err)
+	}
+}
+
+func TestStoreDeleteDomainRemovesOnlyRelatedInventory(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "domain-delete.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	now := time.Now().UTC()
+	item := domain.Domain{ID: "domain-delete", Hostname: "delete.example.com", Port: 443, SNI: "delete.example.com", CreatedAt: now}
+	if err := store.CreateDomain(item); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveProbe(item.ID, domain.Certificate{
+		ID: "certificate-delete", DomainID: item.ID, Subject: "CN=delete.example.com",
+		Issuer: "Test CA", SerialNumber: "01", FingerprintSHA256: "fingerprint",
+		DNSNames: []string{"delete.example.com"}, NotBefore: now.Add(-time.Hour),
+		NotAfter: now.Add(24 * time.Hour), ChainLength: 2, ChainValid: true, DiscoveredAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateJob(domain.Job{ID: "job-delete", DomainID: item.ID, Kind: "certificate_probe", Status: "succeeded", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateAccessToken(domain.AccessToken{
+		ID: "domain-delete-token", Name: "Scoped domain operator", Role: "operator",
+		DomainIDs: []string{item.ID}, CreatedAt: now,
+	}, "domain-delete-token-hash"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.DeleteDomain(item.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.GetDomain(item.ID); err != sql.ErrNoRows {
+		t.Fatalf("deleted domain lookup error=%v, want sql.ErrNoRows", err)
+	}
+	if _, err := store.GetJob("job-delete"); err != sql.ErrNoRows {
+		t.Fatalf("deleted domain job lookup error=%v, want sql.ErrNoRows", err)
+	}
+	certificates, err := store.ListCertificates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(certificates) != 0 {
+		t.Fatalf("discovered certificates were not deleted with their domain: %#v", certificates)
+	}
+	var remainingScopes int
+	if err := store.db.QueryRow("SELECT COUNT(*) FROM access_token_scopes WHERE scope_type='domain' AND resource_id=?", item.ID).Scan(&remainingScopes); err != nil {
+		t.Fatal(err)
+	}
+	if remainingScopes != 0 {
+		t.Fatalf("deleted domain still has %d access-token scopes", remainingScopes)
+	}
+	if err := store.DeleteDomain(item.ID); err != sql.ErrNoRows {
+		t.Fatalf("delete missing domain error=%v, want sql.ErrNoRows", err)
+	}
+}

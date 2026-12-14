@@ -85,6 +85,104 @@ func (s *Server) handleCreateDomain(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"domain": d, "jobId": job.ID})
 }
 
+type updateDomainRequest struct {
+	Hostname string  `json:"hostname"`
+	Port     int     `json:"port"`
+	SNI      *string `json:"sni"`
+}
+
+func (s *Server) handleUpdateDomain(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	d, err := s.store.GetDomain(id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "not_found", "domain not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	if !s.requireDomainScope(w, r, d) {
+		return
+	}
+
+	var req updateDomainRequest
+	if err = decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	host, err := domain.NormalizeHostname(req.Hostname)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_hostname", err.Error())
+		return
+	}
+	port := req.Port
+	if port == 0 {
+		port = d.Port
+	}
+	if err = domain.ValidatePort(port); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_port", err.Error())
+		return
+	}
+	sni := host
+	if req.SNI == nil {
+		if d.SNI != d.Hostname {
+			sni = d.SNI
+		}
+	} else if value := strings.TrimSpace(*req.SNI); value != "" {
+		sni, err = domain.NormalizeHostname(value)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_sni", err.Error())
+			return
+		}
+	}
+
+	d.Hostname, d.Port, d.SNI = host, port, sni
+	d.Status, d.LastProbeAt, d.LastError = "pending", nil, ""
+	if err = s.store.UpdateDomain(d); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			writeError(w, http.StatusConflict, "domain_exists", "domain and port already exist")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	job, err := s.newProbeJob(d, s.auditActor(r))
+	if err != nil {
+		s.recordAudit(r, "domain.update", d.ID, "probe_enqueue_failed")
+		writeError(w, http.StatusInternalServerError, "job_error", err.Error())
+		return
+	}
+	s.recordAudit(r, "domain.update", d.ID, "accepted")
+	writeJSON(w, http.StatusAccepted, map[string]any{"domain": d, "jobId": job.ID})
+}
+
+func (s *Server) handleDeleteDomain(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	d, err := s.store.GetDomain(id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "not_found", "domain not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	if !s.requireDomainScope(w, r, d) {
+		return
+	}
+	if err = s.store.DeleteDomain(id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "not_found", "domain not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	s.recordAudit(r, "domain.delete", id, "deleted")
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
 func (s *Server) handleProbeDomain(w http.ResponseWriter, r *http.Request) {
 	if !s.requireDomainIDScope(w, r, r.PathValue("id")) { return }
 	d, err := s.store.GetDomain(r.PathValue("id"))

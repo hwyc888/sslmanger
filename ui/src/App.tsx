@@ -141,6 +141,9 @@ export default function App() {
   const [iisLoading, setIisLoading] = useState(false)
   const [hostname, setHostname] = useState('')
   const [port, setPort] = useState('443')
+  const [domainSNI, setDomainSNI] = useState('')
+  const [editingDomainId, setEditingDomainId] = useState('')
+  const [deletingDomainId, setDeletingDomainId] = useState('')
   const [acmeDomains, setAcmeDomains] = useState('')
   const [acmeEmail, setAcmeEmail] = useState('')
   const [acmeCA, setAcmeCA] = useState('letsencrypt')
@@ -418,12 +421,45 @@ export default function App() {
 
   async function addDomain(e: FormEvent) {
     e.preventDefault(); setLoading(true); setError(''); setNotice('')
+    const editing = Boolean(editingDomainId)
     try {
-      const result = await api<{ jobId: string }>('/api/v1/domains', { method: 'POST', body: JSON.stringify({ hostname, port: Number(port) }) })
-      setHostname(''); setNotice(`域名已添加，巡检任务 ${result.jobId} 已创建。`); await refresh()
-    } catch (e) { setError(e instanceof Error ? e.message : '添加失败') }
+      const path = editing ? '/api/v1/domains/' + encodeURIComponent(editingDomainId) : '/api/v1/domains'
+      const result = await api<{ jobId: string }>(path, {
+        method: editing ? 'PUT' : 'POST',
+        body: JSON.stringify({ hostname: hostname.trim(), port: Number(port), ...(editing ? { sni: domainSNI.trim() } : {}) }),
+      })
+      setHostname(''); setPort('443'); setDomainSNI(''); setEditingDomainId('')
+      setNotice(editing ? '域名配置已更新，巡检任务 ' + result.jobId + ' 已创建。' : '域名已添加，巡检任务 ' + result.jobId + ' 已创建。')
+      await refresh()
+    } catch (e) { setError(e instanceof Error ? e.message : editing ? '更新域名失败' : '添加失败') }
     finally { setLoading(false) }
   }
+
+  function editDomain(item: Domain) {
+    setEditingDomainId(item.id)
+    setHostname(item.hostname)
+    setPort(String(item.port))
+    setDomainSNI(item.sni === item.hostname ? '' : item.sni)
+    setError(''); setNotice('')
+  }
+
+  function cancelDomainEdit() {
+    setEditingDomainId(''); setHostname(''); setPort('443'); setDomainSNI('')
+  }
+
+  async function deleteDomain(item: Domain) {
+    const message = '确定删除监控域名“' + item.hostname + ':' + item.port + '”吗？\n\n该操作会同时删除此域名的巡检证书快照、巡检任务和访问令牌中的域名授权，且无法恢复。独立托管的 ACME / 商业证书不会被删除。'
+    if (!window.confirm(message)) return
+    setDeletingDomainId(item.id); setError(''); setNotice('')
+    try {
+      await api<{ status: string }>('/api/v1/domains/' + encodeURIComponent(item.id), { method: 'DELETE' })
+      if (editingDomainId === item.id) cancelDomainEdit()
+      setNotice('监控域名及其巡检记录已删除；独立托管证书不受影响。')
+      await refresh()
+    } catch (e) { setError(e instanceof Error ? e.message : '删除域名失败') }
+    finally { setDeletingDomainId('') }
+  }
+
   async function testDNSProviderPermissions() {
     setError(''); setNotice(''); setDNSTestResult(null); setDNSTesting(true)
     try {
@@ -829,7 +865,8 @@ export default function App() {
         <section className="panel provider-manual"><div><p className="eyebrow">COMMERCIAL CERTIFICATE IMPORT</p><h2>商业证书手动导入</h2><p className="muted">支持 PEM / CRT / KEY 与 PFX / P12；导入后统一纳入证书管理、版本历史和部署流程。</p></div><button type="button" className="primary" onClick={() => setActivePage('certificates')}>前往证书导入</button></section>
       </section>}
       {canOperate && (
-<section data-page="servers" className="panel add-panel"><div><p className="eyebrow">NEW TARGET</p><h2>添加监控域名</h2><p className="muted">输入域名后，系统将自动探测公开 TLS 证书。</p></div><form onSubmit={addDomain} className="add-form"><input value={hostname} onChange={e => setHostname(e.target.value)} placeholder="例如 www.example.com" required/><input className="port-input" type="number" min="1" max="65535" value={port} onChange={e => setPort(e.target.value)} required/><button className="primary" disabled={loading}>{loading ? '提交中…' : '+ 添加域名'}</button></form><p className="hint wide">公开证书探测不需要私钥；探测私有网络需显式启用 --allow-private-probes。</p></section>
+<section data-page="servers" className="panel add-panel"><div><p className="eyebrow">{editingDomainId ? 'EDIT TARGET' : 'NEW TARGET'}</p><h2>{editingDomainId ? '编辑监控域名' : '添加监控域名'}</h2><p className="muted">{editingDomainId ? '修改域名、端口或 TLS SNI 后会自动重新创建巡检任务。' : '输入域名后，系统将自动探测公开 TLS 证书。'}</p></div><form onSubmit={addDomain} className="add-form"><input value={hostname} onChange={e => setHostname(e.target.value)} placeholder="例如 www.example.com" required/><input className="port-input" type="number" min="1" max="65535" value={port} onChange={e => setPort(e.target.value)} required/>{editingDomainId && <input className="sni-input" value={domainSNI} onChange={e => setDomainSNI(e.target.value)} placeholder="TLS SNI（留空则跟随域名）" aria-label="TLS SNI"/>}<button className="primary" disabled={loading}>{loading ? '提交中…' : editingDomainId ? '保存修改' : '+ 添加域名'}</button>{editingDomainId && <button type="button" className="ghost" onClick={cancelDomainEdit}>取消编辑</button>}</form><p className="hint wide">公开证书探测不需要私钥；探测私有网络需显式启用 --allow-private-probes。</p></section>
+)}
 )}
       {canOperate && (
 <section data-page="certificates" className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">ACME ISSUANCE</p><h2>申请 / 托管新证书</h2></div><span className="muted">Let's Encrypt · ZeroSSL · 其他 ACME CA</span></div><form onSubmit={issueCertificate} className="acme-form">
@@ -895,8 +932,8 @@ export default function App() {
         <div className="acme-actions"><button className="primary" disabled={iisLoading || !agents.some(a => a.os.toLowerCase() === 'windows') || !managedCertificates.some(c => c.status === 'active')}>{iisLoading ? '创建任务中…' : '创建 IIS 部署任务'}</button><span className="hint">请先在 IIS 中创建匹配的 HTTPS 绑定（站点、域名和端口）。Agent 使用固定的本地 IIS 管理操作，不执行任意 PowerShell；验证失败会恢复原证书绑定。</span></div>
       </form></section>
 )}
-            <section className="content-grid" data-page="servers agents"><div className="panel" data-page="servers"><div className="panel-head"><div><p className="eyebrow">DOMAINS</p><h2>域名巡检</h2></div><button className="ghost" onClick={() => void refresh()}>刷新</button></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>状态</th><th>证书有效期</th><th>操作</th></tr></thead><tbody>{domains.map(d => { const c=latestByDomain.get(d.id); const days=c?daysLeft(c.notAfter):null; return <tr key={d.id}><td><strong>{d.hostname}</strong><small>:{d.port}</small></td><td><Status value={d.status}/></td><td>{c ? <span className={days!==null&&days<=30?'warning-text':''}>{days!==null&&days<=0?'已过期':`剩余 ${days} 天`}</span> : '等待探测'}</td><td>{canOperate && <button className="link-button" onClick={() => void probe(d.id)}>重新检测</button>}</td></tr> })}{domains.length===0&&<tr><td colSpan={4} className="empty">尚未添加域名</td></tr>}</tbody></table></div></div>
-        <div className="panel" data-page="agents"><div className="panel-head"><div><p className="eyebrow">AGENTS</p><h2>Agent 节点</h2></div>{canOperate && <button className="ghost" onClick={() => void createEnrollmentToken()}>生成注册令牌</button>}</div><div className="agent-list">{agents.map(a=><div className="agent-entry" key={a.id}><div className="agent-row"><div className="agent-icon">{a.os.toLowerCase().includes('win')?'W':'L'}</div><div className="agent-info"><strong>{a.name}</strong><small>{a.os} · {a.arch} · {a.version || '版本未知'}</small></div><Status value={a.status}/><div className="agent-actions">{canOperate && <button className="link-button" onClick={() => void queueAgentPing(a.id)}>连通性测试</button>}{isAdmin && a.arch.toLowerCase() === 'amd64' && ['linux', 'windows'].includes(a.os.toLowerCase()) && <button className="link-button" onClick={() => { setUpgradeAgentId(upgradeAgentId === a.id ? '' : a.id); setUpgradeVersion(''); setUpgradeSHA256('') }}>{upgradeAgentId === a.id ? '取消升级' : '升级 Agent'}</button>}</div></div>{isAdmin && upgradeAgentId === a.id && <form className="agent-upgrade-form" onSubmit={e => void queueAgentUpgrade(e, a.id)}><label>发布版本<input value={upgradeVersion} onChange={e => setUpgradeVersion(e.target.value)} placeholder="0.7.0" pattern="(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)" required/><small>填写不带 v 前缀的 MAJOR.MINOR.PATCH 版本。</small></label><label>SHA-256<input value={upgradeSHA256} onChange={e => setUpgradeSHA256(e.target.value)} placeholder="64 位十六进制摘要" pattern="[A-Fa-f0-9]{64}" minLength={64} maxLength={64} required/><small>从已验证签名的 SHA256SUMS 清单复制对应平台 Agent 摘要。</small></label><div className="agent-upgrade-actions"><button className="primary" disabled={upgradeSubmitting}>{upgradeSubmitting ? '创建升级任务中…' : '确认升级'}</button><span className="hint">先验证 Sigstore 清单签名和构建证明；旧 Agent 需先手动安装 0.7.0 或更新版本。</span></div></form>}</div>)}{agents.length===0&&<div className="empty">暂无 Agent 注册。可在服务器安装 Agent 后进行注册。</div>}</div></div></section>
+            <section className="content-grid" data-page="servers agents"><div className="panel" data-page="servers"><div className="panel-head"><div><p className="eyebrow">DOMAINS</p><h2>域名巡检</h2></div><button className="ghost" onClick={() => void refresh()}>刷新</button></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>状态</th><th>证书有效期</th><th>操作</th></tr></thead><tbody>{domains.map(d => { const c=latestByDomain.get(d.id); const days=c?daysLeft(c.notAfter):null; return <tr key={d.id}><td><strong>{d.hostname}</strong><small>:{d.port}{d.sni !== d.hostname ? ' · SNI ' + d.sni : ''}</small></td><td><Status value={d.status}/></td><td>{c ? <span className={days!==null&&days<=30?'warning-text':''}>{days!==null&&days<=0?'已过期':'剩余 ' + days + ' 天'}</span> : '等待探测'}</td><td><div className="domain-actions">{canOperate && <><button className="link-button" onClick={() => void probe(d.id)} disabled={deletingDomainId === d.id}>重新检测</button><button className="link-button" onClick={() => editDomain(d)} disabled={deletingDomainId === d.id}>编辑</button><button className="link-button danger-text" onClick={() => void deleteDomain(d)} disabled={deletingDomainId === d.id}>{deletingDomainId === d.id ? '删除中…' : '删除'}</button></>}</div></td></tr> })}{domains.length===0&&<tr><td colSpan={4} className="empty">尚未添加域名</td></tr>}</tbody></table></div></div>
+         <div className="panel" data-page="agents"><div className="panel-head"><div><p className="eyebrow">AGENTS</p><h2>Agent 节点</h2></div>{canOperate && <button className="ghost" onClick={() => void createEnrollmentToken()}>生成注册令牌</button>}</div><div className="agent-list">{agents.map(a=><div className="agent-entry" key={a.id}><div className="agent-row"><div className="agent-icon">{a.os.toLowerCase().includes('win')?'W':'L'}</div><div className="agent-info"><strong>{a.name}</strong><small>{a.os} · {a.arch} · {a.version || '版本未知'}</small></div><Status value={a.status}/><div className="agent-actions">{canOperate && <button className="link-button" onClick={() => void queueAgentPing(a.id)}>连通性测试</button>}{isAdmin && a.arch.toLowerCase() === 'amd64' && ['linux', 'windows'].includes(a.os.toLowerCase()) && <button className="link-button" onClick={() => { setUpgradeAgentId(upgradeAgentId === a.id ? '' : a.id); setUpgradeVersion(''); setUpgradeSHA256('') }}>{upgradeAgentId === a.id ? '取消升级' : '升级 Agent'}</button>}</div></div>{isAdmin && upgradeAgentId === a.id && <form className="agent-upgrade-form" onSubmit={e => void queueAgentUpgrade(e, a.id)}><label>发布版本<input value={upgradeVersion} onChange={e => setUpgradeVersion(e.target.value)} placeholder="0.7.0" pattern="(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)" required/><small>填写不带 v 前缀的 MAJOR.MINOR.PATCH 版本。</small></label><label>SHA-256<input value={upgradeSHA256} onChange={e => setUpgradeSHA256(e.target.value)} placeholder="64 位十六进制摘要" pattern="[A-Fa-f0-9]{64}" minLength={64} maxLength={64} required/><small>从已验证签名的 SHA256SUMS 清单复制对应平台 Agent 摘要。</small></label><div className="agent-upgrade-actions"><button className="primary" disabled={upgradeSubmitting}>{upgradeSubmitting ? '创建升级任务中…' : '确认升级'}</button><span className="hint">先验证 Sigstore 清单签名和构建证明；旧 Agent 需先手动安装 0.7.0 或更新版本。</span></div></form>}</div>)}{agents.length===0&&<div className="empty">暂无 Agent 注册。可在服务器安装 Agent 后进行注册。</div>}</div></div></section>
       <section data-page="agents" className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">AGENT TASK QUEUE</p><h2>Agent 任务队列</h2></div><span className="muted">最近 {agentTasks.length} 项</span></div><div className="table-wrap"><table><thead><tr><th>Agent</th><th>任务类型</th><th>状态</th><th>尝试次数</th><th>更新时间</th><th>错误信息</th></tr></thead><tbody>{agentTasks.map(t => { const agent = agents.find(a => a.id === t.agentId); return <tr key={t.id}><td><strong>{agent?.name || t.agentId.slice(0, 8)}</strong></td><td>{t.kind}</td><td><Status value={t.status}/></td><td>{t.attempts}/{t.maxAttempts}</td><td>{date(t.updatedAt)}</td><td>{t.error || '—'}</td></tr> })}{agentTasks.length===0&&<tr><td colSpan={6} className="empty">暂无 Agent 任务。可在 Agent 节点中下发连通性测试。</td></tr>}</tbody></table></div></section>
       <section data-page="deployments" className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">DEPLOYMENT LIFECYCLE</p><h2>部署历史与执行状态</h2></div><span className="muted">最近 {deploymentTasks.length} 项</span></div>
         <div className="stats-grid">

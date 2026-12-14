@@ -350,6 +350,53 @@ func (s *Store) GetDomain(id string) (domain.Domain, error) {
 	return d, nil
 }
 
+func (s *Store) UpdateDomain(d domain.Domain) error {
+	result, err := s.db.Exec(`UPDATE domains
+		SET hostname=?,port=?,sni=?,status='pending',last_probe_at=NULL,last_error=''
+		WHERE id=?`, d.Hostname, d.Port, d.SNI, d.ID)
+	if err != nil {
+		return fmt.Errorf("update domain: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+func (s *Store) DeleteDomain(id string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err = tx.Exec("DELETE FROM certificates WHERE domain_id=?", id); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("DELETE FROM jobs WHERE domain_id=?", id); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("DELETE FROM access_token_scopes WHERE scope_type='domain' AND resource_id=?", id); err != nil {
+		return err
+	}
+	result, err := tx.Exec("DELETE FROM domains WHERE id=?", id)
+	if err != nil {
+		return err
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return sql.ErrNoRows
+	}
+	return tx.Commit()
+}
+
 func (s *Store) SaveProbe(domainID string, cert domain.Certificate) error {
 	certJSON, err := json.Marshal(cert.DNSNames)
 	if err != nil {

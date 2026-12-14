@@ -90,6 +90,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/deployments/{id}/retry", s.requireAdmin(http.HandlerFunc(s.handleRetryDeployment)))
 	mux.Handle("GET /api/v1/domains", s.requireAdmin(http.HandlerFunc(s.handleListDomains)))
 	mux.Handle("POST /api/v1/domains", s.requireAdmin(http.HandlerFunc(s.handleCreateDomain)))
+	mux.Handle("PUT /api/v1/domains/{id}", s.requireAdmin(http.HandlerFunc(s.handleUpdateDomain)))
+	mux.Handle("DELETE /api/v1/domains/{id}", s.requireAdmin(http.HandlerFunc(s.handleDeleteDomain)))
 	mux.Handle("POST /api/v1/domains/{id}/probe", s.requireAdmin(http.HandlerFunc(s.handleProbeDomain)))
 	mux.Handle("GET /api/v1/certificates", s.requireAdmin(http.HandlerFunc(s.handleListCertificates)))
 	mux.Handle("GET /api/v1/jobs/{id}", s.requireAdmin(http.HandlerFunc(s.handleGetJob)))
