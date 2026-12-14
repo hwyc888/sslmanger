@@ -46,6 +46,21 @@ A successful directory test confirms protocol discovery only; it does not prove 
 - Manually imported commercial certificates are not automatically renewed.
 
 
+
+## Test DNS credentials and record permissions
+
+Before issuing a certificate, a Bootstrap Administrator can test a DNS provider from the ACME issuance form:
+
+1. Select the DNS provider and enter its API credentials.
+2. Enter a fully qualified domain name in a DNS zone the account is authorized to manage (no wildcard).
+3. Click **Test DNS credentials and TXT permissions**.
+4. SSLGuard asks the provider to create a temporary random TXT record at `_acme-challenge.<domain>`, then immediately calls the provider cleanup operation.
+5. A successful result confirms that the configured credentials can create and remove the ACME challenge record for that zone.
+
+The test performs real DNS writes. Use only a zone you control and expect a temporary TXT record. If cleanup fails, the API reports that manual cleanup may be required and provides the record owner name. Test credentials are not persisted; they are sent only for the permission-test request. The normal certificate issuance flow continues to encrypt DNS credentials in the Vault for renewal.
+
+The permission-test endpoint is restricted to the Bootstrap Administrator and records an audit event containing the provider and domain, never the credentials. Unit tests verify create/cleanup sequencing, cleanup after partial failures, access control, and response redaction. The test does not prove that every vendor account has completed production ACME issuance; it tests the DNS API permissions for the selected zone.
+
 ## DNS-01 provider support
 
 The certificate issuance form offers these DNS API providers:
