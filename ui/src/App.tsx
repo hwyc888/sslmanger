@@ -393,7 +393,10 @@ export default function App() {
     const names = acmeDomains.split(/[\s,;]+/).map(v => v.trim()).filter(Boolean)
     try {
       const result = await api<{ jobId?: string; approval?: ApprovalRequest }>('/api/v1/acme/issue', { method: 'POST', body: JSON.stringify({
-        domains: names, email: acmeEmail.trim(), ca: acmeCA, challenge: acmeChallenge,
+        domains: names, email: acmeEmail.trim(),
+        ca: acmeCA.startsWith('custom:') ? 'custom' : acmeCA,
+        ...(acmeCA.startsWith('custom:') ? { directoryUrl: providerDirectoryURL, caName: customProviders.find(provider => acmeCA === 'custom:' + provider.id)?.name || 'Custom CA' } : {}),
+        challenge: acmeChallenge,
         ...(acmeChallenge === 'dns-01' ? { dnsProvider: 'cloudflare', dnsApiToken: cloudflareToken } : {}),
         ...(acmeEABKid && acmeEABHMAC ? { eabKid: acmeEABKid, eabHmacKey: acmeEABHMAC } : {}),
       }) })
