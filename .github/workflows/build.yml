@@ -249,6 +249,12 @@ jobs:
             sleep 1
           done
           curl --fail --silent --show-error --insecure https://localhost:14000/dir >/dev/null
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --show-error -d '{"host":"_acme-challenge.sslguard-pebble-dns.example.test."}' http://localhost:8055/dns-request-history >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
           curl --fail --silent --show-error -d '{"host":"_acme-challenge.sslguard-pebble-dns.example.test."}' http://localhost:8055/dns-request-history >/dev/null
           docker cp pebble-dns:/test/certs/pebble.minica.pem "$RUNNER_TEMP/pebble-dns-ca.pem"
           test -s "$RUNNER_TEMP/pebble-dns-ca.pem"
