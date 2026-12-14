@@ -1002,6 +1002,7 @@ export default function App() {
         <section className="panel provider-manual"><div><p className="eyebrow">COMMERCIAL CERTIFICATE IMPORT</p><h2>商业证书手动导入</h2><p className="muted">支持 PEM / CRT / KEY 与 PFX / P12；导入后统一纳入证书管理、版本历史和部署流程。</p></div><button type="button" className="primary" onClick={() => setActivePage('certificates')}>前往证书导入</button></section>
       </section>}
       {canOperate && (
+<>
 <section data-page="servers" className="panel add-panel"><div><p className="eyebrow">{editingDomainId ? 'EDIT TARGET' : 'NEW TARGET'}</p><h2>{editingDomainId ? '编辑监控域名' : '添加监控域名'}</h2><p className="muted">{editingDomainId ? '修改域名、端口或 TLS SNI 后会自动重新创建巡检任务。' : '输入域名后，系统将自动探测公开 TLS 证书。'}</p></div><form onSubmit={addDomain} className="add-form"><input value={hostname} onChange={e => setHostname(e.target.value)} placeholder="例如 www.example.com" required/><input className="port-input" type="number" min="1" max="65535" value={port} onChange={e => setPort(e.target.value)} required/>{editingDomainId && <input className="sni-input" value={domainSNI} onChange={e => setDomainSNI(e.target.value)} placeholder="TLS SNI（留空则跟随域名）" aria-label="TLS SNI"/>}<button className="primary" disabled={loading}>{loading ? '提交中…' : editingDomainId ? '保存修改' : '+ 添加域名'}</button>{editingDomainId && <button type="button" className="ghost" onClick={cancelDomainEdit}>取消编辑</button>}</form><p className="hint wide">公开证书探测不需要私钥；探测私有网络需显式启用 --allow-private-probes。</p></section>
       <section data-page="servers" className="panel domain-import-panel">
   <div className="panel-head"><div><p className="eyebrow">BULK IMPORT</p><h2>批量导入域名</h2></div><span className="muted">CSV / Excel (.xlsx)</span></div>
@@ -1018,6 +1019,7 @@ export default function App() {
     <div className="table-wrap"><table><thead><tr><th>行</th><th>域名</th><th>端口</th><th>TLS SNI</th><th>校验结果</th></tr></thead><tbody>{domainImportPreview.items.map(item => <tr key={item.row}><td>{item.row}</td><td>{item.hostname || '—'}</td><td>{item.port || '—'}</td><td>{item.sni || '—'}</td><td><span className={item.valid ? 'import-valid-count' : 'import-error-count'}>{item.valid ? '可导入' : item.error || '无效'}</span></td></tr>)}</tbody></table></div>
   </div>}
 </section>
+</>
 )}
       {canOperate && (
 <section data-page="certificates" className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">ACME ISSUANCE</p><h2>申请 / 托管新证书</h2></div><span className="muted">Let's Encrypt · ZeroSSL · 其他 ACME CA</span></div><form onSubmit={issueCertificate} className="acme-form">
