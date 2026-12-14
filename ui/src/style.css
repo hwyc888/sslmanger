@@ -48,6 +48,7 @@
 
 /* Collapsible desktop sidebar */
 .sidebar{z-index:20;overflow:hidden}
+.sidebar-collapse{right:8px}
 .sidebar nav{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#45617e transparent;padding-bottom:18px}
 .sidebar nav::-webkit-scrollbar{width:6px}
 .sidebar nav::-webkit-scrollbar-thumb{background:#45617e;border-radius:8px}
@@ -67,7 +68,7 @@
 .app-shell.sidebar-collapsed .sidebar nav button.nav-link{justify-content:center;padding:10px 4px}
 .app-shell.sidebar-collapsed .sidebar nav button.nav-link .nav-text{display:none}
 .app-shell.sidebar-collapsed .sidebar nav button.nav-link .nav-icon{width:34px;height:34px;flex-basis:34px;font-size:17px}
-.app-shell.sidebar-collapsed .sidebar-collapse{right:-13px}
+.app-shell.sidebar-collapsed .sidebar-collapse{right:8px}
 
 /* Tablet layout */
 @media(min-width:681px) and (max-width:1050px){
