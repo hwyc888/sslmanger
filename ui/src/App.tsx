@@ -738,19 +738,42 @@ export default function App() {
 )}
       {canOperate && activePage === 'providers' && <section data-page="providers" className="provider-center">
         <div className="provider-summary-grid">
-          <article className="provider-summary"><span>ACME 目录选项</span><strong>{acmeProviders.length}</strong><small>与当前锁定的 lego v5.3.1 目录代码一致</small></article>
-          <article className="provider-summary"><span>自动 EAB 处理</span><strong>1</strong><small>ZeroSSL 由服务端自动获取 EAB</small></article>
-          <article className="provider-summary"><span>商业 CA 专有 API</span><strong>未接入</strong><small>厂商购买、订单及专有续期 API 尚未连接</small></article>
+          <article className="provider-summary"><span>内置 ACME 目录</span><strong>{acmeProviders.length}</strong><small>由当前锁定的 lego v5.3.1 提供</small></article>
+          <article className="provider-summary"><span>自定义 ACME 服务商</span><strong>{customProviders.length}</strong><small>保存在 SSLGuard 数据库，可重复使用</small></article>
+          <article className="provider-summary"><span>商业 CA 专有 API</span><strong>未接入</strong><small>购买、订单及厂商专有续期 API 仍需单独开发</small></article>
         </div>
-        <section className="panel provider-notice"><strong>接入状态说明</strong><p>下列选项表示当前 ACME 客户端内置的 CA 目录代码，不代表已使用每家厂商的真实生产账户完成签发验收。CI 使用 Pebble 验证通用 ACME 流程；各 CA 的账号资格、EAB、产品策略和生产签发仍需逐家验收。</p><p>商业证书也可通过证书管理中的 PEM / CRT / KEY 或 PFX / P12 导入。手动导入不等于厂商 API 接入，也不会自动续期。</p><p>当前仅提供内置 CA 目录代码，用户自定义 ACME Directory URL 尚未开放。</p></section>
-        <div className="provider-list-head"><div><p className="eyebrow">ACME CERTIFICATE AUTHORITIES</p><h2>ACME 发行商目录</h2></div><span className="muted">生产与测试目录分开标识</span></div>
+        <section className="panel provider-notice"><strong>接入与安全说明</strong><p>自定义服务商必须提供公开可访问的 HTTPS ACME Directory。SSLGuard 会在保存前读取并验证 Directory 元数据，自动识别是否要求 EAB；为防止 SSRF，当前拒绝 localhost、内网、链路本地和保留 IP 地址。</p><p>内置目录代码不代表已使用每家 CA 的真实生产账户完成签发验收。商业证书也可通过 PEM / CRT / KEY 或 PFX / P12 导入；手动导入不等于厂商 API 接入，也不会自动续期。</p></section>
+        <section className="panel provider-editor">
+          <div className="panel-head"><div><p className="eyebrow">CUSTOM ACME DIRECTORY</p><h2>{editingProviderId ? '编辑自定义服务商' : '添加自定义服务商'}</h2></div><span className="muted">支持其他 ACME CA / 企业公网 ACME 服务</span></div>
+          <form className="acme-form" onSubmit={saveCustomProvider}>
+            <label>服务商名称<input value={providerName} onChange={e => { setProviderName(e.target.value); setProviderTestResult(null); setProviderTestedURL('') }} maxLength={80} placeholder="例如：My Enterprise CA" required/></label>
+            <label className="wide-field">ACME Directory URL<input type="url" value={providerDirectoryURL} onChange={e => { setProviderDirectoryURL(e.target.value); setProviderTestResult(null); setProviderTestedURL('') }} placeholder="https://acme.example.com/directory" required/><small>填写 CA 提供的完整 Directory 地址，不是官网首页、购买页面或 API 管理地址。</small></label>
+            <div className="wide-field provider-test-row">
+              <button type="button" className="ghost" disabled={providerTesting || !providerDirectoryURL.trim()} onClick={() => void testCustomProvider()}>{providerTesting ? '测试连接中…' : '测试 ACME Directory'}</button>
+              {providerTestResult && providerTestedURL === providerDirectoryURL.trim() && <span className="provider-test-success">连接成功 · {providerTestResult.externalAccountRequired ? '该 CA 要求 EAB' : 'Directory 未声明必须使用 EAB'}</span>}
+            </div>
+            <div className="acme-actions"><button className="primary" disabled={providerSaving || providerTesting || !providerName.trim() || providerTestedURL !== providerDirectoryURL.trim()}>{providerSaving ? '保存中…' : editingProviderId ? '保存修改' : '添加服务商'}</button>{editingProviderId && <button type="button" className="ghost" onClick={() => { setEditingProviderId(''); setProviderName(''); setProviderDirectoryURL(''); setProviderTestResult(null); setProviderTestedURL('') }}>取消编辑</button>}<span className="hint">保存前必须测试 Directory；EAB 凭据只在申请证书时输入，不保存在服务商目录中。</span></div>
+          </form>
+        </section>
+        {customProviders.length > 0 && <>
+          <div className="provider-list-head"><div><p className="eyebrow">CUSTOM PROVIDERS</p><h2>已添加的自定义服务商</h2></div><span className="muted">{customProviders.length} 个</span></div>
+          <div className="provider-grid">
+            {customProviders.map(provider => <article className="provider-card" key={provider.id}>
+              <div className="provider-card-top"><span className="provider-monogram">{provider.name.slice(0,2).toUpperCase()}</span><span className="provider-env">已保存</span></div>
+              <h3>{provider.name}</h3><p className="provider-product">{provider.eabRequired ? 'ACME · 要求 EAB' : 'ACME · 未声明必须使用 EAB'}</p>
+              <p className="provider-directory" title={provider.directoryUrl}>{provider.directoryUrl}</p>
+              <div className="provider-card-foot"><button type="button" className="link-button" onClick={() => { selectACMEProvider('custom:' + provider.id); setActivePage('certificates') }}>申请证书</button><button type="button" className="link-button" onClick={() => editCustomProvider(provider)}>编辑</button><button type="button" className="link-button danger-text" onClick={() => void deleteCustomProvider(provider)}>删除</button></div>
+            </article>)}
+          </div>
+        </>}
+        <div className="provider-list-head"><div><p className="eyebrow">BUILT-IN ACME CERTIFICATE AUTHORITIES</p><h2>内置发行商目录</h2></div><span className="muted">生产与测试目录分开标识</span></div>
         <div className="provider-grid">
           {acmeProviders.map(provider => <article className="provider-card" key={provider.code}>
             <div className="provider-card-top"><span className="provider-monogram">{provider.name.slice(0, 2).toUpperCase()}</span><span className={provider.environment === 'staging' ? 'provider-env staging' : 'provider-env'}>{provider.environment === 'staging' ? '测试环境' : '生产目录'}</span></div>
             <h3>{provider.name}</h3><p className="provider-product">{provider.product}</p>
             <dl><div><dt>目录代码</dt><dd><code>{provider.code}</code></dd></div><div><dt>EAB</dt><dd>{provider.eab === 'none' ? '不要求' : provider.eab === 'automatic' ? 'SSLGuard 自动获取' : '以 CA 元数据要求为准'}</dd></div></dl>
             <p className="provider-directory" title={provider.directory}>{provider.directory}</p>
-            <div className="provider-card-foot"><span className="provider-pending">真实生产账户待验收</span><button type="button" className="link-button" onClick={() => { setAcmeCA(provider.code); setActivePage('certificates') }}>选择此 CA</button></div>
+            <div className="provider-card-foot"><span className="provider-pending">真实生产账户待验收</span><button type="button" className="link-button" onClick={() => { selectACMEProvider(provider.code); setActivePage('certificates') }}>选择此 CA</button></div>
           </article>)}
         </div>
         <section className="panel provider-manual"><div><p className="eyebrow">COMMERCIAL CERTIFICATE IMPORT</p><h2>商业证书手动导入</h2><p className="muted">支持 PEM / CRT / KEY 与 PFX / P12；导入后统一纳入证书管理、版本历史和部署流程。</p></div><button type="button" className="primary" onClick={() => setActivePage('certificates')}>前往证书导入</button></section>
