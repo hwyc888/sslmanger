@@ -65,6 +65,7 @@ jobs:
       - name: Resolve and verify Go modules
         run: |
           go mod tidy
+          git diff -- go.mod
           go mod verify
 
       - name: Run tests
