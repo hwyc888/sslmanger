@@ -114,12 +114,16 @@ jobs:
           cp dist/linux-amd64/sslguard-agent "dist/release/sslguard-agent-${VERSION}-linux-amd64"
           cp dist/windows-amd64/sslguard-agent.exe "dist/release/sslguard-agent-${VERSION}-windows-amd64.exe"
 
-      - name: Verify release package contents
+      - name: Verify release package contents and checksums
         run: |
           test -s "dist/release/sslguard-${VERSION}-windows-amd64.zip"
           test -s "dist/release/sslguard-${VERSION}-linux-amd64.tar.gz"
           test -s "dist/release/sslguard-agent-${VERSION}-windows-amd64.exe"
           test -s "dist/release/sslguard-agent-${VERSION}-linux-amd64"
+          cd dist/release
+          sha256sum *.zip *.tar.gz sslguard-agent-* > SHA256SUMS
+          test "$(grep -c . SHA256SUMS)" -eq 4
+          sha256sum -c SHA256SUMS
 
       - name: Upload release packages
         if: startsWith(github.ref, 'refs/tags/v')
@@ -426,10 +430,6 @@ jobs:
         with:
           name: sslguard-release-packages
           path: dist/release
-
-      - name: Generate SHA-256 checksums
-        working-directory: dist/release
-        run: sha256sum *.zip *.tar.gz sslguard-agent-* > SHA256SUMS
 
       - name: Install Cosign
         uses: sigstore/cosign-installer@v3.8.2
