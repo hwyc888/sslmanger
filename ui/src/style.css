@@ -194,3 +194,16 @@
   .provider-manual{align-items:stretch;flex-direction:column}
   .provider-manual .primary{width:100%}
 }
+
+
+.provider-editor{margin:0}
+.provider-test-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.provider-test-success{color:#21804b;font-size:11px;font-weight:650}
+.provider-card-foot .danger-text{color:#b94b4b}
+.provider-editor .acme-actions{align-items:center}
+@media(max-width:680px){
+  .provider-test-row{align-items:stretch;flex-direction:column}
+  .provider-test-row .ghost{width:100%}
+  .provider-editor .acme-actions{align-items:stretch}
+  .provider-editor .acme-actions button{width:100%}
+}
