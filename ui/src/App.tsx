@@ -359,6 +359,7 @@ export default function App() {
         method: editingProviderId ? 'PUT' : 'POST',
         body: JSON.stringify({ name: providerName.trim(), directoryUrl: providerDirectoryURL.trim() }),
       })
+      if (acmeCA === 'custom:' + saved.id) setAcmeDirectoryURL(saved.directoryUrl)
       setNotice('自定义服务商“' + saved.name + '”已保存。')
       setProviderName(''); setProviderDirectoryURL(''); setEditingProviderId(''); setProviderTestResult(null); setProviderTestedURL('')
       await refresh()
