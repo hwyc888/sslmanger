@@ -27,7 +27,6 @@ import (
 	"github.com/go-acme/lego/v5/certificate"
 	"github.com/go-acme/lego/v5/challenge/http01"
 	lego "github.com/go-acme/lego/v5/lego"
-	"github.com/go-acme/lego/v5/providers/dns/cloudflare"
 	"github.com/go-acme/lego/v5/registration"
 	"github.com/go-acme/lego/v5/registration/zerossl"
 	"software.sslmate.com/src/go-pkcs12"
@@ -52,8 +51,9 @@ type IssueRequest struct {
 	DirectoryURL string   `json:"directoryUrl,omitempty"`
 	CAName       string   `json:"caName,omitempty"`
 	Challenge    string   `json:"challenge"`
-	DNSProvider  string   `json:"dnsProvider,omitempty"`
-	DNSAPIToken  string   `json:"dnsApiToken,omitempty"`
+	DNSProvider    string            `json:"dnsProvider,omitempty"`
+	DNSAPIToken    string            `json:"dnsApiToken,omitempty"`
+	DNSCredentials map[string]string `json:"dnsCredentials,omitempty"`
 	EABKid       string   `json:"eabKid,omitempty"`
 	EABHMAC      string   `json:"eabHmacKey,omitempty"`
 }
@@ -104,15 +104,18 @@ func (s *Service) Renew(ctx context.Context, id string) (domain.ManagedCertifica
 	if existing.CA == "manual" {
 		return domain.ManagedCertificate{}, errors.New("manually imported certificates cannot be renewed by ACME")
 	}
-	dnsToken := ""
+	dnsCredentials := map[string]string{}
 	if len(existing.DNSCredentialEncrypted) > 0 {
-		dnsTokenBytes, decryptErr := s.vault.Decrypt(dnsCredentialPurpose(existing.ID), existing.DNSCredentialEncrypted)
+		dnsCredentialBytes, decryptErr := s.vault.Decrypt(dnsCredentialPurpose(existing.ID), existing.DNSCredentialEncrypted)
 		if decryptErr != nil {
 			return domain.ManagedCertificate{}, fmt.Errorf("decrypt DNS credential: %w", decryptErr)
 		}
-		dnsToken = string(dnsTokenBytes)
+		if json.Unmarshal(dnsCredentialBytes, &dnsCredentials) != nil {
+			// Backward compatibility for certificates created before multi-provider DNS support.
+			dnsCredentials = map[string]string{"apiToken": string(dnsCredentialBytes)}
+		}
 	}
-	req := IssueRequest{Domains: existing.Domains, Email: existing.Email, CA: existing.CA, Challenge: existing.Challenge, DNSProvider: existing.DNSProvider, DNSAPIToken: dnsToken}
+	req := IssueRequest{Domains: existing.Domains, Email: existing.Email, CA: existing.CA, Challenge: existing.Challenge, DNSProvider: existing.DNSProvider, DNSCredentials: dnsCredentials}
 	if strings.HasPrefix(existing.CA, "custom:") {
 		req.CA = "custom"
 		req.DirectoryURL = strings.TrimPrefix(existing.CA, "custom:")
@@ -272,12 +275,16 @@ func (s *Service) issue(ctx context.Context, req IssueRequest, existing *domain.
 			return domain.ManagedCertificate{}, errors.New("wildcard certificates require DNS-01 validation")
 		}
 	}
+	dnsProviderName := normalizeDNSProvider(req.DNSProvider)
 	if challengeType == "dns-01" {
-		if strings.ToLower(strings.TrimSpace(req.DNSProvider)) != "cloudflare" {
-			return domain.ManagedCertificate{}, errors.New("DNS-01 currently requires the Cloudflare provider")
+		if dnsProviderName == "" {
+			return domain.ManagedCertificate{}, errors.New("select a supported DNS-01 provider")
 		}
-		if req.DNSAPIToken == "" && (existing == nil || len(existing.DNSCredentialEncrypted) == 0) {
-			return domain.ManagedCertificate{}, errors.New("Cloudflare DNS API token is required")
+		if len(req.DNSCredentials) == 0 && req.DNSAPIToken != "" {
+			req.DNSCredentials = map[string]string{"apiToken": req.DNSAPIToken}
+		}
+		if len(req.DNSCredentials) == 0 && (existing == nil || len(existing.DNSCredentialEncrypted) == 0) {
+			return domain.ManagedCertificate{}, errors.New("DNS provider credentials are required")
 		}
 	}
 
@@ -348,19 +355,23 @@ func (s *Service) issue(ctx context.Context, req IssueRequest, existing *domain.
 			return domain.ManagedCertificate{}, fmt.Errorf("configure HTTP-01 provider: %w", err)
 		}
 	} else {
-		token := req.DNSAPIToken
-		if token == "" && existing != nil {
+		credentials := req.DNSCredentials
+		if len(credentials) == 0 && req.DNSAPIToken != "" {
+			credentials = map[string]string{"apiToken": req.DNSAPIToken}
+		}
+		if len(credentials) == 0 && existing != nil {
 			decrypted, decryptErr := s.vault.Decrypt(dnsCredentialPurpose(existing.ID), existing.DNSCredentialEncrypted)
 			if decryptErr != nil {
 				return domain.ManagedCertificate{}, fmt.Errorf("decrypt DNS credential: %w", decryptErr)
 			}
-			token = string(decrypted)
+			credentials = map[string]string{}
+			if json.Unmarshal(decrypted, &credentials) != nil {
+				credentials = map[string]string{"apiToken": string(decrypted)}
+			}
 		}
-		cfConfig := cloudflare.NewDefaultConfig()
-		cfConfig.AuthToken = token
-		provider, providerErr := cloudflare.NewDNSProviderConfig(cfConfig)
+		provider, providerErr := newDNS01Provider(dnsProviderName, credentials)
 		if providerErr != nil {
-			return domain.ManagedCertificate{}, fmt.Errorf("configure Cloudflare DNS provider: %w", providerErr)
+			return domain.ManagedCertificate{}, providerErr
 		}
 		if err = client.Challenge.SetDNS01Provider(provider); err != nil {
 			return domain.ManagedCertificate{}, fmt.Errorf("configure DNS-01 provider: %w", err)
@@ -420,16 +431,26 @@ func (s *Service) issue(ctx context.Context, req IssueRequest, existing *domain.
 	var dnsEncrypted = []byte{}
 	dnsProvider := ""
 	if challengeType == "dns-01" {
-		dnsProvider = "cloudflare"
-		token := req.DNSAPIToken
-		if token == "" && existing != nil {
+		dnsProvider = dnsProviderName
+		credentials := req.DNSCredentials
+		if len(credentials) == 0 && req.DNSAPIToken != "" {
+			credentials = map[string]string{"apiToken": req.DNSAPIToken}
+		}
+		if len(credentials) == 0 && existing != nil {
 			plain, decryptErr := s.vault.Decrypt(dnsCredentialPurpose(existing.ID), existing.DNSCredentialEncrypted)
 			if decryptErr != nil {
 				return domain.ManagedCertificate{}, decryptErr
 			}
-			token = string(plain)
+			credentials = map[string]string{}
+			if json.Unmarshal(plain, &credentials) != nil {
+				credentials = map[string]string{"apiToken": string(plain)}
+			}
 		}
-		dnsEncrypted, err = s.vault.Encrypt(dnsCredentialPurpose(id), []byte(token))
+		credentialJSON, marshalErr := json.Marshal(credentials)
+		if marshalErr != nil {
+			return domain.ManagedCertificate{}, marshalErr
+		}
+		dnsEncrypted, err = s.vault.Encrypt(dnsCredentialPurpose(id), credentialJSON)
 		if err != nil {
 			return domain.ManagedCertificate{}, err
 		}
