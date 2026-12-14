@@ -41,7 +41,7 @@ A successful directory test confirms protocol discovery only; it does not prove 
 
 - ACME issuance and renewal use the selected lego directory shortcode.
 - ZeroSSL EAB is generated through lego; for other CAs, SSLGuard checks the ACME directory metadata and uses the supplied KID/HMAC when required.
-- HTTP-01 is supported. DNS-01 currently supports Cloudflare only.
+- HTTP-01 is supported. DNS-01 supports Cloudflare, Alibaba Cloud DNS (AliDNS), Tencent Cloud DNSPod, AWS Route 53, and DigitalOcean. DNS API credentials are encrypted in the local Vault and reused for renewal; legacy Cloudflare token records remain compatible.
 - PEM/CRT/KEY and PFX/P12 commercial certificates can be imported, validated, stored encrypted, versioned, and deployed.
 - Manually imported commercial certificates are not automatically renewed.
 
