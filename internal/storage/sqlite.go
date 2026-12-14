@@ -380,9 +380,6 @@ func (s *Store) DeleteDomain(id string) error {
 	if _, err = tx.Exec("DELETE FROM jobs WHERE domain_id=?", id); err != nil {
 		return err
 	}
-	if _, err = tx.Exec("DELETE FROM access_token_scopes WHERE scope_type='domain' AND resource_id=?", id); err != nil {
-		return err
-	}
 	result, err := tx.Exec("DELETE FROM domains WHERE id=?", id)
 	if err != nil {
 		return err

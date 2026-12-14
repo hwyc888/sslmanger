@@ -187,12 +187,12 @@ func TestStoreDeleteDomainRemovesOnlyRelatedInventory(t *testing.T) {
 	if len(certificates) != 0 {
 		t.Fatalf("discovered certificates were not deleted with their domain: %#v", certificates)
 	}
-	var remainingScopes int
-	if err := store.db.QueryRow("SELECT COUNT(*) FROM access_token_scopes WHERE scope_type='domain' AND resource_id=?", item.ID).Scan(&remainingScopes); err != nil {
+	accessToken, err := store.AuthenticateAccessToken("domain-delete-token-hash", now)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if remainingScopes != 0 {
-		t.Fatalf("deleted domain still has %d access-token scopes", remainingScopes)
+	if !accessToken.Scoped || len(accessToken.DomainIDs) != 1 || accessToken.DomainIDs[0] != item.ID {
+		t.Fatalf("deleting a domain must preserve its stale token scope so the token cannot become global: %#v", accessToken)
 	}
 	if err := store.DeleteDomain(item.ID); err != sql.ErrNoRows {
 		t.Fatalf("delete missing domain error=%v, want sql.ErrNoRows", err)

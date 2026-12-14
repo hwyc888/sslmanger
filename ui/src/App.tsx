@@ -448,7 +448,7 @@ export default function App() {
   }
 
   async function deleteDomain(item: Domain) {
-    const message = '确定删除监控域名“' + item.hostname + ':' + item.port + '”吗？\n\n该操作会同时删除此域名的巡检证书快照、巡检任务和访问令牌中的域名授权，且无法恢复。独立托管的 ACME / 商业证书不会被删除。'
+    const message = '确定删除监控域名“' + item.hostname + ':' + item.port + '”吗？\n\n该操作会同时删除此域名的巡检证书快照和巡检任务，且无法恢复。为防止权限意外扩大，访问令牌中的原域名授权会保留为无效范围。独立托管的 ACME / 商业证书不会被删除。'
     if (!window.confirm(message)) return
     setDeletingDomainId(item.id); setError(''); setNotice('')
     try {

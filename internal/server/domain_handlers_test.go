@@ -127,6 +127,17 @@ func TestDomainEditAndDeleteRoutesRespectScopes(t *testing.T) {
 	if _, err := store.GetJob("job-a"); err != sql.ErrNoRows {
 		t.Fatalf("deleted domain job lookup error=%v, want sql.ErrNoRows", err)
 	}
+	if denied := request(http.MethodPost, "/api/v1/domains", "operator-domain-secret",
+		`{"hostname":"new-global.example.com","port":443}`); denied.Code != http.StatusForbidden {
+		t.Fatalf("operator token became global after deleting its only scoped domain: status=%d body=%s", denied.Code, denied.Body.String())
+	}
+	accessToken, err := store.AuthenticateAccessToken(security.TokenHash("operator-domain-secret"), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !accessToken.Scoped || len(accessToken.DomainIDs) != 1 || accessToken.DomainIDs[0] != "domain-a" {
+		t.Fatalf("deleted domain scope must remain as an inert scope, got %#v", accessToken)
+	}
 	certificates, err := store.ListCertificates()
 	if err != nil {
 		t.Fatal(err)
