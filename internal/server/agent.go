@@ -301,7 +301,7 @@ func (s *Server) handleCreateNginxDeployment(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusInternalServerError, "task_create_failed", err.Error())
 		return
 	}
-	s.recordAudit(r, "nginx.deploy", agentID+"/"+cert.ID, "queued")
+	s.recordAudit(r, "nginx.deploy", task.ID, "queued")
 	writeJSON(w, http.StatusAccepted, map[string]any{"task": task})
 }
 
@@ -334,7 +334,7 @@ func (s *Server) handleCreateIISDeployment(w http.ResponseWriter, r *http.Reques
 		}
 		return
 	}
-	s.recordAudit(r, "iis.deploy", agentID+"/"+req.CertificateID+"/"+req.SiteName, "queued")
+	s.recordAudit(r, "iis.deploy", task.ID, "queued")
 	writeJSON(w, http.StatusAccepted, map[string]any{"task": task})
 }
 
@@ -484,7 +484,7 @@ func (s *Server) handleCreateAgentTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "task_create_failed", err.Error())
 		return
 	}
-	s.recordAudit(r, "agent.task.create", agentID+"/"+req.Kind, "queued")
+	s.recordAudit(r, "agent.task.create", task.ID, "queued")
 	writeJSON(w, http.StatusCreated, map[string]any{"task": task})
 }
 
@@ -562,7 +562,7 @@ func (s *Server) handleCreateAgentUpgrade(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, "task_create_failed", err.Error())
 		return
 	}
-	s.recordAudit(r, "agent.upgrade.queue", agentID+"/"+req.Version, "queued")
+	s.recordAudit(r, "agent.upgrade.queue", task.ID, "queued")
 	writeJSON(w, http.StatusAccepted, map[string]any{"task": task})
 }
 
@@ -713,7 +713,7 @@ func (s *Server) handleRetryDeployment(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	s.recordAudit(r, "deployment.retry", original.ID, "queued")
+	s.recordAudit(r, "deployment.retry", retry.ID, "queued_from:"+original.ID)
 	writeJSON(w, http.StatusAccepted, map[string]any{"task": retry})
 }
 
