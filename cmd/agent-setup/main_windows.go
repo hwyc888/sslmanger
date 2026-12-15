@@ -147,6 +147,7 @@ func uninstall(purgeData bool, programFilesOverride, programDataOverride string)
 			manager.Disconnect()
 			return statusErr
 		}
+		servicePID := status.ProcessId
 		if status.State != svc.Stopped {
 			fmt.Println("正在停止 SSLGuard Agent 服务……")
 			if _, err := service.Control(svc.Stop); err != nil {
@@ -159,6 +160,11 @@ func uninstall(purgeData bool, programFilesOverride, programDataOverride string)
 				manager.Disconnect()
 				return err
 			}
+		}
+		if err := waitForProcessExit(servicePID, 15*time.Second); err != nil {
+			service.Close()
+			manager.Disconnect()
+			return fmt.Errorf("等待 Agent 服务进程完全退出：%w", err)
 		}
 		if err := service.Delete(); err != nil {
 			service.Close()
@@ -174,7 +180,7 @@ func uninstall(purgeData bool, programFilesOverride, programDataOverride string)
 		return fmt.Errorf("关闭 Windows Service Control Manager 连接：%w", err)
 	}
 
-	if err := os.RemoveAll(installDir); err != nil {
+	if err := removeInstallDirectory(installDir); err != nil {
 		return fmt.Errorf("删除 Agent 程序目录：%w", err)
 	}
 	if purgeData {
@@ -187,6 +193,60 @@ func uninstall(purgeData bool, programFilesOverride, programDataOverride string)
 	fmt.Println("LocalMachine 证书存储未被修改，以免删除其他服务共用的证书。")
 	return nil
 }
+func waitForProcessExit(pid uint32, timeout time.Duration) error {
+	if pid == 0 {
+		return nil
+	}
+	handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open Agent service process %d: %w", pid, err)
+	}
+	defer windows.CloseHandle(handle)
+	result, err := windows.WaitForSingleObject(handle, uint32(timeout.Milliseconds()))
+	if err != nil {
+		return fmt.Errorf("wait for Agent service process %d: %w", pid, err)
+	}
+	if result != windows.WAIT_OBJECT_0 {
+		return fmt.Errorf("Agent service process %d did not exit within %s", pid, timeout)
+	}
+	return nil
+}
+
+func removeInstallDirectory(installDir string) error {
+	if _, err := os.Lstat(installDir); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	systemRoot := os.Getenv("SystemRoot")
+	icacls := "icacls.exe"
+	if systemRoot != "" {
+		candidate := filepath.Join(systemRoot, "System32", "icacls.exe")
+		if regularFileExists(candidate) {
+			icacls = candidate
+		}
+	}
+	command := exec.Command(icacls, installDir, "/grant:r",
+		"*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "/T", "/C")
+	output, err := command.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("grant cleanup permissions for %s: %w: %s",
+			installDir, err, strings.TrimSpace(string(output)))
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		if err := os.RemoveAll(installDir); err == nil {
+			return nil
+		} else if time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
 func install(reader *bufio.Reader, programFilesOverride, programDataOverride string) error {
 	packageDir, err := executableDirectory()
 	if err != nil {
