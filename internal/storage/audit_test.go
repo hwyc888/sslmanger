@@ -57,6 +57,12 @@ CREATE TABLE audit_logs (
 	if _, err := store.db.Exec("DELETE FROM audit_logs WHERE id=?", entry.ID); err == nil || !strings.Contains(err.Error(), "audit log entries are immutable") {
 		t.Fatalf("audit DELETE error=%v, want immutable-record rejection", err)
 	}
+	if _, err := store.db.Exec(
+		"INSERT OR REPLACE INTO audit_logs(id,actor,action,resource,result,created_at) VALUES(?,?,?,?,?,?)",
+		entry.ID, "attacker", "replace", "resource", "tampered", entry.CreatedAt.Format(time.RFC3339Nano),
+	); err == nil || !strings.Contains(err.Error(), "audit log entries are immutable") {
+		t.Fatalf("audit REPLACE error=%v, want immutable-record rejection", err)
+	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
