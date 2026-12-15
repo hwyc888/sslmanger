@@ -1,11 +1,6 @@
 #!/bin/sh
 set -eu
 
-MODE=installer
-if [ "${1:-}" = "--binary-only" ]; then
-  MODE=binary-only
-  shift
-fi
 PACKAGE_DIR=${1:-/package}
 DATA_DIR=/var/lib/sslguard-agent
 DATA_BIN_DIR="$DATA_DIR/bin"
@@ -24,23 +19,6 @@ for file in sslguard-agent sslguard-agent-updater install-agent-linux.sh sslguar
     exit 1
   fi
 done
-
-if [ "$MODE" = "binary-only" ]; then
-  echo "Testing Linux Server and Agent binaries in the minimal distribution image:"
-  cat /etc/os-release
-  echo "Architecture: $(uname -m)"
-  AGENT_VERSION=$("$PACKAGE_DIR/sslguard-agent" version)
-  SERVER_VERSION=$("$PACKAGE_DIR/sslguard-server" --version)
-  case "$AGENT_VERSION" in "SSLGuard Agent "*) ;; *) echo "Agent binary failed to execute." >&2; exit 1 ;; esac
-  case "$SERVER_VERSION" in "SSLGuard Server "*) ;; *) echo "Server binary failed to execute." >&2; exit 1 ;; esac
-  if [ ! -x "$PACKAGE_DIR/sslguard-agent-updater" ]; then
-    echo "Agent updater binary is not executable." >&2
-    exit 1
-  fi
-  echo "PASS: openEuler Server, Agent and updater binaries execute in the official minimal container."
-  echo "NOTE: this minimal image omits account-management tools; full installer/systemd acceptance requires a complete openEuler host."
-  exit 0
-fi
 
 STUB_DIR=$(mktemp -d /tmp/sslguard-distro-smoke.XXXXXX)
 SYSTEMCTL_LOG="$STUB_DIR/systemctl.log"
