@@ -1,4 +1,4 @@
-# SSLGuard 0.6.0 automation and notifications
+# SSLGuard 0.7.0 automation and notifications
 
 ## Automatic renewal
 
@@ -65,7 +65,7 @@ SMTP passwords and Webhook Bearer tokens are encrypted using the local AES-256-G
 - Automatic Nginx deployment task queued or failed to queue.
 - Manual test notification.
 
-Expiry and renewal events are stored in SQLite with deduplication keys. Failed deliveries are retried with bounded backoff and stop after 10 attempts. Delivery is at-least-once: a channel that accepted a message before another channel failed may receive a duplicate on retry. Webhook receivers should honor the Idempotency-Key.
+Expiry and renewal events are stored in SQLite with deduplication keys. Failed deliveries are retried after 15 minutes, 1 hour, 6 hours, then every 24 hours, and stop after 10 attempts. Delivery is at-least-once: a channel that accepted a message before another channel failed may receive a duplicate on retry. Webhook receivers should honor the stable Idempotency-Key reused across retries. Delivery errors redact configured SMTP usernames/passwords and Webhook tokens before they are written to the outbox or application logs.
 
 ## Operational notes
 
