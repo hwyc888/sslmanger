@@ -67,6 +67,9 @@ jobs:
           fi
           grep -Eq 'ghcr\.io/letsencrypt/pebble@sha256:[0-9a-f]{64}' .github/workflows/build.yml
           grep -Eq 'ghcr\.io/letsencrypt/pebble-challtestsrv@sha256:[0-9a-f]{64}' .github/workflows/build.yml
+          grep -Eq 'openeuler/openeuler:24\.03-lts-sp3@sha256:[0-9a-f]{64}' .github/workflows/build.yml
+          grep -Eq 'opstool/kylin:v10sp3-x86_64@sha256:[0-9a-f]{64}' .github/workflows/build.yml
+          grep -Eq 'macrosan/uos:v20-1070@sha256:[0-9a-f]{64}' .github/workflows/build.yml
 
       - name: Embed UI assets
         run: |
@@ -595,9 +598,9 @@ jobs:
           - distro: openEuler 24.03 LTS SP3 (official container)
             image: openeuler/openeuler:24.03-lts-sp3@sha256:03b3f365bbba13e9f90c70b08bd9aa0002bc69db858c2808cfab8a55d6e184e3
           - distro: Kylin Server V10 SP3 (community container)
-            image: opstool/kylin:v10sp3-x86_64
+            image: opstool/kylin:v10sp3-x86_64@sha256:d36025ef0a08afb808ebc60bfd1ccd657fabe962fd33a0204025722af536f222
           - distro: UnionTech UOS Server V20 1070 (community container)
-            image: macrosan/uos:v20-1070
+            image: macrosan/uos:v20-1070@sha256:8037b012a311412e5bd4d79a37bf27367f8b2868a82a3cd449cbbf398024a5e6
     name: Linux distro smoke - ${{ matrix.distro }}
     steps:
       - name: Checkout
