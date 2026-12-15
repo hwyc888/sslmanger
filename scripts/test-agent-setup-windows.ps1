@@ -27,8 +27,8 @@ function Show-ServiceDiagnostics {
     Write-Host "----- Recent $logName events -----"
     Get-WinEvent -FilterHashtable @{ LogName = $logName; StartTime = $since } -MaxEvents 30 -ErrorAction SilentlyContinue |
       Where-Object {
-        $_.ProviderName -match 'Service Control Manager|Application Error|Windows Error Reporting|.NET Runtime' -or
-        $_.Message -match 'SSLGuardAgent|sslguard-agent'
+        $_.ProviderName -match 'Service Control Manager|Application Error|Windows Error Reporting|.NET Runtime|SSLGuardAgent' -or
+        $_.Message -match 'SSLGuardAgent|SSLGuard Agent|sslguard-agent'
       } |
       Select-Object -First 12 TimeCreated,ProviderName,Id,LevelDisplayName,Message |
       Format-List
