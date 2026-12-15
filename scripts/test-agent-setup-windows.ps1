@@ -149,6 +149,13 @@ try {
 
   Invoke-NativeSetup
   Wait-ServiceState 'Running'
+  foreach ($protectedPath in @($configPath, (Join-Path $dataDir 'agent.key'))) {
+    $aclOutput = (& icacls.exe $protectedPath | Out-String)
+    Write-Host $aclOutput
+    if ($aclOutput -notmatch 'NT AUTHORITY\\SYSTEM:' -or $aclOutput -notmatch 'BUILTIN\\Administrators:') {
+      throw "Agent identity file is not readable by LocalSystem and Administrators: $protectedPath"
+    }
+  }
   $installedService = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
   $serviceCommand = [string]$installedService.PathName
   $agentPathMatch = [regex]::Match($serviceCommand, '^(?:"([^"]+)"|(\S+))')
