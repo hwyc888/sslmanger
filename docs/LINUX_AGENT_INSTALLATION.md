@@ -31,6 +31,13 @@ A distribution is compatible when it provides a running systemd system manager, 
 
 Non-systemd-only systems (for example, OpenRC-only or SysVinit-only installations) are not supported by this service package.
 
+## Distribution acceptance status
+
+The openEuler, Kylin Server and UnionTech UOS container jobs exercise installer compatibility against their Linux user spaces. They use a test-only `systemctl` stub and do not boot a real systemd manager. They are not vendor or hardware certification.
+
+Before production rollout, complete the real-host service, reboot, heartbeat, Nginx deployment/rollback and upgrade checks in [Linux distribution acceptance](LINUX_DISTRO_ACCEPTANCE.md). Use the read-only `scripts/collect-linux-distro-acceptance.sh` report to record the exact OS release, CPU architecture, kernel/systemd versions and file permissions without exposing private key contents.
+
+
 ## First installation
 
 1. Download the complete Linux release archive that matches the host architecture.
