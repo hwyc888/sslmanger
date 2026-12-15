@@ -2,11 +2,18 @@ package acme
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/go-acme/lego/v5/challenge"
+	"github.com/go-acme/lego/v5/challenge/dns01"
+	"github.com/miekg/dns"
 )
 
 func TestNormalizeDNSProvider(t *testing.T) {
@@ -157,5 +164,162 @@ func TestTestDNSProviderRejectsWildcardAndUnknownProvider(t *testing.T) {
 	}
 	if _, err := TestDNSProvider(context.Background(), "cloudflare", "192.0.2.1", map[string]string{"apiToken":"test"}); err == nil {
 		t.Fatal("IP addresses must not be accepted as DNS test zones")
+	}
+}
+
+
+func useCloudflareTestZone(t *testing.T) {
+	t.Helper()
+	packetConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := dns.NewServeMux()
+	mux.HandleFunc(".", func(w dns.ResponseWriter, request *dns.Msg) {
+		response := new(dns.Msg)
+		response.SetReply(request)
+		for _, question := range request.Question {
+			if question.Qtype != dns.TypeSOA {
+				continue
+			}
+			if question.Name == "example.test." {
+				response.Answer = append(response.Answer, &dns.SOA{
+					Hdr: dns.RR_Header{Name: "example.test.", Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: 60},
+					Ns: "ns1.example.test.", Mbox: "hostmaster.example.test.",
+					Serial: 1, Refresh: 3600, Retry: 600, Expire: 86400, Minttl: 60,
+				})
+			} else {
+				response.Rcode = dns.RcodeNameError
+			}
+		}
+		_ = w.WriteMsg(response)
+	})
+	server := &dns.Server{PacketConn: packetConn, Handler: mux}
+	go func() { _ = server.ActivateAndServe() }()
+	previous := dns01.DefaultClient()
+	dns01.SetDefaultClient(dns01.NewClient(&dns01.Options{
+		RecursiveNameservers: []string{packetConn.LocalAddr().String()},
+	}))
+	t.Cleanup(func() {
+		dns01.SetDefaultClient(previous)
+		_ = server.Shutdown()
+	})
+}
+
+func TestCloudflareDNSProviderPermissionProbeCreatesAndDeletesTXT(t *testing.T) {
+	useCloudflareTestZone(t)
+	var zoneLookups, creates, deletes int
+	var createdRecordContent string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if got := request.Header.Get("Authorization"); got != "Bearer cloudflare-test-token" {
+			t.Errorf("unexpected Cloudflare authorization header %q", got)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case request.Method == http.MethodGet && request.URL.Path == "/zones":
+			zoneLookups++
+			if request.URL.Query().Get("name") != "example.test" || request.URL.Query().Get("per_page") != "50" {
+				t.Errorf("unexpected Cloudflare zone query: %s", request.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`{"success":true,"result":[{"id":"zone-test-id","name":"example.test"}]}`))
+		case request.Method == http.MethodPost && request.URL.Path == "/zones/zone-test-id/dns_records":
+			creates++
+			var record struct {
+				Type    string `json:"type"`
+				Name    string `json:"name"`
+				Content string `json:"content"`
+				TTL     int    `json:"ttl"`
+			}
+			if err := json.NewDecoder(request.Body).Decode(&record); err != nil {
+				t.Errorf("decode Cloudflare TXT create request: %v", err)
+				http.Error(w, "bad request", http.StatusBadRequest)
+				return
+			}
+			if record.Type != "TXT" || record.Name != "_acme-challenge.example.test" || record.TTL != 120 {
+				t.Errorf("unexpected Cloudflare TXT record: %#v", record)
+			}
+			if len(record.Content) != 45 || !strings.HasPrefix(record.Content, `"`) || !strings.HasSuffix(record.Content, `"`) {
+				t.Errorf("unexpected ACME TXT content %q", record.Content)
+			}
+			createdRecordContent = record.Content
+			_, _ = w.Write([]byte(`{"success":true,"result":{"id":"record-test-id"}}`))
+		case request.Method == http.MethodDelete && request.URL.Path == "/zones/zone-test-id/dns_records/record-test-id":
+			deletes++
+			_, _ = w.Write([]byte(`{"success":true,"result":{"id":"record-test-id"}}`))
+		default:
+			t.Errorf("unexpected Cloudflare API request %s %s", request.Method, request.URL.Path)
+			http.NotFound(w, request)
+		}
+	}))
+	defer api.Close()
+
+	provider, err := newCloudflareDNS01Provider("cloudflare-test-token", api.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := runDNSPermissionProbe(context.Background(), provider, "cloudflare", "example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.TXTRecordCreated || !result.TXTRecordRemoved || result.CleanupPending {
+		t.Fatalf("unexpected Cloudflare DNS permission result: %#v", result)
+	}
+	if zoneLookups != 1 || creates != 1 || deletes != 1 {
+		t.Fatalf("expected one zone lookup, TXT create, and TXT delete; got zones=%d creates=%d deletes=%d", zoneLookups, creates, deletes)
+	}
+	if createdRecordContent == "" {
+		t.Fatal("Cloudflare TXT record content was not captured")
+	}
+}
+
+func TestCloudflareDNSProviderSurfacesCreateAndDeletePermissionErrors(t *testing.T) {
+	for _, failure := range []string{"create", "delete"} {
+		t.Run(failure, func(t *testing.T) {
+			useCloudflareTestZone(t)
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+				if request.Header.Get("Authorization") != "Bearer cloudflare-test-token" {
+					t.Errorf("Cloudflare request did not use the configured API token")
+					http.Error(w, "unauthorized", http.StatusUnauthorized)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case request.Method == http.MethodGet && request.URL.Path == "/zones":
+					_, _ = w.Write([]byte(`{"success":true,"result":[{"id":"zone-test-id","name":"example.test"}]}`))
+				case request.Method == http.MethodPost && request.URL.Path == "/zones/zone-test-id/dns_records":
+					if failure == "create" {
+						w.WriteHeader(http.StatusForbidden)
+						_, _ = w.Write([]byte(`{"success":false,"errors":[{"code":10000,"message":"permission denied"}]}`))
+						return
+					}
+					_, _ = w.Write([]byte(`{"success":true,"result":{"id":"record-test-id"}}`))
+				case request.Method == http.MethodDelete && request.URL.Path == "/zones/zone-test-id/dns_records/record-test-id":
+					if failure == "delete" {
+						w.WriteHeader(http.StatusForbidden)
+						_, _ = w.Write([]byte(`{"success":false,"errors":[{"code":10000,"message":"permission denied"}]}`))
+						return
+					}
+					_, _ = w.Write([]byte(`{"success":true,"result":{"id":"record-test-id"}}`))
+				default:
+					t.Errorf("unexpected Cloudflare API request %s %s", request.Method, request.URL.Path)
+					http.NotFound(w, request)
+				}
+			}))
+			defer api.Close()
+
+			provider, err := newCloudflareDNS01Provider("cloudflare-test-token", api.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = provider.Present(context.Background(), "example.test", "probe-token", "probe-token.thumbprint")
+			if failure == "delete" && err == nil {
+				err = provider.CleanUp(context.Background(), "example.test", "probe-token", "probe-token.thumbprint")
+			}
+			if err == nil || !strings.Contains(err.Error(), "403") {
+				t.Fatalf("expected Cloudflare %s permission failure to surface as HTTP 403, got %v", failure, err)
+			}
+		})
 	}
 }

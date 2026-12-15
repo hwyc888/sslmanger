@@ -26,6 +26,18 @@ Record only non-secret evidence. Never attach bearer tokens, EAB HMAC values, DN
 - [ ] As Bootstrap Admin, run the DNS permission test against a fully qualified domain in a zone you control. Confirm the temporary random `_acme-challenge.<domain>` TXT record is created and removed. If cleanup fails, manually remove the exact record owner reported by SSLGuard before continuing.
 - [ ] Treat the permission test as an API permission check only; it does not prove public DNS propagation or successful ACME validation. Continue with a staging issuance and renewal test.
 - [ ] Confirm permission-test credentials are not persisted. For actual certificate issuance, verify DNS credentials are encrypted in the Vault and reused for renewal.
+
+#### Cloudflare first-provider acceptance
+
+- [ ] Create a dedicated Cloudflare API Token with `Zone:Read` and `DNS:Edit` permissions, scoped to the single staging zone under **Zone Resources**. Do not use the Global API Key or an account-wide token.
+- [ ] In SSLGuard, select Cloudflare and enter the token only in the DNS credential field. Use a fully qualified hostname inside the selected zone for the permission test.
+- [ ] Confirm the test reports TXT creation and removal. In the Cloudflare DNS dashboard, verify that no temporary `_acme-challenge` TXT record remains.
+- [ ] Request a wildcard staging certificate for the same zone (for example, `*.staging.example.com`). Confirm the certificate SAN, issuance result, and that the challenge TXT record is removed after validation.
+- [ ] Trigger renewal and confirm the same managed certificate ID is retained, a new certificate version is recorded, and the stored DNS credential is reused without re-entering the token.
+- [ ] Verify that the token is absent from API responses, audit events, application logs, and screenshots. If SSLGuard reports cleanup pending, inspect and remove only the exact TXT record owner reported by the application before retrying.
+
+A successful Cloudflare permission test confirms the selected token can perform the required DNS API operations for that zone. It does not prove public DNS propagation, ACME validation, or production CA eligibility; the wildcard staging issuance and renewal checks above cover those separate steps.
+
 - [ ] Issue a staging certificate and confirm the SAN set, issuer, serial number, fingerprint, validity dates, and certificate/private-key match.
 - [ ] Confirm the ACME account key and certificate private keys are encrypted at rest in the local Vault, ordinary metadata APIs do not return private-key material, and private-key ZIP export remains Bootstrap-Admin-only.
 - [ ] Trigger a staging renewal and verify that the managed certificate ID remains stable and the previous certificate version is retained.

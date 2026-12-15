@@ -52,17 +52,7 @@ func decodeDNSCredentials(data []byte) map[string]string {
 func newDNS01Provider(name string, credentials map[string]string) (challenge.Provider, error) {
 	switch normalizeDNSProvider(name) {
 	case "cloudflare":
-		token := credentials["apiToken"]
-		if token == "" {
-			return nil, errors.New("Cloudflare API token is required")
-		}
-		config := cloudflare.NewDefaultConfig()
-		config.AuthToken = token
-		provider, err := cloudflare.NewDNSProviderConfig(config)
-		if err != nil {
-			return nil, errors.New("configure Cloudflare DNS provider")
-		}
-		return provider, nil
+		return newCloudflareDNS01Provider(credentials["apiToken"], "")
 
 	case "alidns":
 		if credentials["accessKeyId"] == "" || credentials["accessKeySecret"] == "" {
@@ -193,4 +183,21 @@ func randomDNSProbeValue() (string, error) {
 		return "", fmt.Errorf("generate DNS permission test value: %w", err)
 	}
 	return hex.EncodeToString(value), nil
+}
+
+
+// newCloudflareDNS01Provider builds the production Cloudflare adapter. baseURL
+// is empty in production and is supplied only by the API-contract tests.
+func newCloudflareDNS01Provider(token, baseURL string) (challenge.Provider, error) {
+	if token == "" {
+		return nil, errors.New("Cloudflare API token is required")
+	}
+	config := cloudflare.NewDefaultConfig()
+	config.AuthToken = token
+	config.BaseURL = baseURL
+	provider, err := cloudflare.NewDNSProviderConfig(config)
+	if err != nil {
+		return nil, errors.New("configure Cloudflare DNS provider")
+	}
+	return provider, nil
 }
