@@ -92,14 +92,14 @@ func TestCloudflareLiveWildcardIssueAndRenew(t *testing.T) {
 	if issued.CA != "letsencrypt-staging" || issued.DNSProvider != "cloudflare" || issued.Challenge != "dns-01" {
 		t.Fatalf("unexpected managed certificate issuance metadata: CA=%q provider=%q challenge=%q", issued.CA, issued.DNSProvider, issued.Challenge)
 	}
-	if !containsString(issued.Domains, wildcardDomain) {
+	if !containsCloudflareLiveString(issued.Domains, wildcardDomain) {
 		t.Fatalf("issued certificate does not retain requested wildcard domain %q: %#v", wildcardDomain, issued.Domains)
 	}
 	leaf, err := certcrypto.ParsePEMCertificate(issued.CertificatePEM)
 	if err != nil {
 		t.Fatalf("parse issued staging certificate: %v", err)
 	}
-	if !containsString(leaf.DNSNames, wildcardDomain) {
+	if !containsCloudflareLiveString(leaf.DNSNames, wildcardDomain) {
 		t.Fatalf("issued certificate SANs do not contain %q: %#v", wildcardDomain, leaf.DNSNames)
 	}
 	if err := assertCloudflareTXTRecordsAbsent(ctx, token, zone, challengeOwner); err != nil {
@@ -251,7 +251,7 @@ func redactCloudflareLiveSecret(err error, secret string) string {
 	return strings.ReplaceAll(err.Error(), secret, "[REDACTED]")
 }
 
-func containsString(values []string, expected string) bool {
+func containsCloudflareLiveString(values []string, expected string) bool {
 	for _, value := range values {
 		if strings.EqualFold(value, expected) {
 			return true
