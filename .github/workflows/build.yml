@@ -595,12 +595,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - distro: openEuler 24.03 LTS SP3 (official minimal container)
+          - distro: openEuler 24.03 LTS SP3 (official container)
             image: openeuler/openeuler:24.03-lts-sp3@sha256:03b3f365bbba13e9f90c70b08bd9aa0002bc69db858c2808cfab8a55d6e184e3
-            mode: binary-only
           - distro: Kylin Server V10 SP3 (community container)
             image: opstool/kylin:v10sp3-x86_64@sha256:d36025ef0a08afb808ebc60bfd1ccd657fabe962fd33a0204025722af536f222
-            mode: installer
           - distro: UnionTech UOS Server V20 1070 (community container)
             image: macrosan/uos:v20-1070@sha256:8037b012a311412e5bd4d79a37bf27367f8b2868a82a3cd449cbbf398024a5e6
             mode: installer
@@ -620,7 +618,6 @@ jobs:
       - name: Run installer compatibility smoke in ${{ matrix.distro }}
         env:
           IMAGE: ${{ matrix.image }}
-          MODE: ${{ matrix.mode }}
         run: |
           chmod 0755 dist/linux-amd64/sslguard-agent dist/linux-amd64/sslguard-agent-updater dist/linux-amd64/sslguard-server dist/linux-amd64/sslguard-backup
           docker pull --platform linux/amd64 "$IMAGE"
@@ -630,26 +627,24 @@ jobs:
             --env MODE="$MODE" \
             "$IMAGE" /bin/sh -c '
               set -eu
-              if [ "$MODE" = "binary-only" ]; then
-                exec /bin/sh /workspace/scripts/test-linux-distro-container.sh --binary-only /package
-              fi
               if ! command -v groupadd >/dev/null 2>&1 ||
                  ! command -v useradd >/dev/null 2>&1 ||
                  ! command -v usermod >/dev/null 2>&1 ||
                  ! command -v getent >/dev/null 2>&1 ||
                  { ! command -v runuser >/dev/null 2>&1 && ! command -v su >/dev/null 2>&1; }; then
                 if command -v dnf >/dev/null 2>&1; then
-                  dnf -y --setopt=timeout=20 --setopt=retries=1 install shadow-utils util-linux coreutils glibc-common grep sed
+                  dnf -y --setopt=timeout=20 --setopt=retries=1 install shadow util-linux
                 elif command -v yum >/dev/null 2>&1; then
-                  yum -y --setopt=timeout=20 --setopt=retries=1 install shadow-utils util-linux coreutils glibc-common grep sed
+                  yum -y --setopt=timeout=20 --setopt=retries=1 install shadow-utils util-linux
                 elif command -v apt-get >/dev/null 2>&1; then
                   apt-get -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=1 update
-                  apt-get -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=1 install -y passwd util-linux coreutils libc-bin grep sed
+                  apt-get -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=1 install -y passwd util-linux
                 else
                   echo "No supported package manager is available to provision the base image test prerequisites." >&2
                   exit 1
                 fi
               fi
+              mkdir -p /etc/systemd/system
               exec /bin/sh /workspace/scripts/test-linux-distro-container.sh /package
             '
 
