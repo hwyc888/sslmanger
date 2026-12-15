@@ -5,7 +5,7 @@
 SSLGuard v0.7.0 is the first versioned release candidate for the cross-platform certificate management and Agent deployment workflows.
 
 - Windows and Linux AMD64 Server, Agent, updater-helper, and backup utility packages.
-- ACME issuance and renewal, including HTTP-01, Cloudflare DNS-01, and EAB-capable CA directories supported by the configured ACME client.
+- ACME issuance and renewal, including HTTP-01, DNS-01 for Cloudflare, AliDNS, Tencent Cloud DNSPod, AWS Route 53 and DigitalOcean, and EAB-capable CA directories supported by the configured ACME client.
 - PEM/PFX commercial certificate import, encrypted private-key storage, and certificate version history.
 - mTLS Agent enrollment, signed task delivery, lease-bound private-key retrieval, and signed self-updates with rollback.
 - Nginx and IIS certificate deployment, TLS fingerprint verification, and rollback.
@@ -15,7 +15,7 @@ SSLGuard v0.7.0 is the first versioned release candidate for the cross-platform 
 
 ## Validation
 
-The release workflow must pass Go tests, `go vet`, UI production build, installer syntax validation, Windows/Linux AMD64 builds, Windows SCM and Agent updater rollback, Linux systemd and Agent updater rollback, real Nginx/IIS integration, and Pebble ACME issuance/renewal including mandatory EAB.
+The release workflow must pass Go tests, `go vet`, UI production build, installer syntax validation, Windows/Linux AMD64 builds, Windows SCM and Agent updater rollback, Linux systemd and Agent updater rollback, real Nginx/IIS integration, Pebble ACME issuance/renewal including mandatory EAB, DNS API contract tests for Cloudflare/DigitalOcean/Route 53/Tencent DNSPod, and notification transport/outbox security tests. AliDNS remains constructor-tested only in CI.
 
 ## Explicit limitations
 
