@@ -76,6 +76,7 @@ func TestDeploymentHistoryAndRetryEndpoint(t *testing.T) {
 	if retryBody.Task.Status != "queued" || retryBody.Task.RetryOf != original.ID || retryBody.Task.Kind != "nginx.deploy" {
 		t.Fatalf("unexpected retry task: %#v", retryBody.Task)
 	}
+	requireAuditEvent(t, store, "bootstrap-admin", "deployment.retry", retryBody.Task.ID, "queued_from:"+original.ID)
 
 	duplicateReq := httptest.NewRequest(http.MethodPost, "/api/v1/deployments/"+original.ID+"/retry", strings.NewReader("{}"))
 	duplicateReq.Header.Set("Authorization", "Bearer admin-secret")
