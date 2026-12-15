@@ -227,13 +227,13 @@ if [ "$SKIP_ENROLL" -eq 0 ] && [ ! -f "$DATA_DIR/agent.json" ]; then
     if command -v runuser >/dev/null 2>&1; then
       runuser -u sslguard -- "$DATA_BIN_DIR/sslguard-agent" enroll --server "$SERVER_URL" --token "$ENROLL_TOKEN" --name "$AGENT_NAME" --server-ca "$SERVER_CA" --data-dir "$DATA_DIR"
     else
-      su -s /bin/sh -c 'exec "$@"' sslguard "$DATA_BIN_DIR/sslguard-agent" enroll --server "$SERVER_URL" --token "$ENROLL_TOKEN" --name "$AGENT_NAME" --server-ca "$SERVER_CA" --data-dir "$DATA_DIR"
+      su -s /bin/sh -c 'exec "$@"' sslguard sh "$DATA_BIN_DIR/sslguard-agent" enroll --server "$SERVER_URL" --token "$ENROLL_TOKEN" --name "$AGENT_NAME" --server-ca "$SERVER_CA" --data-dir "$DATA_DIR"
     fi
   else
     if command -v runuser >/dev/null 2>&1; then
       runuser -u sslguard -- "$DATA_BIN_DIR/sslguard-agent" enroll --server "$SERVER_URL" --token "$ENROLL_TOKEN" --name "$AGENT_NAME" --data-dir "$DATA_DIR"
     else
-      su -s /bin/sh -c 'exec "$@"' sslguard "$DATA_BIN_DIR/sslguard-agent" enroll --server "$SERVER_URL" --token "$ENROLL_TOKEN" --name "$AGENT_NAME" --data-dir "$DATA_DIR"
+      su -s /bin/sh -c 'exec "$@"' sslguard sh "$DATA_BIN_DIR/sslguard-agent" enroll --server "$SERVER_URL" --token "$ENROLL_TOKEN" --name "$AGENT_NAME" --data-dir "$DATA_DIR"
     fi
   fi
   unset ENROLL_TOKEN
