@@ -36,6 +36,17 @@ Record only non-secret evidence. Never attach bearer tokens, EAB HMAC values, DN
 - [ ] Trigger renewal and confirm the same managed certificate ID is retained, a new certificate version is recorded, and the stored DNS credential is reused without re-entering the token.
 - [ ] Verify that the token is absent from API responses, audit events, application logs, and screenshots. If SSLGuard reports cleanup pending, inspect and remove only the exact TXT record owner reported by the application before retrying.
 
+
+#### Repeatable Cloudflare live staging workflow
+
+- [ ] In GitHub repository settings, create or configure the **cloudflare-staging** Actions environment. Add `CLOUDFLARE_API_TOKEN` as an environment secret and `CLOUDFLARE_TEST_ZONE` plus `ACME_CONTACT_EMAIL` as environment variables. Require reviewer approval for this environment if the repository's release policy requires it.
+- [ ] Use a dedicated Cloudflare API Token with only `Zone:Read` and `DNS:Edit`, scoped to the single staging zone. Set `CLOUDFLARE_TEST_ZONE` to the zone name (for example, `staging.example.com`), not a wildcard or hostname.
+- [ ] From the `main` branch, manually run **Cloudflare live DNS-01 acceptance** and explicitly confirm live DNS writes. The workflow is manual-only and refuses to run from other branches.
+- [ ] Confirm the run passes the real Cloudflare permission probe, creates and removes TXT records for a random isolated subdomain, obtains a Let's Encrypt **Staging** wildcard certificate, renews it using the encrypted stored token without re-entering credentials, preserves the managed certificate ID, records the previous certificate version, and verifies that no challenge TXT record remains.
+- [ ] Keep the workflow URL and run number as non-secret acceptance evidence. Never copy the API token into workflow inputs, command-line arguments, logs, or artifacts.
+
+The workflow uses the real Cloudflare API and public DNS but only the Let's Encrypt Staging directory. It creates two staging certificate orders and temporary TXT records under a random subdomain of the configured zone. It does not issue a production certificate, deploy to a customer IIS/Nginx host, or replace the manual acceptance steps for the actual SSLGuard server and Agent. A successful run is evidence for the Cloudflare DNS-01 adapter and ACME staging renewal path only.
+
 A successful Cloudflare permission test confirms the selected token can perform the required DNS API operations for that zone. It does not prove public DNS propagation, ACME validation, or production CA eligibility; the wildcard staging issuance and renewal checks above cover those separate steps.
 
 #### DigitalOcean and Route 53 staging acceptance
