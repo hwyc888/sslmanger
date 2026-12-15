@@ -45,8 +45,8 @@ func TestDigitalOceanDNSProviderPermissionProbeCreatesAndDeletesTXT(t *testing.T
 			if record.Type != "TXT" || record.Name != "_acme-challenge.example.test." || record.Data == "" || record.TTL != 30 {
 				t.Errorf("unexpected DigitalOcean TXT record: %#v", record)
 			}
-			_, _ = io.WriteString(w, `{"domain_record":{"id":1234567,"type":"TXT","name":"_acme-challenge","data":"test","ttl":30}}`)
 			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"domain_record":{"id":1234567,"type":"TXT","name":"_acme-challenge","data":"test","ttl":30}}`)
 		case request.Method == http.MethodDelete && request.URL.Path == "/v2/domains/example.test/records/1234567":
 			deletes++
 			w.WriteHeader(http.StatusNoContent)
@@ -91,8 +91,8 @@ func TestDigitalOceanDNSProviderSurfacesCreateAndDeletePermissionErrors(t *testi
 						_, _ = io.WriteString(w, `{"id":"forbidden","message":"access denied"}`)
 						return
 					}
-					_, _ = io.WriteString(w, `{"domain_record":{"id":1234567,"type":"TXT","name":"_acme-challenge","data":"test","ttl":30}}`)
 					w.WriteHeader(http.StatusCreated)
+					_, _ = io.WriteString(w, `{"domain_record":{"id":1234567,"type":"TXT","name":"_acme-challenge","data":"test","ttl":30}}`)
 				case request.Method == http.MethodDelete && request.URL.Path == "/v2/domains/example.test/records/1234567":
 					if failure == "delete" {
 						w.WriteHeader(http.StatusForbidden)
