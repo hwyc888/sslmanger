@@ -1,5 +1,6 @@
 param(
   [Parameter(Mandatory=$true)][string]$SetupBinaryPath,
+  [Parameter(Mandatory=$true)][string]$UninstallerBinaryPath,
   [Parameter(Mandatory=$true)][string]$AgentBinaryPath,
   [Parameter(Mandatory=$true)][string]$UpdaterBinaryPath
 )
@@ -34,10 +35,11 @@ function Wait-ServiceRemoved([int]$TimeoutSeconds = 30) {
   throw "Service $serviceName still exists after native uninstall."
 }
 
-function Invoke-NativeSetup([string[]]$Arguments = @()) {
+function Invoke-NativeSetup([string[]]$Arguments = @(), [switch]$Uninstaller) {
   $start = [System.Diagnostics.ProcessStartInfo]::new()
-  $start.FileName = [System.IO.Path]::GetFullPath($SetupBinaryPath)
-  $start.WorkingDirectory = [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($SetupBinaryPath))
+  $binary = if ($Uninstaller) { $UninstallerBinaryPath } else { $SetupBinaryPath }
+  $start.FileName = [System.IO.Path]::GetFullPath($binary)
+  $start.WorkingDirectory = [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($binary))
   $start.UseShellExecute = $false
   $start.RedirectStandardInput = $true
   $start.RedirectStandardOutput = $true
@@ -58,7 +60,7 @@ function Invoke-NativeSetup([string[]]$Arguments = @()) {
   }
 }
 
-foreach ($path in @($SetupBinaryPath, $AgentBinaryPath, $UpdaterBinaryPath)) {
+foreach ($path in @($SetupBinaryPath, $UninstallerBinaryPath, $AgentBinaryPath, $UpdaterBinaryPath)) {
   if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Required binary not found: $path" }
 }
 if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
@@ -114,7 +116,7 @@ try {
   Wait-ServiceState 'Running'
 
   # Native uninstall preserves identity by default; purge requires an explicit flag.
-  Invoke-NativeSetup @('--uninstall')
+  Invoke-NativeSetup -Uninstaller
   Wait-ServiceRemoved
   if (Test-Path -LiteralPath $installDir) { throw 'Native uninstall left Program Files binaries.' }
   if (-not (Test-Path -LiteralPath $configPath) -or -not (Test-Path -LiteralPath (Join-Path $dataDir 'preserve.marker'))) {
@@ -123,7 +125,7 @@ try {
 
   Invoke-NativeSetup
   Wait-ServiceState 'Running'
-  Invoke-NativeSetup @('--uninstall', '--purge-data')
+  Invoke-NativeSetup -Arguments @('--purge-data') -Uninstaller
   Wait-ServiceRemoved
   if (Test-Path -LiteralPath $installDir) { throw 'Purge uninstall left Program Files binaries.' }
   if (Test-Path -LiteralPath $dataDir) { throw 'Explicit purge did not remove Agent identity data.' }
