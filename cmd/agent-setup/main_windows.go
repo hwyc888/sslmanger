@@ -496,7 +496,8 @@ func waitForServiceState(service *mgr.Service, expected svc.State, timeout time.
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("等待 Agent 服务状态 %v 超时；当前状态为 %v", expected, status.State)
+			return fmt.Errorf("等待 Agent 服务状态 %v 超时；当前状态为 %v（Win32ExitCode=%d，ServiceSpecificExitCode=%d）",
+				expected, status.State, status.Win32ExitCode, status.ServiceSpecificExitCode)
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
