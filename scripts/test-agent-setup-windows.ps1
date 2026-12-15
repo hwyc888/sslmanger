@@ -1,0 +1,142 @@
+param(
+  [Parameter(Mandatory=$true)][string]$SetupBinaryPath,
+  [Parameter(Mandatory=$true)][string]$AgentBinaryPath,
+  [Parameter(Mandatory=$true)][string]$UpdaterBinaryPath
+)
+$ErrorActionPreference = 'Stop'
+$serviceName = 'SSLGuardAgent'
+$runId = if ($env:GITHUB_RUN_ID) { $env:GITHUB_RUN_ID } else { [Guid]::NewGuid().ToString('N') }
+$testRoot = Join-Path $env:TEMP ("SSLGuard-Agent-Installer-CI-" + $runId)
+$programFilesRoot = Join-Path $testRoot 'ProgramFiles'
+$programDataRoot = Join-Path $testRoot 'ProgramData'
+$installDir = Join-Path $programFilesRoot 'SSLGuard'
+$dataDir = Join-Path $programDataRoot 'SSLGuard\Agent'
+$configPath = Join-Path $dataDir 'agent.json'
+
+function Wait-ServiceState([string]$State, [int]$TimeoutSeconds = 45) {
+  $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+  do {
+    $service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
+    if ($null -ne $service -and $service.Status.ToString() -eq $State) { return }
+    Start-Sleep -Milliseconds 500
+  } while ((Get-Date) -lt $deadline)
+  $actual = if ($null -eq $service) { 'missing' } else { $service.Status.ToString() }
+  throw "Service $serviceName did not reach $State; current state: $actual"
+}
+
+function Wait-ServiceRemoved([int]$TimeoutSeconds = 30) {
+  $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+  do {
+    $service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
+    if ($null -eq $service) { return }
+    Start-Sleep -Milliseconds 500
+  } while ((Get-Date) -lt $deadline)
+  throw "Service $serviceName still exists after native uninstall."
+}
+
+function Invoke-NativeSetup([string[]]$Arguments = @()) {
+  $start = [System.Diagnostics.ProcessStartInfo]::new()
+  $start.FileName = [System.IO.Path]::GetFullPath($SetupBinaryPath)
+  $start.WorkingDirectory = [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($SetupBinaryPath))
+  $start.UseShellExecute = $false
+  $start.RedirectStandardInput = $true
+  $start.RedirectStandardOutput = $true
+  $start.RedirectStandardError = $true
+  $start.Environment['ProgramFiles'] = $programFilesRoot
+  $start.Environment['ProgramData'] = $programDataRoot
+  foreach ($argument in $Arguments) { [void]$start.ArgumentList.Add($argument) }
+  $process = [System.Diagnostics.Process]::Start($start)
+  $process.StandardInput.WriteLine('')
+  $process.StandardInput.Close()
+  $stdout = $process.StandardOutput.ReadToEnd()
+  $stderr = $process.StandardError.ReadToEnd()
+  $process.WaitForExit()
+  if ($stdout) { Write-Host $stdout }
+  if ($stderr) { Write-Host $stderr }
+  if ($process.ExitCode -ne 0) {
+    throw "Native setup command failed with exit code $($process.ExitCode): $($Arguments -join ' ')"
+  }
+}
+
+foreach ($path in @($SetupBinaryPath, $AgentBinaryPath, $UpdaterBinaryPath)) {
+  if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Required binary not found: $path" }
+}
+if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
+  throw "$serviceName already exists; refusing to alter an unrelated service."
+}
+if (Test-Path -LiteralPath $installDir) { throw "Refusing to overwrite $installDir" }
+if (Test-Path -LiteralPath $dataDir) { throw "Refusing to overwrite $dataDir" }
+
+try {
+  New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+  $rsa = [System.Security.Cryptography.RSA]::Create(2048)
+  $request = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new(
+    'CN=sslguard-agent-installer-ci', $rsa,
+    [System.Security.Cryptography.HashAlgorithmName]::SHA256,
+    [System.Security.Cryptography.RSASignaturePadding]::Pkcs1
+  )
+  $certificate = $request.CreateSelfSigned((Get-Date).AddMinutes(-5), (Get-Date).AddDays(1))
+  $utf8 = [System.Text.UTF8Encoding]::new($false)
+  [System.IO.File]::WriteAllText((Join-Path $dataDir 'agent.crt'), $certificate.ExportCertificatePem(), $utf8)
+  [System.IO.File]::WriteAllText((Join-Path $dataDir 'agent.key'), $rsa.ExportPkcs8PrivateKeyPem(), $utf8)
+  $certificate.Dispose()
+  $rsa.Dispose()
+
+  $config = @{
+    serverUrl = 'https://127.0.0.1:1'
+    agentId = 'agent-installer-ci'
+    name = 'Agent installer CI'
+    certFile = (Join-Path $dataDir 'agent.crt')
+    keyFile = (Join-Path $dataDir 'agent.key')
+  } | ConvertTo-Json -Compress
+  [System.IO.File]::WriteAllText($configPath, $config, $utf8)
+  [System.IO.File]::WriteAllText((Join-Path $dataDir 'preserve.marker'), 'preserve-agent-identity', $utf8)
+
+  Invoke-NativeSetup
+  Wait-ServiceState 'Running'
+  if (-not (Test-Path -LiteralPath (Join-Path $installDir 'sslguard-agent.exe'))) {
+    throw 'Native install did not copy the Agent executable.'
+  }
+
+  # Repeated install must retain identity and keep an already-running service running.
+  Invoke-NativeSetup
+  Wait-ServiceState 'Running'
+  if ((Get-Content -Raw -LiteralPath (Join-Path $dataDir 'preserve.marker')) -ne 'preserve-agent-identity') {
+    throw 'Repeated install changed existing Agent data.'
+  }
+
+  # Reinstalling a deliberately stopped service must preserve its stopped state.
+  Stop-Service -Name $serviceName -Force
+  Wait-ServiceState 'Stopped'
+  Invoke-NativeSetup
+  Wait-ServiceState 'Stopped'
+  Start-Service -Name $serviceName
+  Wait-ServiceState 'Running'
+
+  # Native uninstall preserves identity by default; purge requires an explicit flag.
+  Invoke-NativeSetup @('--uninstall')
+  Wait-ServiceRemoved
+  if (Test-Path -LiteralPath $installDir) { throw 'Native uninstall left Program Files binaries.' }
+  if (-not (Test-Path -LiteralPath $configPath) -or -not (Test-Path -LiteralPath (Join-Path $dataDir 'preserve.marker'))) {
+    throw 'Default native uninstall did not preserve Agent identity and data.'
+  }
+
+  Invoke-NativeSetup
+  Wait-ServiceState 'Running'
+  Invoke-NativeSetup @('--uninstall', '--purge-data')
+  Wait-ServiceRemoved
+  if (Test-Path -LiteralPath $installDir) { throw 'Purge uninstall left Program Files binaries.' }
+  if (Test-Path -LiteralPath $dataDir) { throw 'Explicit purge did not remove Agent identity data.' }
+
+  Write-Host 'Windows native Agent installer acceptance passed: first install, repeat install, stopped-state preservation, safe uninstall, and explicit data purge.'
+} finally {
+  $service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
+  if ($null -ne $service) {
+    if ($service.Status -ne 'Stopped') { Stop-Service -Name $serviceName -Force -ErrorAction SilentlyContinue }
+    & sc.exe delete $serviceName | Out-Null
+    Start-Sleep -Seconds 2
+  }
+  if (Test-Path -LiteralPath $testRoot) {
+    Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
