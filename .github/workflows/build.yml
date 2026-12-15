@@ -525,6 +525,17 @@ jobs:
       - name: Exercise systemd Agent updater rollback
         run: sudo sh ./scripts/test-agent-updater-linux.sh ./dist/linux-agent-updater-smoke/sslguard-agent-updater
 
+      - name: Build Linux Agent installer smoke package
+        run: |
+          mkdir -p dist/linux-agent-installer-smoke
+          go build -trimpath -o dist/linux-agent-installer-smoke/sslguard-agent ./cmd/agent
+          go build -trimpath -o dist/linux-agent-installer-smoke/sslguard-agent-updater ./cmd/agent-updater
+          cp scripts/install-agent-linux.sh scripts/uninstall-agent-linux.sh scripts/test-agent-installer-linux.sh dist/linux-agent-installer-smoke/
+          cp deployments/systemd/sslguard-agent.service dist/linux-agent-installer-smoke/
+
+      - name: Exercise Linux Agent install, repeat install, and uninstall
+        run: sudo sh ./scripts/test-agent-installer-linux.sh ./dist/linux-agent-installer-smoke
+
   nginx-integration-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 10
