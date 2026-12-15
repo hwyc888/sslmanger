@@ -549,7 +549,17 @@ jobs:
             dist/release/SHA256SUMS.sigstore.json
 
   retain-builds:
-    needs: test-and-build
+    needs:
+      - test-and-build
+      - pebble-acme-integration
+      - pebble-dns01-integration
+      - pebble-eab-integration
+      - windows-service-smoke
+      - linux-server-systemd-smoke
+      - nginx-integration-smoke
+      - nginx-sudoers-integration-smoke
+      - iis-integration-smoke
+      - linux-agent-updater-systemd-smoke
     if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
