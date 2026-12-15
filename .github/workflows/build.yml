@@ -624,7 +624,6 @@ jobs:
           docker run --rm --network host --platform linux/amd64 \
             --volume "$GITHUB_WORKSPACE:/workspace:ro" \
             --volume "$GITHUB_WORKSPACE/dist/linux-amd64:/package:ro" \
-            --env MODE="$MODE" \
             "$IMAGE" /bin/sh -c '
               set -eu
               if ! command -v groupadd >/dev/null 2>&1 ||
