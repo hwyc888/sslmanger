@@ -234,9 +234,11 @@ func (s *Server) queueRenewalDeploymentTargets(certificateID string, targets []d
 		}
 		if err != nil {
 			result.Error = err.Error()
+			s.recordAuditAs("automation", "deployment.auto_queue", certificateID+"/"+target.AgentID+"/"+target.Kind, "failed")
 		} else {
 			result.TaskID = task.ID
 			result.Status = "queued"
+			s.recordAuditAs("automation", "deployment.auto_queue", task.ID, "queued")
 		}
 		results = append(results, result)
 	}
