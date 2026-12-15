@@ -572,11 +572,24 @@ func copyFileAtomic(source, destination string) error {
 		_ = os.Remove(tempPath)
 		return fmt.Errorf("encode destination path %s: %w", destination, err)
 	}
-	if err := windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH); err != nil {
-		_ = os.Remove(tempPath)
-		return fmt.Errorf("replace %s: %w", destination, err)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		err := windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) &&
+			!errors.Is(err, windows.ERROR_LOCK_VIOLATION) &&
+			!errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			_ = os.Remove(tempPath)
+			return fmt.Errorf("replace %s: %w", destination, err)
+		}
+		if time.Now().After(deadline) {
+			_ = os.Remove(tempPath)
+			return fmt.Errorf("replace %s after waiting for a file lock: %w", destination, err)
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
-	return nil
 }
 
 func regularFileExists(path string) bool {
