@@ -156,10 +156,7 @@ func TestWebhookRejectsHTTPSDowngradeRedirect(t *testing.T) {
 	}))
 	defer redirector.Close()
 
-	service := New(nil, nil)
-	client := redirector.Client()
-	client.CheckRedirect = service.client.CheckRedirect
-	service.client = client
+	service := NewWithHTTPClient(nil, nil, redirector.Client())
 
 	err := service.sendWebhook(context.Background(), storedConfig{
 		WebhookURL: redirector.URL,
