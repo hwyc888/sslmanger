@@ -21,6 +21,10 @@ type ApprovalRequest = { id: string; action: string; targetId?: string; resource
 type AuditEntry = { id: string; actor: string; action: string; resource: string; result: string; createdAt: string }
 type DashboardPage = 'overview' | 'servers' | 'certificates' | 'renewal' | 'notifications' | 'notification-events' | 'approvals' | 'agents' | 'deployments' | 'access' | 'audit' | 'providers'
 
+type NavigationIcon = 'dashboard' | 'certificate' | 'providers' | 'domains' | 'server' | 'automation' | 'deployments' | 'alerts' | 'history' | 'approval' | 'users' | 'audit' | 'more' | 'close'
+type NavigationItem = { page: DashboardPage; label: string; icon: NavigationIcon }
+type NavigationGroup = { label: string; items: NavigationItem[] }
+
 type ACMEProvider = { code: string; name: string; product: string; directory: string; environment: 'production' | 'staging'; eab: 'none' | 'automatic' | 'server' }
 type CustomACMEProvider = { id: string; name: string; directoryUrl: string; eabRequired: boolean; createdAt: string; updatedAt: string }
 type ACMECheckResult = { directoryUrl: string; externalAccountRequired: boolean }
@@ -71,18 +75,18 @@ const acmeProviders: ACMEProvider[] = [
   { code: 'peeringhub', name: 'PeeringHub', product: 'ACME', directory: 'https://stica.peeringhub.io/acme', environment: 'production', eab: 'server' },
 ]
 const pageMeta: Record<DashboardPage, { eyebrow: string; title: string }> = {
-  overview: { eyebrow: 'OVERVIEW', title: '证书管理总览' },
-  servers: { eyebrow: 'SERVER MANAGEMENT', title: '服务器与域名管理' },
-  certificates: { eyebrow: 'CERTIFICATE MANAGEMENT', title: '证书管理' },
+  overview: { eyebrow: 'OPERATIONS WORKSPACE', title: '运营工作台' },
+  servers: { eyebrow: 'DOMAINS & SITES', title: '域名与站点' },
+  certificates: { eyebrow: 'CERTIFICATE ASSETS', title: '证书资产' },
   renewal: { eyebrow: 'AUTOMATED RENEWAL', title: '自动续期' },
   notifications: { eyebrow: 'NOTIFICATION SETTINGS', title: '告警通知' },
   'notification-events': { eyebrow: 'NOTIFICATION HISTORY', title: '通知记录' },
   approvals: { eyebrow: 'APPROVAL WORKFLOW', title: '操作审批' },
-  agents: { eyebrow: 'AGENT MANAGEMENT', title: 'Agent 管理' },
+  agents: { eyebrow: 'SERVER NODES', title: '服务器节点' },
   deployments: { eyebrow: 'DEPLOYMENT TASKS', title: '部署任务' },
   access: { eyebrow: 'ACCESS CONTROL', title: '访问权限' },
   audit: { eyebrow: 'AUDIT LOG', title: '审计记录' },
-  providers: { eyebrow: 'CA PROVIDERS', title: '证书服务商' },
+  providers: { eyebrow: 'CA & DNS PROVIDERS', title: 'CA / DNS 服务商' },
 }
 
 const api = async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
@@ -104,6 +108,7 @@ export default function App() {
   const [authenticated, setAuthenticated] = useState(Boolean(sessionStorage.getItem('sslguard-token')))
   const [activePage, setActivePage] = useState<DashboardPage>('overview')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false)
   const [session, setSession] = useState<AccessSession | null>(null)
   const [accessTokens, setAccessTokens] = useState<AccessToken[]>([])
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([])
@@ -196,6 +201,7 @@ export default function App() {
   const [pemIssuerFile, setPemIssuerFile] = useState<File | null>(null)
   const [pemInputKey, setPemInputKey] = useState(0)
   const [historyCertificateId, setHistoryCertificateId] = useState('')
+  const [certificateAction, setCertificateAction] = useState<'' | 'issue' | 'pfx' | 'pem'>('')
   const [certificateVersions, setCertificateVersions] = useState<ManagedCertificateVersion[]>([])
   const [historyLoading, setHistoryLoading] = useState(false)
   const [renewalPolicies, setRenewalPolicies] = useState<RenewalPolicy[]>([])
@@ -1028,31 +1034,70 @@ export default function App() {
   }
 
   const currentPage = pageMeta[activePage]
+  const navigationGroups: NavigationGroup[] = [
+    { label: '工作台', items: [{ page: 'overview', label: '运营总览', icon: 'dashboard' }] },
+    { label: '证书中心', items: [
+      { page: 'certificates', label: '证书资产', icon: 'certificate' },
+      ...(canOperate ? [{ page: 'providers', label: 'CA / DNS 服务商', icon: 'providers' } as NavigationItem] : []),
+    ] },
+    { label: '资源管理', items: [
+      { page: 'servers', label: '域名与站点', icon: 'domains' },
+      { page: 'agents', label: '服务器节点', icon: 'server' },
+    ] },
+    { label: '自动化运维', items: [
+      ...(canOperate ? [{ page: 'renewal', label: '自动续期', icon: 'automation' } as NavigationItem] : []),
+      { page: 'deployments', label: '部署任务', icon: 'deployments' },
+    ] },
+    { label: '告警中心', items: canOperate ? [
+      { page: 'notifications', label: '告警设置', icon: 'alerts' },
+      { page: 'notification-events', label: '通知记录', icon: 'history' },
+    ] : [] },
+    { label: '安全管理', items: [
+      ...(session?.role !== 'viewer' ? [{ page: 'approvals', label: '操作审批', icon: 'approval' } as NavigationItem] : []),
+      ...(isAdmin ? [
+        { page: 'access', label: '用户与权限', icon: 'users' } as NavigationItem,
+        { page: 'audit', label: '审计日志', icon: 'audit' } as NavigationItem,
+      ] : []),
+    ] },
+  ]
+  const visibleNavigationGroups = navigationGroups.filter(group => group.items.length > 0)
+  const mobilePrimaryItems: NavigationItem[] = [
+    { page: 'overview', label: '工作台', icon: 'dashboard' },
+    { page: 'certificates', label: '证书', icon: 'certificate' },
+    { page: 'servers', label: '域名', icon: 'domains' },
+    { page: 'agents', label: '节点', icon: 'server' },
+  ]
+  const mobilePrimaryPages = mobilePrimaryItems.map(item => item.page)
+  const mobileMoreGroups = visibleNavigationGroups
+    .map(group => ({ ...group, items: group.items.filter(item => !mobilePrimaryPages.includes(item.page)) }))
+    .filter(group => group.items.length > 0)
+  const mobileMoreIsActive = !mobilePrimaryPages.includes(activePage)
+  const renderNavItem = (item: NavigationItem, className = 'nav-link') => (
+    <button key={item.page} type="button" className={`${className}${activePage === item.page ? ' active' : ''}`} aria-current={activePage === item.page ? 'page' : undefined} onClick={() => { setActivePage(item.page); setMobileMoreOpen(false) }} title={item.label}>
+      <span className="nav-icon"><NavIcon name={item.icon}/></span><span className="nav-text">{item.label}</span>
+    </button>
+  )
+
 
   if (!authenticated) return <main className="login-shell"><section className="login-card"><div className="brand-mark">SG</div><p className="eyebrow">CERTIFICATE OPERATIONS</p><h1>SSLGuard</h1><p className="muted">SSL/TLS 证书集中监控与自动化管理</p><label>访问令牌</label><input type="password" value={token} onChange={e => setToken(e.target.value)} placeholder="输入 Bootstrap Admin / Operator / Viewer 令牌" onKeyDown={e => e.key === 'Enter' && void login()} /><button className="primary full" onClick={() => void login()} disabled={!token.trim()}>进入控制台</button>{error && <div className="alert error">{error}</div>}<p className="hint">令牌仅保存在当前浏览器会话中。请勿将令牌分享给他人。</p></section></main>
 
   return <div className={sidebarCollapsed ? "app-shell sidebar-collapsed" : "app-shell"}>
-    <aside className="sidebar"><div className="brand"><div className="brand-mark">SG</div><div className="brand-copy"><strong>SSLGuard</strong><small>Certificate Manager</small></div></div><button type="button" className="sidebar-collapse" aria-label={sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"} title={sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"} onClick={() => setSidebarCollapsed(value => !value)}><span aria-hidden="true">{sidebarCollapsed ? "»" : "«"}</span></button><nav aria-label="主导航"><span className="nav-label">管理中心</span>
-      <button type="button" className={activePage === 'overview' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'overview' ? 'page' : undefined} onClick={() => setActivePage('overview')} title="控制台总览"><span className="nav-icon" aria-hidden="true">▦</span><span className="nav-text">控制台总览</span></button>
-      <button type="button" className={activePage === 'certificates' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'certificates' ? 'page' : undefined} onClick={() => setActivePage('certificates')} title="证书管理"><span className="nav-icon" aria-hidden="true">◇</span><span className="nav-text">证书管理</span></button>
-      {canOperate && <>
-        <button type="button" className={activePage === 'renewal' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'renewal' ? 'page' : undefined} onClick={() => setActivePage('renewal')} title="自动续期"><span className="nav-icon" aria-hidden="true">↻</span><span className="nav-text">自动续期</span></button>
-        <button type="button" className={activePage === 'notifications' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'notifications' ? 'page' : undefined} onClick={() => setActivePage('notifications')} title="告警通知"><span className="nav-icon" aria-hidden="true">◉</span><span className="nav-text">告警通知</span></button>
-        <button type="button" className={activePage === 'notification-events' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'notification-events' ? 'page' : undefined} onClick={() => setActivePage('notification-events')} title="通知记录"><span className="nav-icon" aria-hidden="true">≡</span><span className="nav-text">通知记录</span></button>
-      </>}
-      {session?.role !== 'viewer' && <button type="button" className={activePage === 'approvals' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'approvals' ? 'page' : undefined} onClick={() => setActivePage('approvals')} title="操作审批"><span className="nav-icon" aria-hidden="true">✓</span><span className="nav-text">操作审批</span></button>}
-      <button type="button" className={activePage === 'servers' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'servers' ? 'page' : undefined} onClick={() => setActivePage('servers')} title="服务器管理"><span className="nav-icon" aria-hidden="true">▣</span><span className="nav-text">服务器管理</span></button>
-      <button type="button" className={activePage === 'agents' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'agents' ? 'page' : undefined} onClick={() => setActivePage('agents')} title="Agent 管理"><span className="nav-icon" aria-hidden="true">⌘</span><span className="nav-text">Agent 管理</span></button>
-      <button type="button" className={activePage === 'deployments' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'deployments' ? 'page' : undefined} onClick={() => setActivePage('deployments')} title="部署任务"><span className="nav-icon" aria-hidden="true">⇧</span><span className="nav-text">部署任务</span></button>
-      {isAdmin && <>
-        <button type="button" className={activePage === 'access' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'access' ? 'page' : undefined} onClick={() => setActivePage('access')} title="访问权限"><span className="nav-icon" aria-hidden="true">♙</span><span className="nav-text">访问权限</span></button>
-        <button type="button" className={activePage === 'audit' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'audit' ? 'page' : undefined} onClick={() => setActivePage('audit')} title="审计记录"><span className="nav-icon" aria-hidden="true">≡</span><span className="nav-text">审计记录</span></button>
-      </>}
-      <span className="nav-label spaced">系统管理</span>
-      {canOperate && <button type="button" className={activePage === 'providers' ? 'nav-link active' : 'nav-link'} aria-current={activePage === 'providers' ? 'page' : undefined} onClick={() => setActivePage('providers')} title="服务商配置"><span className="nav-icon" aria-hidden="true">⚙</span><span className="nav-text">服务商配置</span></button>}
-    </nav><div className="sidebar-bottom"><span className="online-dot"/> 控制中心已连接</div></aside>
+    <aside className="sidebar">
+      <div className="brand"><div className="brand-mark">SG</div><div className="brand-copy"><strong>SSLGuard</strong><small>Certificate Manager</small></div></div>
+      <button type="button" className="sidebar-collapse" aria-label={sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"} title={sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"} onClick={() => setSidebarCollapsed(value => !value)}><span aria-hidden="true">{sidebarCollapsed ? "»" : "«"}</span></button>
+      <nav className="sidebar-navigation" aria-label="主导航">
+        {visibleNavigationGroups.map(group => <div className="nav-group" key={group.label}>
+          <span className="nav-label">{group.label}</span>
+          {group.items.map(item => renderNavItem(item))}
+        </div>)}
+      </nav>
+      <div className="sidebar-bottom"><span className="online-dot"/> 控制中心已连接</div>
+    </aside>
     <main className="main-content" data-active-page={activePage}><header className="topbar"><div><p className="eyebrow">{currentPage.eyebrow}</p><h1>{currentPage.title}</h1></div><div className="top-actions"><span className="role-pill">{session ? roleLabel(session.role) : "身份验证中"}</span><span className="server-state"><i/>系统运行中</span><button className="ghost" onClick={logout}>退出</button></div></header>
       {error && <div className="alert error">{error}</div>}{notice && <div className="alert success">{notice}</div>}
+      <section id="managed-certificates" data-page="certificates" className="panel cert-panel"><div className="panel-head certificate-list-head"><div><p className="eyebrow">MANAGED CERTIFICATES</p><h2>托管证书</h2><p className="muted">统一查看 ACME 与手动导入的证书、到期时间和续期状态。</p></div><div className="certificate-list-actions"><span className="muted">共 {managedCertificates.length} 张</span>{canOperate && <><button type="button" className="primary" onClick={() => setCertificateAction('issue')}>申请证书</button><button type="button" className="ghost" onClick={() => setCertificateAction('pfx')}>导入 PFX</button><button type="button" className="ghost" onClick={() => setCertificateAction('pem')}>导入 PEM</button></>}</div></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>CA / 验证</th><th>到期时间</th><th>状态</th><th>操作</th></tr></thead><tbody>{managedCertificates.map(c=>{const days=daysLeft(c.notAfter);return <tr key={c.id}><td><strong>{c.domains.join(', ')}</strong><small>{c.fingerprintSha256.slice(0,24)}…</small><small>{renewalPolicies.find(p => p.certificateId === c.id)?.enabled ? '自动续期已启用' : (c.ca === 'manual' ? '手动商业证书' : '自动续期未启用')}</small></td><td>{c.ca==='manual'?'手动导入':certificateCALabel(c.ca)}<small>{c.issuer}{c.challenge?` · ${c.challenge}`:''}{c.dnsProvider?` · ${c.dnsProvider}`:''}</small></td><td><span className={days<=30?'warning-text':''}>{date(c.notAfter)}（{days<=0?'已过期':`剩余 ${days} 天`}）</span></td><td><Status value={c.status}/></td><td><button className="link-button" onClick={()=>void openCertificateHistory(c.id)}>历史</button>{canOperate && <button className="link-button" onClick={()=>void renewManaged(c.id)}>续期</button>}{isAdmin && <button className="link-button" onClick={()=>void downloadManaged(c.id)}>下载</button>}</td></tr>})}{managedCertificates.length===0&&<tr><td colSpan={5} className="empty">尚无托管证书。可使用右上角的申请或导入入口添加第一张证书。</td></tr>}</tbody></table></div></section>
+      {historyCertificateId && <section data-page="certificates" className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">CERTIFICATE VERSION HISTORY</p><h2>证书历史版本</h2></div><button className="ghost" onClick={() => { setHistoryCertificateId(''); setCertificateVersions([]) }}>关闭</button></div>{historyLoading ? <div className="empty">正在读取历史版本…</div> : <div className="table-wrap"><table><thead><tr><th>版本</th><th>颁发者</th><th>SHA-256 指纹</th><th>原证书到期时间</th><th>归档时间</th></tr></thead><tbody>{certificateVersions.map(v => <tr key={v.id}><td><strong>V{v.version}</strong></td><td>{v.issuer}</td><td><code>{v.fingerprintSha256.slice(0,24)}…</code></td><td>{date(v.notAfter)}</td><td>{date(v.replacedAt)}</td></tr>)}{certificateVersions.length===0&&<tr><td colSpan={5} className="empty">该证书尚无历史版本；首次更新或 ACME 续期后会自动归档旧版本。</td></tr>}</tbody></table></div>}</section>}
+      <section data-page="certificates" className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">DISCOVERED CERTIFICATES</p><h2>最近发现的公开证书</h2></div><span className="muted">共 {certificates.length} 条记录</span></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>颁发者</th><th>到期时间</th><th>证书链</th><th>SHA-256 指纹</th></tr></thead><tbody>{certificates.slice(0,12).map(c=><tr key={c.id}><td><strong>{c.hostname}</strong><small>{c.subject}</small></td><td>{c.issuer}</td><td>{date(c.notAfter)}</td><td><Status value={c.chainValid?'valid':'invalid'}/></td><td><code>{c.fingerprintSha256.slice(0,20)}…</code></td></tr>)}{certificates.length===0&&<tr><td colSpan={5} className="empty">暂无证书数据。添加域名后自动开始探测。</td></tr>}</tbody></table></div></section>
       <section data-page="overview" className="stats-grid"><Stat label="管理域名" value={domains.length} hint="已登记的监控目标"/><Stat label="已发现证书" value={certificates.length + managedCertificates.length} hint="公开探测 + 托管证书"/><Stat label="30 天内到期" value={expiring} hint="需要关注" tone="warning"/><Stat label="已过期" value={expired} hint="需要紧急处理" tone="danger"/></section>
       <section data-page="overview" className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">CERTIFICATE EXPIRY ALERTS</p><h2>托管证书到期预警</h2></div><span className="muted">提前 30 / 15 / 7 / 3 / 1 天关注</span></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>剩余时间</th><th>到期时间</th><th>处理建议</th></tr></thead><tbody>{expiryAlerts.map(({cert,days}) => <tr key={cert.id}><td><strong>{cert.domains.join(', ')}</strong></td><td><Status value={days<=0?'expired':'pending'}/><span className={days<=7?'warning-text':''}>{days<=0?'已过期':days+' 天'}</span></td><td>{date(cert.notAfter)}</td><td>{cert.ca==='manual'?'请向商业 CA 续购 / 重新签发后导入更新':'检查 ACME 续期状态'}</td></tr>)}{expiryAlerts.length===0&&<tr><td colSpan={4} className="empty">目前没有 30 天内到期的托管证书。</td></tr>}</tbody></table></div></section>
       {canOperate && (
@@ -1161,6 +1206,8 @@ export default function App() {
 </>
 )}
       {canOperate && (
+<details data-page="certificates" className="certificate-action" open={certificateAction === 'issue'} onToggle={event => { if (event.currentTarget.open) setCertificateAction('issue'); else setCertificateAction(current => current === 'issue' ? '' : current) }}>
+<summary className="certificate-action-summary"><span><strong>申请 / 托管新证书</strong><small>通过 ACME CA 申请新证书，支持 HTTP-01 和 DNS-01。</small></span></summary>
 <section data-page="certificates" className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">ACME ISSUANCE</p><h2>申请 / 托管新证书</h2></div><span className="muted">Let's Encrypt · ZeroSSL · 其他 ACME CA</span></div><form onSubmit={issueCertificate} className="acme-form">
         <label>证书域名<input value={acmeDomains} onChange={e => setAcmeDomains(e.target.value)} placeholder="example.com, www.example.com, *.example.com" required/></label>
         <label>联系邮箱<input type="email" value={acmeEmail} onChange={e => setAcmeEmail(e.target.value)} placeholder="admin@example.com" required/></label>
@@ -1182,8 +1229,11 @@ export default function App() {
         {!['letsencrypt','letsencrypt-staging','zerossl'].includes(acmeCA) && <><label>External Account Binding KID<input value={acmeEABKid} onChange={e => setAcmeEABKid(e.target.value)} placeholder="CA 提供的 EAB KID（如需要）"/></label><label>External Account Binding HMAC Key<input type="password" value={acmeEABHMAC} onChange={e => setAcmeEABHMAC(e.target.value)} placeholder="CA 提供的 EAB HMAC Key（如需要）"/></label></>}
         <div className="acme-actions"><button className="primary" disabled={acmeLoading}>{acmeLoading ? '提交中…' : '申请并托管证书'}</button><span className="hint">通配符证书必须使用 DNS-01。签发完成后可下载 PEM 证书包。</span></div>
       </form></section>
+</details>
 )}
       {canOperate && (
+<details data-page="certificates" className="certificate-action" open={certificateAction === 'pfx'} onToggle={event => { if (event.currentTarget.open) setCertificateAction('pfx'); else setCertificateAction(current => current === 'pfx' ? '' : current) }}>
+<summary className="certificate-action-summary"><span><strong>导入 PFX / P12 证书</strong><small>导入商业 CA 或其他系统导出的证书包。</small></span></summary>
 <section data-page="certificates" className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">IMPORT CERTIFICATE</p><h2>导入现有 PFX / P12 证书</h2></div><span className="muted">商业 CA / 其他系统导出的证书包</span></div><form onSubmit={importPFX} className="acme-form">
         <label>证书域名<input value={pfxDomains} onChange={e => setPfxDomains(e.target.value)} placeholder="example.com, www.example.com" required/></label>
         <label>更新已有证书（可选）<select value={pfxReplaceId} onChange={e => { const id = e.target.value; setPfxReplaceId(id); const cert = managedCertificates.find(item => item.id === id); if (cert) setPfxDomains(cert.domains.join(', ')) }}><option value="">作为新证书导入</option>{managedCertificates.map(cert => <option key={cert.id} value={cert.id}>{cert.domains.join(', ')} · {certificateCALabel(cert.ca)}</option>)}</select></label>
@@ -1191,8 +1241,11 @@ export default function App() {
         <label>导出密码<input type="password" value={pfxPassword} onChange={e => setPfxPassword(e.target.value)} placeholder="输入 PFX 密码；无密码可留空"/></label>
         <div className="acme-actions"><button className="primary" disabled={loading || !pfxFile}>{loading ? "导入中…" : pfxReplaceId ? "更新并保存历史版本" : "导入并托管 PFX"}</button><span className="hint">密码仅用于本次导入。更新时必须与原证书域名集合一致，旧版本自动归档。</span></div>
       </form></section>
+</details>
 )}
       {canOperate && (
+<details data-page="certificates" className="certificate-action" open={certificateAction === 'pem'} onToggle={event => { if (event.currentTarget.open) setCertificateAction('pem'); else setCertificateAction(current => current === 'pem' ? '' : current) }}>
+<summary className="certificate-action-summary"><span><strong>导入 PEM / CRT / KEY 证书</strong><small>上传证书链与私钥，纳入统一托管和版本历史。</small></span></summary>
 <section data-page="certificates" className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">PEM IMPORT</p><h2>导入 PEM / CRT / KEY 证书</h2></div><span className="muted">适用于 DigiCert / Sectigo / GlobalSign 等商业证书</span></div><form onSubmit={importPEM} className="acme-form">
         <label>证书域名<input value={pemDomains} onChange={e => setPemDomains(e.target.value)} placeholder="example.com, www.example.com" required/></label>
         <label>更新已有证书（可选）<select value={pemReplaceId} onChange={e => { const id = e.target.value; setPemReplaceId(id); const cert = managedCertificates.find(item => item.id === id); if (cert) setPemDomains(cert.domains.join(', ')) }}><option value="">作为新证书导入</option>{managedCertificates.map(cert => <option key={cert.id} value={cert.id}>{cert.domains.join(', ')} · {certificateCALabel(cert.ca)}</option>)}</select></label>
@@ -1201,6 +1254,7 @@ export default function App() {
         <label>中间证书链（可选）<input key={pemInputKey + 2000} type="file" accept=".crt,.cer,.pem" onChange={e => setPemIssuerFile(e.target.files?.[0] || null)}/></label>
         <div className="acme-actions"><button className="primary" disabled={loading || !pemCertificateFile || !pemPrivateKeyFile}>{loading ? "导入中…" : pemReplaceId ? "更新并保存历史版本" : "导入并托管 PEM"}</button><span className="hint">支持 Fullchain + 私钥；可选单独上传 CA 链。私钥通过 HTTPS 传输后使用 Vault 加密保存。</span></div>
       </form></section>
+</details>
 )}
             {canOperate && (
 <section data-page="deployments" className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">NGINX DEPLOYMENT · PHASE 4</p><h2>部署证书到 Nginx</h2></div><span className="muted">Linux Agent · 自动备份与回滚</span></div><form onSubmit={deployNginxToAgent} className="acme-form">
@@ -1284,7 +1338,7 @@ export default function App() {
           </tr>
         })}{deploymentTasks.length === 0 && <tr><td colSpan={7} className="empty">暂无部署历史。自动续期或手动部署创建任务后，将在这里显示各目标的执行和验证结果。</td></tr>}</tbody></table></div>
       </section>
-      {historyCertificateId && <section data-page="certificates" className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">CERTIFICATE VERSION HISTORY</p><h2>证书历史版本</h2></div><button className="ghost" onClick={() => { setHistoryCertificateId(''); setCertificateVersions([]) }}>关闭</button></div>{historyLoading ? <div className="empty">正在读取历史版本…</div> : <div className="table-wrap"><table><thead><tr><th>版本</th><th>颁发者</th><th>SHA-256 指纹</th><th>原证书到期时间</th><th>归档时间</th></tr></thead><tbody>{certificateVersions.map(v => <tr key={v.id}><td><strong>V{v.version}</strong></td><td>{v.issuer}</td><td><code>{v.fingerprintSha256.slice(0,24)}…</code></td><td>{date(v.notAfter)}</td><td>{date(v.replacedAt)}</td></tr>)}{certificateVersions.length===0&&<tr><td colSpan={5} className="empty">该证书尚无历史版本；首次更新或 ACME 续期后会自动归档旧版本。</td></tr>}</tbody></table></div>}</section>}
+
       {canOperate && <>
 <section id="notification-settings" data-page="notifications" className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">NOTIFICATION CHANNELS</p><h2>邮件与 Webhook 告警</h2></div><span className="muted">SMTP 必须启用 STARTTLS</span></div><form onSubmit={saveNotificationSettings} className="acme-form">
         <label className="wide-field"><span><input type="checkbox" checked={notifyEnabled} onChange={e => setNotifyEnabled(e.target.checked)}/> 启用通知投递</span><small>通知配置和密码使用本地 Vault AES-256-GCM 加密保存。</small></label>
@@ -1340,11 +1394,48 @@ export default function App() {
         </tbody></table></div>
       </section>
       </>}
-      <section id="managed-certificates" data-page="certificates" className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">MANAGED CERTIFICATES</p><h2>托管证书</h2></div><span className="muted">共 {managedCertificates.length} 张</span></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>CA / 验证</th><th>到期时间</th><th>状态</th><th>操作</th></tr></thead><tbody>{managedCertificates.map(c=>{const days=daysLeft(c.notAfter);return <tr key={c.id}><td><strong>{c.domains.join(', ')}</strong><small>{c.fingerprintSha256.slice(0,24)}…</small><small>{renewalPolicies.find(p => p.certificateId === c.id)?.enabled ? '自动续期已启用' : (c.ca === 'manual' ? '手动商业证书' : '自动续期未启用')}</small></td><td>{c.ca==='manual'?'手动导入':certificateCALabel(c.ca)}<small>{c.issuer}{c.challenge?` · ${c.challenge}`:''}{c.dnsProvider?` · ${c.dnsProvider}`:''}</small></td><td><span className={days<=30?'warning-text':''}>{date(c.notAfter)}（{days<=0?'已过期':`剩余 ${days} 天`}）</span></td><td><Status value={c.status}/></td><td><button className="link-button" onClick={()=>void openCertificateHistory(c.id)}>历史</button>{canOperate && <button className="link-button" onClick={()=>void renewManaged(c.id)}>续期</button>}{isAdmin && <button className="link-button" onClick={()=>void downloadManaged(c.id)}>下载</button>}</td></tr>})}{managedCertificates.length===0&&<tr><td colSpan={5} className="empty">尚无托管证书。使用上方 ACME 表单申请，或通过 API 导入 PEM 证书。</td></tr>}</tbody></table></div></section>
-      <section data-page="certificates" className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">DISCOVERED CERTIFICATES</p><h2>最近发现的公开证书</h2></div><span className="muted">共 {certificates.length} 条记录</span></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>颁发者</th><th>到期时间</th><th>证书链</th><th>SHA-256 指纹</th></tr></thead><tbody>{certificates.slice(0,12).map(c=><tr key={c.id}><td><strong>{c.hostname}</strong><small>{c.subject}</small></td><td>{c.issuer}</td><td>{date(c.notAfter)}</td><td><Status value={c.chainValid?'valid':'invalid'}/></td><td><code>{c.fingerprintSha256.slice(0,20)}…</code></td></tr>)}{certificates.length===0&&<tr><td colSpan={5} className="empty">暂无证书数据。添加域名后自动开始探测。</td></tr>}</tbody></table></div></section>
+
+
       <footer>SSLGuard v0.6.0 · 自动续期调度 · 邮件 / Webhook 告警</footer>
     </main>
+    <nav className="mobile-bottom-nav" aria-label="移动端主导航">
+      {mobilePrimaryItems.map(item => <button key={item.page} type="button" className={`mobile-nav-item${activePage === item.page ? ' active' : ''}`} aria-current={activePage === item.page ? 'page' : undefined} onClick={() => { setActivePage(item.page); setMobileMoreOpen(false) }}>
+        <NavIcon name={item.icon}/><span>{item.label}</span>
+      </button>)}
+      <button type="button" className={`mobile-nav-item${mobileMoreIsActive || mobileMoreOpen ? ' active' : ''}`} aria-expanded={mobileMoreOpen} aria-controls="mobile-more-drawer" onClick={() => setMobileMoreOpen(value => !value)}>
+        <NavIcon name="more"/><span>更多</span>
+      </button>
+    </nav>
+    {mobileMoreOpen && <div className="mobile-more-backdrop" onClick={() => setMobileMoreOpen(false)}>
+      <section id="mobile-more-drawer" className="mobile-more-drawer" role="dialog" aria-modal="true" aria-label="更多管理功能" onClick={event => event.stopPropagation()}>
+        <div className="mobile-more-header"><div><p className="eyebrow">SSLGuard MENU</p><h2>更多功能</h2></div><button type="button" className="mobile-more-close" aria-label="关闭更多菜单" onClick={() => setMobileMoreOpen(false)}><NavIcon name="close"/></button></div>
+        {mobileMoreGroups.map(group => <div className="mobile-more-group" key={group.label}>
+          <h3>{group.label}</h3>
+          <div className="mobile-more-links">{group.items.map(item => renderNavItem(item, 'mobile-more-link'))}</div>
+        </div>)}
+      </section>
+    </div>}
   </div>
+}
+
+const navigationIconPaths: Record<NavigationIcon, string[]> = {
+  dashboard: ['M3 3h8v8H3z', 'M13 3h8v5h-8z', 'M13 10h8v11h-8z', 'M3 13h8v8H3z'],
+  certificate: ['M12 3 20 6v5c0 5-3.2 8.2-8 10-4.8-1.8-8-5-8-10V6l8-3z', 'm9 12 2 2 4-4'],
+  providers: ['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z', 'M2 12h20', 'M12 2a15 15 0 0 1 0 20', 'M12 2a15 15 0 0 0 0 20'],
+  domains: ['M3 6h18v13H3z', 'M3 10h18', 'M8 6V3h8v3'],
+  server: ['M4 4h16v6H4z', 'M4 14h16v6H4z', 'M7 7h.01', 'M7 17h.01', 'M11 7h6', 'M11 17h6'],
+  automation: ['M20 7v5h-5', 'M20 12a8 8 0 1 1-2.3-5.7L20 9', 'M12 8v4l3 2'],
+  deployments: ['M12 3v13', 'm7 11 5 5 5-5', 'M5 21h14'],
+  alerts: ['M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9', 'M10 21h4'],
+  history: ['M3 12a9 9 0 1 0 2.6-6.4L3 8', 'M3 3v5h5', 'M12 7v5l3 2'],
+  approval: ['M12 3 20 6v5c0 5-3.2 8.2-8 10-4.8-1.8-8-5-8-10V6l8-3z', 'm8.5 12 2.2 2.2 4.8-5'],
+  users: ['M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2', 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', 'M20 21v-2a4 4 0 0 0-3-3.9', 'M16 3.1a4 4 0 0 1 0 7.8'],
+  audit: ['M6 3h9l4 4v14H6z', 'M15 3v5h5', 'M9 12h7', 'M9 16h7'],
+  more: ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'],
+  close: ['M6 6l12 12', 'M18 6 6 18'],
+}
+function NavIcon({ name }: { name: NavigationIcon }) {
+  return <svg className="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{navigationIconPaths[name].map((path, index) => <path key={index} d={path}/>)}</svg>
 }
 
 function roleLabel(role: string) { return ({ admin: '超级管理员', operator: '运维人员', viewer: '只读访客' } as Record<string, string>)[role] || role }
