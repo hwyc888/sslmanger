@@ -49,6 +49,18 @@ A successful Cloudflare permission test confirms the selected token can perform 
 
 The DigitalOcean and Route 53 API-contract tests use local HTTP stubs. They validate request shape and error handling but do not prove access to a live account, public DNS propagation, or successful ACME validation.
 
+#### AliDNS and Tencent Cloud DNSPod staging acceptance
+
+- [ ] For AliDNS, create a dedicated RAM user/access key limited to `alidns:DescribeDomains`, `alidns:DescribeDomainRecords`, `alidns:AddDomainRecord`, and `alidns:DeleteDomainRecord` for the staging DNS zone. Configure AccessKey ID, AccessKey Secret, and the intended region in SSLGuard.
+- [ ] Run the AliDNS DNS permission test against a fully qualified hostname in that zone. Confirm the temporary TXT record appears and is removed in the Alibaba Cloud DNS console.
+- [ ] For Tencent Cloud DNSPod, create a dedicated CAM identity limited to `dnspod:DescribeDomainList`, `dnspod:DescribeRecordList`, `dnspod:CreateRecord`, and `dnspod:DeleteRecord` for the staging domain. Configure SecretId, SecretKey, and region in SSLGuard.
+- [ ] Run the Tencent Cloud DNSPod permission test. Confirm the TXT record is created and removed in the DNSPod console.
+- [ ] For both providers, issue a wildcard staging certificate and verify SANs, issuer, DNS cleanup, then trigger renewal and confirm the managed certificate ID remains stable while a new version is recorded.
+- [ ] Verify AccessKey/SecretKey/SecretId/SessionToken values are absent from API responses, audit events, application logs, and screenshots; confirm the encrypted DNS credentials are reused for renewal without re-entry.
+
+The Tencent Cloud DNSPod adapter API-contract tests use a local HTTP stub and verify TC3 request signing, TXT create/delete, and `UnauthorizedOperation` handling. AliDNS currently has constructor-level CI coverage only; the live staging checks above remain mandatory. Neither local API stubs nor constructor tests prove production account permissions, public DNS propagation, or successful ACME validation.
+
+
 
 - [ ] Issue a staging certificate and confirm the SAN set, issuer, serial number, fingerprint, validity dates, and certificate/private-key match.
 - [ ] Confirm the ACME account key and certificate private keys are encrypted at rest in the local Vault, ordinary metadata APIs do not return private-key material, and private-key ZIP export remains Bootstrap-Admin-only.
