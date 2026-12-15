@@ -2,6 +2,7 @@ package acme
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/go-acme/lego/v5/challenge"
 	awsroute53 "github.com/aws/aws-sdk-go-v2/service/route53"
 	legoroute53 "github.com/go-acme/lego/v5/providers/dns/route53"
 )
