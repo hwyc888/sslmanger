@@ -618,11 +618,32 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
         run: |
+          chmod 0755 dist/linux-amd64/sslguard-agent dist/linux-amd64/sslguard-agent-updater dist/linux-amd64/sslguard-server dist/linux-amd64/sslguard-backup
           docker pull --platform linux/amd64 "$IMAGE"
-          docker run --rm --network none --platform linux/amd64 \
+          docker run --rm --platform linux/amd64 \
             --volume "$GITHUB_WORKSPACE:/workspace:ro" \
             --volume "$GITHUB_WORKSPACE/dist/linux-amd64:/package:ro" \
-            "$IMAGE" /bin/sh /workspace/scripts/test-linux-distro-container.sh /package
+            "$IMAGE" /bin/sh -c '
+              set -eu
+              if ! command -v groupadd >/dev/null 2>&1 ||
+                 ! command -v useradd >/dev/null 2>&1 ||
+                 ! command -v usermod >/dev/null 2>&1 ||
+                 ! command -v getent >/dev/null 2>&1 ||
+                 { ! command -v runuser >/dev/null 2>&1 && ! command -v su >/dev/null 2>&1; }; then
+                if command -v dnf >/dev/null 2>&1; then
+                  dnf -y install shadow-utils util-linux coreutils
+                elif command -v yum >/dev/null 2>&1; then
+                  yum -y install shadow-utils util-linux coreutils
+                elif command -v apt-get >/dev/null 2>&1; then
+                  apt-get update
+                  apt-get install -y passwd util-linux coreutils
+                else
+                  echo "No supported package manager is available to provision the base image test prerequisites." >&2
+                  exit 1
+                fi
+              fi
+              exec /bin/sh /workspace/scripts/test-linux-distro-container.sh /package
+            '
 
   release-signing-smoke:
     runs-on: ubuntu-latest
