@@ -23,21 +23,14 @@ The site name is the exact IIS site name (for example, `Default Web Site`). The 
 
 ## Install and enroll the Windows Agent
 
-Run the installer from an elevated PowerShell session for the first installation:
+Extract the complete Windows AMD64 release ZIP and double-click `SSLGuard-Agent-Setup.exe`. Approve the Windows UAC prompt, then enter the control-center HTTPS URL, one-time enrollment token, Agent name, and (when required) the verified control-center `agent-ca.crt` path. The setup executable enrolls the Agent and installs the `SSLGuardAgent` Windows service without requiring PowerShell. See [Windows Agent installation](WINDOWS_AGENT_INSTALLATION.md) for details.
 
-```powershell
-.\install-agent-windows.ps1 -BinaryPath .\sslguard-agent.exe -ConfigPath C:\ProgramData\SSLGuard\Agent\agent.json
-```
-
-The installer creates the `SSLGuardAgent` Windows service using the default LocalSystem account and starts it automatically. Do not change the service to an unprivileged identity unless the certificate private-key ACL and IIS configuration permissions have been deliberately provisioned and tested.
+The service runs as **LocalSystem** and starts automatically. Do not change it to an unprivileged identity unless the certificate private-key ACL and IIS configuration permissions have been deliberately provisioned and tested.
 
 ### Upgrade and uninstall
 
-For upgrades, rerun the installer with the new binary. The existing Agent config and mTLS identity are preserved if `-ConfigPath` is omitted:
+For upgrades, extract the newer complete Windows release ZIP and double-click its `SSLGuard-Agent-Setup.exe` again. The installer preserves the existing Agent config and mTLS identity and does not require another enrollment token. If the service was already stopped, that state is preserved.
 
-```powershell
-.\install-agent-windows.ps1 -BinaryPath .\sslguard-agent.exe
-```
 
 If the service was running, the installer stops it, replaces the binary, updates the service path, and starts it again. If it was stopped, that state is preserved.
 
