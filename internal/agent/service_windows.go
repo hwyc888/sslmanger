@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -58,7 +59,7 @@ func writeServiceFailureLog(path string, serviceErr error) error {
 	if err != nil {
 		return err
 	}
-	_, writeErr := fmt.Fprintf(file, "%s ERROR %v\\n", time.Now().UTC().Format(time.RFC3339Nano), serviceErr)
+	_, writeErr := fmt.Fprintf(file, "%s ERROR %v\n", time.Now().UTC().Format(time.RFC3339Nano), serviceErr)
 	if writeErr == nil {
 		writeErr = file.Sync()
 	}
