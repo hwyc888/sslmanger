@@ -213,8 +213,7 @@ if [ "$SKIP_ENROLL" -eq 0 ] && [ ! -f "$DATA_DIR/agent.json" ]; then
   IFS= read -r SERVER_CA
   [ -n "$SERVER_CA" ] || SERVER_CA="$DEFAULT_CA"
 
-  ENROLL_ARGS="--server $SERVER_URL --name $AGENT_NAME --data-dir $DATA_DIR"
-  if [ -n "$SERVER_CA" ]; then
+    if [ -n "$SERVER_CA" ]; then
     case "$SERVER_CA" in
       /*) ;;
       *) SERVER_CA="$SCRIPT_DIR/$SERVER_CA" ;;
@@ -238,6 +237,7 @@ if [ "$SKIP_ENROLL" -eq 0 ] && [ ! -f "$DATA_DIR/agent.json" ]; then
     fi
   fi
   unset ENROLL_TOKEN
+  rm -f "$DATA_DIR/server-ca-input.crt"
   chown -R sslguard:sslguard "$DATA_DIR"
   chmod 0700 "$DATA_DIR"
 elif [ "$SKIP_ENROLL" -eq 1 ]; then
@@ -251,7 +251,9 @@ if [ "$SKIP_ENROLL" -eq 0 ] && [ ! -f "$DATA_DIR/agent.json" ]; then
   exit 1
 fi
 
-if [ "$was_active" -eq 1 ]; then
+if [ "$SKIP_ENROLL" -eq 1 ]; then
+  echo "Agent installed without enrollment or service start (acceptance mode)."
+elif [ "$was_active" -eq 1 ]; then
   systemctl start sslguard-agent.service
   was_active=0
   echo "Agent upgraded and the previously running service was restarted."
