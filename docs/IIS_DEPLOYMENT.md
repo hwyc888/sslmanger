@@ -32,7 +32,7 @@ The service runs as **LocalSystem** and starts automatically. Do not change it t
 For upgrades, extract the newer complete Windows release ZIP and double-click its `SSLGuard-Agent-Setup.exe` again. The installer preserves the existing Agent config and mTLS identity and does not require another enrollment token. If the service was already stopped, that state is preserved.
 
 
-If the service was running, the installer stops it, replaces the binary, updates the service path, and starts it again. If it was stopped, that state is preserved.
+
 
 To remove the Windows service and Program Files binaries:
 
