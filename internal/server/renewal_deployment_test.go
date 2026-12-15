@@ -88,7 +88,9 @@ func TestRenewalDeploymentTargetsQueueIndependently(t *testing.T) {
 	if len(tasks) != 2 { t.Fatalf("expected two independently queued tasks, got %d", len(tasks)) }
 	for _, task := range tasks {
 		if strings.Contains(string(task.Payload), "privateKeyPem") { t.Fatalf("deployment task must contain metadata only: %s", task.Payload) }
+		requireAuditEvent(t, store, "automation", "deployment.auto_queue", task.ID, "queued")
 	}
+	requireAuditEvent(t, store, "automation", "deployment.auto_queue", cert.ID+"/linux-1/iis", "failed")
 }
 
 func TestDeploymentTaskFailureCreatesTargetSpecificNotification(t *testing.T) {

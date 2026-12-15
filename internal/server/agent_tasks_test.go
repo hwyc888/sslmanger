@@ -108,16 +108,26 @@ func TestAgentTaskQueueRequiresAdminAndMtlSForDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deliveryAudited := false
-	for _, entry := range audit {
-		if entry.Actor == "agent:agent-1" && entry.Action == "agent.task.deliver" &&
-			entry.Resource == delivered.ID && entry.Result == "leased" {
-			deliveryAudited = true
-			break
-		}
+	wantAudit := map[string]struct {
+		actor  string
+		result string
+	}{
+		"agent.task.create":   {actor: "bootstrap-admin", result: "queued"},
+		"agent.task.deliver":  {actor: "agent:agent-1", result: "leased"},
+		"agent.task.complete": {actor: "agent:agent-1", result: "succeeded"},
 	}
-	if !deliveryAudited {
-		t.Fatalf("successful Agent task delivery was not audited: %#v", audit)
+	for _, entry := range audit {
+		expected, ok := wantAudit[entry.Action]
+		if !ok || entry.Resource != delivered.ID {
+			continue
+		}
+		if entry.Actor != expected.actor || entry.Result != expected.result {
+			t.Errorf("unexpected %s audit metadata: actor=%q resource=%q result=%q", entry.Action, entry.Actor, entry.Resource, entry.Result)
+		}
+		delete(wantAudit, entry.Action)
+	}
+	if len(wantAudit) != 0 {
+		t.Fatalf("Agent task lifecycle audit chain is incomplete for task %s: missing=%v logs=%#v", delivered.ID, wantAudit, audit)
 	}
 
 	listReq := httptest.NewRequest(http.MethodGet, "/api/v1/agent-tasks", nil)

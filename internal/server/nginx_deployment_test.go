@@ -87,6 +87,7 @@ func TestNginxDeploymentTaskDeliversCertificateOnlyToLeasedMTLSAgent(t *testing.
 	if created.Task.Kind != "nginx.deploy" || strings.Contains(string(created.Task.Payload), "privateKeyPem") {
 		t.Fatalf("deployment queue must contain metadata only: %#v", created.Task)
 	}
+	requireAuditEvent(t, store, "bootstrap-admin", "nginx.deploy", created.Task.ID, "queued")
 
 	agentCert := &x509.Certificate{Subject: pkix.Name{CommonName: "agent-linux"}}
 	agentTLS := &tls.ConnectionState{
@@ -147,6 +148,8 @@ func TestNginxDeploymentTaskDeliversCertificateOnlyToLeasedMTLSAgent(t *testing.
 	if delivered.CertificatePEM != string(certPEM) || delivered.PrivateKeyPEM != string(keyPEM) || delivered.FingerprintSHA256 != managed.FingerprintSHA256 {
 		t.Fatal("leased Agent did not receive the expected certificate material")
 	}
+	requireAuditEvent(t, store, "agent:agent-linux", "agent.task.deliver", created.Task.ID, "leased")
+	requireAuditEvent(t, store, "agent:agent-linux", "certificate.private_key.deliver", created.Task.ID, "success")
 }
 
 func makeNginxTestCertificate(t *testing.T, hostname string) ([]byte, []byte) {
@@ -214,6 +217,7 @@ func TestIISDeploymentTaskRequiresWindowsAgentAndUsesLeasedCertificateDelivery(t
 	var created struct { Task domain.AgentTask `json:"task"` }
 	if err := json.Unmarshal(createRes.Body.Bytes(), &created); err != nil { t.Fatal(err) }
 	if created.Task.Kind != "iis.deploy" || strings.Contains(string(created.Task.Payload), "privateKeyPem") { t.Fatalf("IIS task queue must contain metadata only: %#v", created.Task) }
+	requireAuditEvent(t, store, "bootstrap-admin", "iis.deploy", created.Task.ID, "queued")
 	var payload iisDeploymentPayload
 	if err := json.Unmarshal(created.Task.Payload, &payload); err != nil { t.Fatal(err) }
 	if payload.SiteName != "Default Web Site" || payload.ServerName != "example.com" || payload.HTTPSPort != 443 || payload.VerifyAddress != "127.0.0.1" || payload.VerifyPort != 443 { t.Fatalf("unexpected IIS deployment metadata: %#v", payload) }
@@ -237,4 +241,20 @@ func TestIISDeploymentTaskRequiresWindowsAgentAndUsesLeasedCertificateDelivery(t
 	var delivered struct { CertificatePEM string `json:"certificatePem"`; PrivateKeyPEM string `json:"privateKeyPem"`; FingerprintSHA256 string `json:"fingerprintSha256"` }
 	if err := json.Unmarshal(certificateRes.Body.Bytes(), &delivered); err != nil { t.Fatal(err) }
 	if delivered.CertificatePEM != string(certPEM) || delivered.PrivateKeyPEM != string(keyPEM) || delivered.FingerprintSHA256 != managed.FingerprintSHA256 { t.Fatal("leased Windows Agent did not receive the expected certificate material") }
+	requireAuditEvent(t, store, "agent:agent-windows", "agent.task.deliver", created.Task.ID, "leased")
+	requireAuditEvent(t, store, "agent:agent-windows", "certificate.private_key.deliver", created.Task.ID, "success")
+}
+
+func requireAuditEvent(t *testing.T, store *storage.Store, actor, action, resource, result string) {
+	t.Helper()
+	items, err := store.ListAuditLogs(200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if item.Actor == actor && item.Action == action && item.Resource == resource && item.Result == result {
+			return
+		}
+	}
+	t.Fatalf("missing audit event actor=%q action=%q resource=%q result=%q; events=%#v", actor, action, resource, result, items)
 }

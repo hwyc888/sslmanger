@@ -235,7 +235,7 @@ func TestRecordAuditAttributesAuthenticatedActor(t *testing.T) {
 		ID: "operator-1", Name: "Night Shift", Role: "operator",
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/agent-1/tasks", nil).WithContext(ctx)
-	app.recordAudit(req, "agent.task.create", "agent-1/agent.ping", "queued")
+	app.recordAudit(req, "agent.task.create", "task-123", "queued")
 
 	logs, err := store.ListAuditLogs(10)
 	if err != nil {
@@ -247,7 +247,7 @@ func TestRecordAuditAttributesAuthenticatedActor(t *testing.T) {
 	if logs[0].Actor != "operator:Night Shift" {
 		t.Fatalf("audit actor=%q, want %q", logs[0].Actor, "operator:Night Shift")
 	}
-	if logs[0].Action != "agent.task.create" || logs[0].Resource != "agent-1/agent.ping" || logs[0].Result != "queued" {
+	if logs[0].Action != "agent.task.create" || logs[0].Resource != "task-123" || logs[0].Result != "queued" {
 		t.Fatalf("unexpected audit entry: %+v", logs[0])
 	}
 }
@@ -299,6 +299,15 @@ func TestAuditLogsCaptureAdminAndOperatorActionsWithoutSecrets(t *testing.T) {
 	task := request(http.MethodPost, "/api/v1/agents/agent-audit/tasks", "operator-audit-secret", `{"kind":"agent.ping"}`)
 	if task.Code != http.StatusCreated {
 		t.Fatalf("operator create task status=%d body=%s", task.Code, task.Body.String())
+	}
+	var createdTask struct {
+		Task domain.AgentTask `json:"task"`
+	}
+	if err := json.Unmarshal(task.Body.Bytes(), &createdTask); err != nil {
+		t.Fatal(err)
+	}
+	if createdTask.Task.ID == "" {
+		t.Fatal("operator-created Agent task has no ID")
 	}
 	if denied := request(http.MethodPost, "/api/v1/agents/agent-audit/tasks", "viewer-audit-secret", `{"kind":"agent.ping"}`); denied.Code != http.StatusForbidden {
 		t.Fatalf("viewer create task status=%d, want %d", denied.Code, http.StatusForbidden)
@@ -359,7 +368,7 @@ func TestAuditLogsCaptureAdminAndOperatorActionsWithoutSecrets(t *testing.T) {
 		return false
 	}
 	for _, expected := range []struct{ actor, action, resource, result string }{
-		{"operator:Operations", "agent.task.create", "agent-audit/agent.ping", "queued"},
+		{"operator:Operations", "agent.task.create", createdTask.Task.ID, "queued"},
 		{"viewer:Read only", "access.denied", "/api/v1/agents/agent-audit/tasks", "viewer_read_only"},
 		{"operator:Operations", "access.denied", "/api/v1/managed-certificates/cert-audit/download", "bootstrap_admin_required"},
 		{"operator:Operations", "access.denied", "/api/v1/audit-logs", "bootstrap_admin_required"},
