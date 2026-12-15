@@ -242,7 +242,7 @@ END;
 		return err
 	}
 	if _, err := db.Exec(`
-CREATE TRIGGER IF NOT EXISTS audit_logs_immutable_insert
+CREATE TRIGGER IF NOT EXISTS audit_logs_prevent_replace
 BEFORE INSERT ON audit_logs
 WHEN EXISTS (SELECT 1 FROM audit_logs WHERE id=NEW.id)
 BEGIN
