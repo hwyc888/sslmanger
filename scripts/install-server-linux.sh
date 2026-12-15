@@ -42,8 +42,22 @@ fi
 if ! getent group sslguard-server >/dev/null 2>&1; then
   groupadd --system sslguard-server
 fi
+NOLOGIN=$(command -v nologin 2>/dev/null || true)
+if [ -z "$NOLOGIN" ]; then
+  for candidate in /usr/sbin/nologin /sbin/nologin; do
+    if [ -x "$candidate" ]; then
+      NOLOGIN="$candidate"
+      break
+    fi
+  done
+fi
+if [ -z "$NOLOGIN" ] || [ ! -x "$NOLOGIN" ]; then
+  echo "A nologin shell is required for the restricted sslguard-server account." >&2
+  exit 1
+fi
+
 if ! id sslguard-server >/dev/null 2>&1; then
-  useradd --system --home "$DATA_DIR" --shell /usr/sbin/nologin --gid sslguard-server sslguard-server
+  useradd --system --home "$DATA_DIR" --shell "$NOLOGIN" --gid sslguard-server sslguard-server
 else
   usermod --gid sslguard-server sslguard-server
 fi
