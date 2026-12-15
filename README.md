@@ -158,6 +158,8 @@ The installer prompts for the control-center HTTPS URL, one-time enrollment toke
 
 The Agent runs as the unprivileged `sslguard` user. When `sudo` and `visudo` are available, the installer validates a restricted sudoers allowlist for only the fixed Nginx configuration-test and reload commands. See [Nginx deployment](docs/NGINX_DEPLOYMENT.md) for deployment paths and rollback behavior.
 
+For vendor-specific real-host acceptance (openEuler, 银河麒麟, 统信 UOS, Anolis, Alibaba Cloud Linux, TencentOS and LoongArch), run `sh ./check-linux-compatibility.sh . ./compatibility-report.txt` before installation and follow the [Domestic Linux acceptance runbook](docs/DOMESTIC_LINUX_ACCEPTANCE.md). Cross-builds are not vendor certification.
+
 ## Data protection and backups
 
 - `vault.key` encrypts ACME account keys, managed certificate private keys and DNS credentials. `task-signing.key` protects Agent task authenticity. **Back up both keys together with `sslguard.db` and the data directory.** Losing the Vault key makes encrypted secrets unrecoverable; losing the task-signing key prevents existing Agents from verifying queued task signatures.
