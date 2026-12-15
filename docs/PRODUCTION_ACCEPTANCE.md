@@ -87,7 +87,7 @@ Pebble CI verifies RFC 8555 account registration, HTTP-01 validation, issuance, 
 
 Record provider response codes and event IDs, but redact authorization headers and credentials.
 
-CI also verifies that SMTP passwords and Webhook tokens are encrypted at rest and omitted from public settings, that SMTP sends no credentials or message before STARTTLS, and that Webhook redirects cannot downgrade from HTTPS to HTTP. These are local transport/security regression tests, not proof of delivery through a real mail provider or production receiver.
+CI also verifies that SMTP passwords and Webhook tokens are encrypted at rest and omitted from public settings, delivery errors redact configured credentials, SMTP sends no credentials or message before STARTTLS, and Webhook redirects cannot downgrade from HTTPS to HTTP. Notification outbox tests verify duplicate-event suppression, a stable idempotency key across retries, and the retry-delay schedule. These are local transport/security regression tests, not proof of delivery through a real mail provider or production receiver.
 
 
 ## 4. Linux Nginx deployment acceptance

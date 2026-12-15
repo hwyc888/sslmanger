@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -155,10 +156,7 @@ func TestWebhookRejectsHTTPSDowngradeRedirect(t *testing.T) {
 	}))
 	defer redirector.Close()
 
-	service := New(nil, nil)
-	client := redirector.Client()
-	client.CheckRedirect = service.client.CheckRedirect
-	service.client = client
+	service := NewWithHTTPClient(nil, nil, redirector.Client())
 
 	err := service.sendWebhook(context.Background(), storedConfig{
 		WebhookURL: redirector.URL,
@@ -236,5 +234,23 @@ func TestSMTPRefusesPlaintextWhenSTARTTLSIsUnavailable(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("local SMTP test server did not finish")
+	}
+}
+
+func TestRedactDeliveryErrorRemovesConfiguredSecrets(t *testing.T) {
+	err := redactDeliveryError(
+		errors.New("SMTP rejected username=mail-user password=smtp-secret webhook=webhook-secret"),
+		"mail-user", "smtp-secret", "webhook-secret",
+	)
+	if err == nil {
+		t.Fatal("expected a sanitized delivery error")
+	}
+	for _, secret := range []string{"mail-user", "smtp-secret", "webhook-secret"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Fatalf("notification delivery error leaked %q: %s", secret, err)
+		}
+	}
+	if !strings.Contains(err.Error(), "[REDACTED]") {
+		t.Fatalf("sanitized error should retain a redaction marker: %s", err)
 	}
 }
