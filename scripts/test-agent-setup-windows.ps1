@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $serviceName = 'SSLGuardAgent'
 $runId = if ($env:GITHUB_RUN_ID) { $env:GITHUB_RUN_ID } else { [Guid]::NewGuid().ToString('N') }
-$testRoot = Join-Path $env:TEMP ("SSLGuard-Agent-Installer-CI-" + $runId)
+$testRoot = Join-Path $env:ProgramData ("SSLGuard-Agent-Installer-CI-" + $runId)
 $programFilesRoot = Join-Path $testRoot 'ProgramFiles'
 $programDataRoot = Join-Path $testRoot 'ProgramData'
 $installDir = Join-Path $programFilesRoot 'SSLGuard'
@@ -115,6 +115,19 @@ try {
   } | ConvertTo-Json -Compress
   [System.IO.File]::WriteAllText($configPath, $config, $utf8)
   [System.IO.File]::WriteAllText((Join-Path $dataDir 'preserve.marker'), 'preserve-agent-identity', $utf8)
+
+  # Validate the test identity/configuration before asking SCM to run it.
+  $preflightStdout = Join-Path $testRoot 'agent-preflight.stdout.log'
+  $preflightStderr = Join-Path $testRoot 'agent-preflight.stderr.log'
+  $preflightArgs = 'run --config "' + $configPath + '"'
+  $preflight = Start-Process -FilePath $AgentBinaryPath -ArgumentList $preflightArgs -PassThru -NoNewWindow -RedirectStandardOutput $preflightStdout -RedirectStandardError $preflightStderr
+  Start-Sleep -Seconds 3
+  if ($preflight.HasExited) {
+    if (Test-Path $preflightStdout) { Get-Content $preflightStdout }
+    if (Test-Path $preflightStderr) { Get-Content $preflightStderr }
+    throw "Agent configuration preflight exited with code $($preflight.ExitCode)."
+  }
+  Stop-Process -Id $preflight.Id -Force
 
   Invoke-NativeSetup
   Wait-ServiceState 'Running'
