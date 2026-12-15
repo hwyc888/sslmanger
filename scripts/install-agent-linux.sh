@@ -225,7 +225,7 @@ if [ "$SKIP_ENROLL" -eq 0 ] && [ ! -f "$DATA_DIR/agent.json" ]; then
   IFS= read -r SERVER_CA
   [ -n "$SERVER_CA" ] || SERVER_CA="$DEFAULT_CA"
 
-    ENROLL_TOKEN_FILE=$(mktemp "$DATA_DIR/.enrollment-token.XXXXXX")
+  ENROLL_TOKEN_FILE=$(mktemp "$DATA_DIR/.enrollment-token.XXXXXX")
   printf '%s' "$ENROLL_TOKEN" > "$ENROLL_TOKEN_FILE"
   chown sslguard:sslguard "$ENROLL_TOKEN_FILE"
   chmod 0400 "$ENROLL_TOKEN_FILE"
