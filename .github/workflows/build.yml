@@ -595,12 +595,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - distro: openEuler 24.03 LTS SP3 (official container)
+          - distro: openEuler 24.03 LTS SP3 (official minimal container)
             image: openeuler/openeuler:24.03-lts-sp3@sha256:03b3f365bbba13e9f90c70b08bd9aa0002bc69db858c2808cfab8a55d6e184e3
+            mode: binary-only
           - distro: Kylin Server V10 SP3 (community container)
             image: opstool/kylin:v10sp3-x86_64@sha256:d36025ef0a08afb808ebc60bfd1ccd657fabe962fd33a0204025722af536f222
+            mode: installer
           - distro: UnionTech UOS Server V20 1070 (community container)
             image: macrosan/uos:v20-1070@sha256:8037b012a311412e5bd4d79a37bf27367f8b2868a82a3cd449cbbf398024a5e6
+            mode: installer
     name: Linux distro smoke - ${{ matrix.distro }}
     steps:
       - name: Checkout
@@ -617,6 +620,7 @@ jobs:
       - name: Run installer compatibility smoke in ${{ matrix.distro }}
         env:
           IMAGE: ${{ matrix.image }}
+          MODE: ${{ matrix.mode }}
         run: |
           chmod 0755 dist/linux-amd64/sslguard-agent dist/linux-amd64/sslguard-agent-updater dist/linux-amd64/sslguard-server dist/linux-amd64/sslguard-backup
           docker pull --platform linux/amd64 "$IMAGE"
@@ -625,6 +629,9 @@ jobs:
             --volume "$GITHUB_WORKSPACE/dist/linux-amd64:/package:ro" \
             "$IMAGE" /bin/sh -c '
               set -eu
+              if [ "$MODE" = "binary-only" ]; then
+                exec /bin/sh /workspace/scripts/test-linux-distro-container.sh --binary-only /package
+              fi
               if ! command -v groupadd >/dev/null 2>&1 ||
                  ! command -v useradd >/dev/null 2>&1 ||
                  ! command -v usermod >/dev/null 2>&1 ||
