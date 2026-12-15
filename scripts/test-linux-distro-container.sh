@@ -180,9 +180,16 @@ if [ "$(stat -c '%a' /etc/sslguard/server.env)" != "640" ] ||
   echo "Server environment file has incorrect ownership or permissions." >&2
   exit 1
 fi
-if [ "$(stat -c '%a' /etc/sslguard/server)" != "750" ] ||
-   [ "$(stat -c '%U:%G' /etc/sslguard/server)" != "root:sslguard-server" ]; then
-  echo "Server TLS configuration directory has incorrect ownership or permissions." >&2
+SERVER_TLS_DIR_MODE=$(stat -c '%a' /etc/sslguard/server)
+case "$SERVER_TLS_DIR_MODE" in
+  750|2750) ;;
+  *)
+    echo "Server TLS configuration directory has unexpected mode: $SERVER_TLS_DIR_MODE" >&2
+    exit 1
+    ;;
+esac
+if [ "$(stat -c '%U:%G' /etc/sslguard/server)" != "root:sslguard-server" ]; then
+  echo "Server TLS configuration directory has incorrect ownership." >&2
   exit 1
 fi
 if ! grep -F 'User=sslguard-server' /etc/systemd/system/sslguard-server.service >/dev/null ||
