@@ -245,7 +245,6 @@ func TestIISDeploymentTaskRequiresWindowsAgentAndUsesLeasedCertificateDelivery(t
 	requireAuditEvent(t, store, "agent:agent-windows", "certificate.private_key.deliver", created.Task.ID, "success")
 }
 
-
 func requireAuditEvent(t *testing.T, store *storage.Store, actor, action, resource, result string) {
 	t.Helper()
 	items, err := store.ListAuditLogs(200)
