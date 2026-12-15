@@ -12,8 +12,8 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/go-acme/lego/v5/challenge"
 	awsroute53 "github.com/aws/aws-sdk-go-v2/service/route53"
+	"github.com/go-acme/lego/v5/challenge"
 	legoroute53 "github.com/go-acme/lego/v5/providers/dns/route53"
 )
 
@@ -168,6 +168,9 @@ func newRoute53ContractServer(t *testing.T, failure string) (*httptest.Server, *
 	var recordValue string
 	actions := make([]string, 0, 2)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if !strings.HasPrefix(request.Header.Get("Authorization"), "AWS4-HMAC-SHA256 ") {
+			t.Errorf("Route 53 request was not SigV4 signed")
+		}
 		if request.URL.Path != "/2013-04-01/hostedzone/ZTEST123/rrset" {
 			t.Errorf("unexpected Route 53 API path %s", request.URL.Path)
 			http.NotFound(w, request)
