@@ -3,7 +3,6 @@ package acme
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-acme/lego/v5/challenge"
 	"github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common"
 )
 
@@ -201,5 +201,3 @@ func TestDNSAPIEndpointTransportRewritesOnlyTheDestination(t *testing.T) {
 		t.Fatalf("rewritten response status=%d, want %d", response.StatusCode, http.StatusNoContent)
 	}
 }
-
-var _ = net.IPv4len
