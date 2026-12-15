@@ -122,6 +122,7 @@ jobs:
           cp scripts/uninstall-server-linux.sh dist/linux-amd64/
           cp docs/NGINX_DEPLOYMENT.md dist/linux-amd64/
           cp docs/SERVER_INSTALLATION.md dist/linux-amd64/
+          cp docs/LINUX_AGENT_INSTALLATION.md dist/linux-amd64/
 
       - name: Build Linux ARM64
         run: |
