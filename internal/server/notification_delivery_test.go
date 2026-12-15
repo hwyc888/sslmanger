@@ -41,6 +41,10 @@ func TestNotificationOutboxDeduplicatesAndRetriesDelivery(t *testing.T) {
 		LastIssuedAt: now,
 		CreatedAt: now,
 		UpdatedAt: now,
+		CertificatePEM: []byte("test-certificate-pem"),
+		IssuerPEM: []byte("test-issuer-pem"),
+		PrivateKeyEncrypted: []byte("test-private-key-ciphertext"),
+		DNSCredentialEncrypted: []byte("test-dns-ciphertext"),
 	}
 	if err := store.SaveManagedCertificate(cert); err != nil {
 		t.Fatal(err)
