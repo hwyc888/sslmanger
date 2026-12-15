@@ -79,13 +79,13 @@ const pageMeta: Record<DashboardPage, { eyebrow: string; title: string }> = {
   servers: { eyebrow: 'DOMAINS & SITES', title: '域名与站点' },
   certificates: { eyebrow: 'CERTIFICATE ASSETS', title: '证书资产' },
   renewal: { eyebrow: 'AUTOMATED RENEWAL', title: '自动续期' },
-  notifications: { eyebrow: 'NOTIFICATION SETTINGS', title: '告警通知' },
+  notifications: { eyebrow: 'ALERT SETTINGS', title: '告警设置' },
   'notification-events': { eyebrow: 'NOTIFICATION HISTORY', title: '通知记录' },
   approvals: { eyebrow: 'APPROVAL WORKFLOW', title: '操作审批' },
   agents: { eyebrow: 'SERVER NODES', title: '服务器节点' },
   deployments: { eyebrow: 'DEPLOYMENT TASKS', title: '部署任务' },
-  access: { eyebrow: 'ACCESS CONTROL', title: '访问权限' },
-  audit: { eyebrow: 'AUDIT LOG', title: '审计记录' },
+  access: { eyebrow: 'USER & ACCESS CONTROL', title: '用户与权限' },
+  audit: { eyebrow: 'AUDIT LOG', title: '审计日志' },
   providers: { eyebrow: 'CA & DNS PROVIDERS', title: 'CA / DNS 服务商' },
 }
 
@@ -1211,8 +1211,8 @@ export default function App() {
 <section data-page="certificates" className="panel acme-panel"><div className="panel-head"><div><p className="eyebrow">ACME ISSUANCE</p><h2>申请 / 托管新证书</h2></div><span className="muted">Let's Encrypt · ZeroSSL · 其他 ACME CA</span></div><form onSubmit={issueCertificate} className="acme-form">
         <label>证书域名<input value={acmeDomains} onChange={e => setAcmeDomains(e.target.value)} placeholder="example.com, www.example.com, *.example.com" required/></label>
         <label>联系邮箱<input type="email" value={acmeEmail} onChange={e => setAcmeEmail(e.target.value)} placeholder="admin@example.com" required/></label>
-        <label>证书颁发机构<select value={acmeCA} onChange={e => selectACMEProvider(e.target.value)}><optgroup label="内置 ACME 服务商">{acmeProviders.map(provider => <option key={provider.code} value={provider.code}>{provider.name}（{provider.product}）</option>)}</optgroup>{customProviders.length > 0 && <optgroup label="自定义服务商">{customProviders.map(provider => <option key={provider.id} value={'custom:' + provider.id}>{provider.name}{provider.eabRequired ? '（需要 EAB）' : ''}</option>)}</optgroup>}</select><small>没有列出的 CA？请到左侧「服务商配置」添加它的 ACME Directory URL。</small></label>
-        {acmeCA.startsWith('custom:') && <label className="wide-field">自定义 ACME Directory URL<input value={acmeDirectoryURL} readOnly/><small>该地址来自已保存的自定义服务商。更新地址请到「服务商配置」编辑并重新测试。</small></label>}
+        <label>证书颁发机构<select value={acmeCA} onChange={e => selectACMEProvider(e.target.value)}><optgroup label="内置 ACME 服务商">{acmeProviders.map(provider => <option key={provider.code} value={provider.code}>{provider.name}（{provider.product}）</option>)}</optgroup>{customProviders.length > 0 && <optgroup label="自定义服务商">{customProviders.map(provider => <option key={provider.id} value={'custom:' + provider.id}>{provider.name}{provider.eabRequired ? '（需要 EAB）' : ''}</option>)}</optgroup>}</select><small>没有列出的 CA？请到「证书中心 → CA / DNS 服务商」添加它的 ACME Directory URL。</small></label>
+        {acmeCA.startsWith('custom:') && <label className="wide-field">自定义 ACME Directory URL<input value={acmeDirectoryURL} readOnly/><small>该地址来自已保存的自定义服务商。更新地址请到「证书中心 → CA / DNS 服务商」编辑并重新测试。</small></label>}
         <label>域名验证方式<select value={acmeChallenge} onChange={e => setAcmeChallenge(e.target.value)}><option value="http-01">HTTP-01（需要公网 80 端口）</option><option value="dns-01">DNS-01（自动创建并清理 TXT 记录）</option></select></label>
         {acmeChallenge === 'dns-01' && <>
           <label>DNS 服务商<select value={dnsProvider} onChange={e => { setDNSProvider(e.target.value); setDNSCredentials({}); setDNSTestResult(null) }}><option value="cloudflare">Cloudflare</option><option value="alidns">阿里云 DNS（AliDNS）</option><option value="tencentcloud">腾讯云 DNSPod</option><option value="route53">AWS Route 53</option><option value="digitalocean">DigitalOcean DNS</option></select></label>
