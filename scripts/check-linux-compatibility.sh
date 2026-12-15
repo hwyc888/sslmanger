@@ -3,7 +3,7 @@ set -eu
 
 PACKAGE_DIR="${1:-.}"
 PACKAGE_DIR=$(CDPATH= cd -- "$PACKAGE_DIR" && pwd)
-REPORT_FILE="${2:-$PACKAGE_DIR/sslguard-linux-compatibility-report.txt}"
+REPORT_FILE="${2:-./sslguard-linux-compatibility-report.txt}"
 OS_ID="unknown"
 OS_VERSION_ID="unknown"
 OS_PRETTY_NAME="Linux"
