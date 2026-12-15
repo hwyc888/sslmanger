@@ -29,7 +29,7 @@ Implemented:
 - SMTP STARTTLS and HTTPS Webhook notification channels; notification credentials are encrypted by the local Vault, events are deduplicated and failed deliveries are retried.
 - Managed certificate metadata, manual renewal endpoint, and authenticated ZIP download containing `fullchain.pem` and `privkey.pem`.
 - Read-only server configuration preflight (`--check-config`) validates listener host/port and HTTP-01 port, generated-certificate server-name syntax, data-directory type, and custom TLS certificate/key match and validity; Linux systemd and the Windows Server installer run it automatically before service start/replacement.
-- Hosted CI acceptance: Go tests, `go vet`, UI production build, Windows AMD64 and Linux AMD64/ARM64/LoongArch64 cross-builds, Linux systemd and Windows SCM lifecycle, Linux Agent systemd rollback and Windows Agent SCM/Watchdog rollback, real Nginx/IIS deployment and rollback, Pebble ACME issuance/renewal with mandatory-EAB coverage, DNS API contract tests for Cloudflare/DigitalOcean/Route 53/Tencent DNSPod, and notification transport/outbox security tests. AliDNS currently has constructor-level CI coverage only. Linux distribution compatibility beyond the Ubuntu CI host still requires representative vendor-system acceptance.
+- Hosted CI acceptance: Go tests, `go vet`, UI production build, Windows AMD64 and Linux AMD64/ARM64/LoongArch64 cross-builds, Linux systemd and Windows SCM lifecycle, Linux Agent systemd rollback and Windows Agent SCM/Watchdog rollback, real Nginx/IIS deployment and rollback, openEuler/Kylin/UOS container user-space installer smoke for both Server and Agent, Pebble ACME issuance/renewal with mandatory-EAB coverage, DNS API contract tests for Cloudflare/DigitalOcean/Route 53/Tencent DNSPod, and notification transport/outbox security tests. AliDNS currently has constructor-level CI coverage only. Container smoke does not replace vendor hardware/systemd acceptance; exact distribution releases and CPU variants still require representative host testing.
 
 Not yet implemented or not yet production-verified:
 
@@ -155,6 +155,7 @@ sudo ./install-agent-linux.sh
 ~~~
 
 The installer prompts for the control-center HTTPS URL, one-time enrollment token, Agent name and optional server CA certificate. It enrolls the Agent, installs the systemd service, enables automatic startup and starts it. No manual enrollment or systemctl commands are required. Supported distribution compatibility and architecture notes are in [Linux Agent installation](docs/LINUX_AGENT_INSTALLATION.md).
+For the current openEuler/Kylin/UOS container smoke results and the real-host acceptance checklist, see [Linux distribution acceptance](docs/LINUX_DISTRO_ACCEPTANCE.md).
 
 The Agent runs as the unprivileged `sslguard` user. When `sudo` and `visudo` are available, the installer validates a restricted sudoers allowlist for only the fixed Nginx configuration-test and reload commands. See [Nginx deployment](docs/NGINX_DEPLOYMENT.md) for deployment paths and rollback behavior.
 
