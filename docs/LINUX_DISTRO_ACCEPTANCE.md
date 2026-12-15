@@ -14,11 +14,11 @@ The `linux-distro-container-smoke` workflow job runs both the AMD64 Agent and Se
 
 | Distribution image | Image source | What this proves |
 |---|---|---|
-| openEuler 24.03 LTS SP3 | Official openEuler image | openEuler user-space installer compatibility |
+| openEuler 24.03 LTS SP3 | Official openEuler minimal image | Server/Agent/Updater binary runtime only; image omits account-management utilities, so installer execution is not claimed |
 | Kylin Server V10 SP3 | Community-maintained container image | Kylin V10 SP3 user-space smoke only |
 | UnionTech UOS Server V20 1070 | Community-maintained container image | UOS V20 1070 user-space smoke only |
 
-The container test verifies:
+For Kylin and UOS, the installer container test verifies:
 
 - Agent, updater and Server binaries execute on the image architecture.
 - Required account-management and filesystem tools are available.
