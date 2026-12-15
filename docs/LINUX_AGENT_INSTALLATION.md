@@ -33,7 +33,7 @@ Non-systemd-only systems (for example, OpenRC-only or SysVinit-only installation
 
 ## Distribution acceptance status
 
-The openEuler, Kylin Server and UnionTech UOS container jobs exercise both Agent and Server installer compatibility against their Linux user spaces. They use a test-only `systemctl` stub and do not boot a real systemd manager. They are not vendor or hardware certification.
+The openEuler official minimal container job checks Server/Agent/Updater binary runtime only because it omits account-management tools. Kylin Server and UnionTech UOS container jobs exercise both Agent and Server installer compatibility with a test-only `systemctl` stub. None of these containers boots a real systemd manager, so they are not vendor or hardware certification.
 
 Before production rollout, complete the real-host service, reboot, heartbeat, Nginx deployment/rollback and upgrade checks in [Linux distribution acceptance](LINUX_DISTRO_ACCEPTANCE.md). Use the read-only `scripts/collect-linux-distro-acceptance.sh` report to record the exact OS release, CPU architecture, kernel/systemd versions and file permissions without exposing private key contents.
 
