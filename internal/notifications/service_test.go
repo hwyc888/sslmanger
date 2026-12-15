@@ -3,8 +3,8 @@ package notifications
 import (
 	"bufio"
 	"context"
-	"errors"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -239,7 +239,6 @@ func TestSMTPRefusesPlaintextWhenSTARTTLSIsUnavailable(t *testing.T) {
 		t.Fatal("local SMTP test server did not finish")
 	}
 }
-
 
 func TestRedactDeliveryErrorRemovesConfiguredSecrets(t *testing.T) {
 	err := redactDeliveryError(
