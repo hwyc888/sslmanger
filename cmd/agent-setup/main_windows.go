@@ -526,26 +526,36 @@ func protectDataDirectory(dataDir string) error {
 			icacls = candidate
 		}
 	}
-	return filepath.Walk(dataDir, func(path string, info os.FileInfo, walkErr error) error {
-		if walkErr != nil {
-			return fmt.Errorf("inspect Agent identity path %s: %w", path, walkErr)
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return nil
-		}
-		args := []string{path, "/inheritance:r", "/grant:r"}
-		if info.IsDir() {
-			args = append(args, "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F")
-		} else {
-			args = append(args, "*S-1-5-18:F", "*S-1-5-32-544:F")
-		}
-		output, err := exec.Command(icacls, args...).CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("protect Agent identity ACL for %s: %w: %s",
-				path, err, strings.TrimSpace(string(output)))
-		}
+
+	// Lock down the root and make its permissions inheritable by all children.
+	rootArgs := []string{
+		dataDir, "/inheritance:r", "/grant:r",
+		"*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F",
+	}
+	output, err := exec.Command(icacls, rootArgs...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("protect Agent identity directory ACL for %s: %w: %s",
+			dataDir, err, strings.TrimSpace(string(output)))
+	}
+
+	// Existing files may have protected ACLs from an earlier installer. Reset
+	// only the children so they inherit the restricted SYSTEM/Admin ACL above.
+	entries, err := os.ReadDir(dataDir)
+	if err != nil {
+		return fmt.Errorf("inspect Agent identity directory %s: %w", dataDir, err)
+	}
+	if len(entries) == 0 {
 		return nil
-	})
+	}
+	childArgs := []string{
+		filepath.Join(dataDir, "*"), "/reset", "/T", "/C",
+	}
+	output, err = exec.Command(icacls, childArgs...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("reset Agent identity child ACLs under %s: %w: %s",
+			dataDir, err, strings.TrimSpace(string(output)))
+	}
+	return nil
 }
 
 func copyFileAtomic(source, destination string) error {
