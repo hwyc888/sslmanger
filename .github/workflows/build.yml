@@ -611,9 +611,6 @@ jobs:
           name: sslguard-linux-amd64
           path: dist/linux-amd64
 
-      - name: Restore executable permissions on downloaded Linux binaries
-        run: chmod 0755 dist/linux-amd64/sslguard-agent dist/linux-amd64/sslguard-agent-updater dist/linux-amd64/sslguard-server dist/linux-amd64/sslguard-backup
-
       - name: Run installer compatibility smoke in ${{ matrix.distro }}
         env:
           IMAGE: ${{ matrix.image }}
