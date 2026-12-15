@@ -27,17 +27,6 @@ if [ ! -r /etc/os-release ]; then
   exit 1
 fi
 
-for required in groupadd useradd usermod getent install chown chmod ln mktemp id stat grep sha256sum; do
-  if ! command -v "$required" >/dev/null 2>&1; then
-    echo "The base image is missing required system command: $required" >&2
-    exit 1
-  fi
-done
-if ! command -v runuser >/dev/null 2>&1 && ! command -v su >/dev/null 2>&1; then
-  echo "The base image must provide runuser or su." >&2
-  exit 1
-fi
-
 for file in sslguard-agent sslguard-agent-updater install-agent-linux.sh sslguard-agent.service sslguard-server install-server-linux.sh sslguard-server.service sslguard-server.env.example; do
   if [ ! -s "$PACKAGE_DIR/$file" ]; then
     echo "Linux AMD64 package is missing $file." >&2
@@ -60,6 +49,17 @@ if [ "$MODE" = "binary-only" ]; then
   echo "PASS: openEuler Server, Agent and updater binaries execute in the official minimal container."
   echo "NOTE: this minimal image omits account-management tools; full installer/systemd acceptance requires a complete openEuler host."
   exit 0
+fi
+
+for required in groupadd useradd usermod getent install chown chmod ln mktemp id stat grep sha256sum; do
+  if ! command -v "$required" >/dev/null 2>&1; then
+    echo "The base image is missing required system command: $required" >&2
+    exit 1
+  fi
+done
+if ! command -v runuser >/dev/null 2>&1 && ! command -v su >/dev/null 2>&1; then
+  echo "The base image must provide runuser or su." >&2
+  exit 1
 fi
 
 cat > "$STUB_DIR/systemctl" <<'EOF'
