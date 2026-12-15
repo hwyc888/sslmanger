@@ -30,19 +30,23 @@ const (
 var setupVersion = "0.7.0"
 
 func main() {
-	if len(os.Args) == 2 {
-		switch os.Args[1] {
-		case "--version":
-			fmt.Printf("SSLGuard Agent Setup %s\n", setupVersion)
-			return
-		case "--check-package":
-			if _, err := validatePackage(); err != nil {
-				fmt.Fprintln(os.Stderr, err)
-				os.Exit(1)
-			}
-			fmt.Println("SSLGuard Agent installation package is valid.")
-			return
+	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		fmt.Printf("SSLGuard Agent Setup %s\n", setupVersion)
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--check-package" {
+		if _, err := validatePackage(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
 		}
+		fmt.Println("SSLGuard Agent installation package is valid.")
+		return
+	}
+	uninstallMode := len(os.Args) >= 2 && os.Args[1] == "--uninstall"
+	purgeData := len(os.Args) == 3 && os.Args[2] == "--purge-data"
+	if uninstallMode && len(os.Args) > 3 || uninstallMode && len(os.Args) == 3 && !purgeData || !uninstallMode && len(os.Args) != 1 {
+		fmt.Fprintln(os.Stderr, "Usage: SSLGuard-Agent-Setup.exe [--version | --check-package | --uninstall [--purge-data]]")
+		os.Exit(2)
 	}
 
 	reader := bufio.NewReader(os.Stdin)
@@ -53,10 +57,24 @@ func main() {
 		os.Exit(1)
 	}
 	if !elevated {
-		if err := relaunchElevated(); err != nil {
+		if err := relaunchElevated(os.Args[1:]); err != nil {
 			fmt.Fprintf(os.Stderr, "安装需要管理员权限，且无法启动 UAC 提权：%v\n", err)
 			pause(reader)
 			os.Exit(1)
+		}
+		return
+	}
+
+	if uninstallMode {
+		if err := uninstall(purgeData); err != nil {
+			fmt.Fprintf(os.Stderr, "卸载未完成：%v\n", err)
+			pause(reader)
+			os.Exit(1)
+		}
+		if purgeData {
+			fmt.Println("SSLGuard Agent 已卸载，程序和身份数据均已删除。")
+		} else {
+			fmt.Println("SSLGuard Agent 已卸载；身份和配置数据已保留，可供重新安装。")
 		}
 		return
 	}
@@ -82,6 +100,72 @@ func main() {
 	fmt.Println("首次连接通常会在一分钟内显示；服务运行不等于中心服务器已连通。")
 	fmt.Println("================================================")
 	pause(reader)
+}
+
+func uninstall(purgeData bool) error {
+	programFiles := os.Getenv("ProgramFiles")
+	programData := os.Getenv("ProgramData")
+	if programFiles == "" || programData == "" {
+		return errors.New("Windows 未提供 ProgramFiles 或 ProgramData 系统目录")
+	}
+	installDir := filepath.Join(programFiles, "SSLGuard")
+	dataDir := filepath.Join(programData, "SSLGuard", "Agent")
+
+	manager, err := mgr.Connect()
+	if err != nil {
+		return fmt.Errorf("连接 Windows Service Control Manager：%w", err)
+	}
+	service, err := manager.OpenService(serviceName)
+	if err != nil && !errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		manager.Disconnect()
+		return fmt.Errorf("打开现有 Agent 服务：%w", err)
+	}
+	if service != nil {
+		status, statusErr := settledServiceStatus(service, 30*time.Second)
+		if statusErr != nil {
+			service.Close()
+			manager.Disconnect()
+			return statusErr
+		}
+		if status.State != svc.Stopped {
+			fmt.Println("正在停止 SSLGuard Agent 服务……")
+			if _, err := service.Control(svc.Stop); err != nil {
+				service.Close()
+				manager.Disconnect()
+				return fmt.Errorf("停止 Agent 服务：%w", err)
+			}
+			if err := waitForServiceState(service, svc.Stopped, 30*time.Second); err != nil {
+				service.Close()
+				manager.Disconnect()
+				return err
+			}
+		}
+		if err := service.Delete(); err != nil {
+			service.Close()
+			manager.Disconnect()
+			return fmt.Errorf("删除 Agent Windows 服务：%w", err)
+		}
+		if err := service.Close(); err != nil {
+			manager.Disconnect()
+			return fmt.Errorf("关闭 Agent 服务句柄：%w", err)
+		}
+	}
+	if err := manager.Disconnect(); err != nil {
+		return fmt.Errorf("关闭 Windows Service Control Manager 连接：%w", err)
+	}
+
+	if err := os.RemoveAll(installDir); err != nil {
+		return fmt.Errorf("删除 Agent 程序目录：%w", err)
+	}
+	if purgeData {
+		if err := os.RemoveAll(dataDir); err != nil {
+			return fmt.Errorf("删除 Agent 身份和配置目录：%w", err)
+		}
+	} else if regularFileExists(filepath.Join(dataDir, "agent.json")) {
+		fmt.Printf("Agent 身份和配置已保留：%s\n", dataDir)
+	}
+	fmt.Println("LocalMachine 证书存储未被修改，以免删除其他服务共用的证书。")
+	return nil
 }
 
 func install(reader *bufio.Reader) error {
@@ -515,7 +599,7 @@ func isAdministrator() (bool, error) {
 	return windows.GetCurrentProcessToken().IsMember(adminSID)
 }
 
-func relaunchElevated() error {
+func relaunchElevated(args []string) error {
 	executable, err := os.Executable()
 	if err != nil {
 		return err
@@ -533,7 +617,21 @@ func relaunchElevated() error {
 	if err != nil {
 		return err
 	}
-	return windows.ShellExecute(0, verb, file, nil, directory, 1)
+	parameters := ""
+	for i, arg := range args {
+		if i > 0 {
+			parameters += " "
+		}
+		parameters += syscall.EscapeArg(arg)
+	}
+	var parameterPtr *uint16
+	if parameters != "" {
+		parameterPtr, err = windows.UTF16PtrFromString(parameters)
+		if err != nil {
+			return err
+		}
+	}
+	return windows.ShellExecute(0, verb, file, parameterPtr, directory, 1)
 }
 
 func pause(reader *bufio.Reader) {
