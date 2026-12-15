@@ -444,6 +444,7 @@ jobs:
           go build -trimpath -o dist/windows-agent-updater-smoke/sslguard-agent.exe ./cmd/agent
           go build -trimpath -ldflags "-X main.version=0.6.0 -X github.com/hwyc888/sslmanger/internal/agent.Version=0.6.0" -o dist/windows-agent-updater-smoke/sslguard-agent-previous.exe ./cmd/agent
           go build -trimpath -o dist/windows-agent-updater-smoke/sslguard-agent-updater.exe ./cmd/agent-updater
+          go test ./internal/agent
           go test ./internal/agentupdate
           go test ./cmd/agent-setup
           go test -tags installer_acceptance ./cmd/agent-setup
