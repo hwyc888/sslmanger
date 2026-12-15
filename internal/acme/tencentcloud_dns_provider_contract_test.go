@@ -104,6 +104,10 @@ func newTencentCloudContractServer(t *testing.T, failure string) (*httptest.Serv
 			}
 			_, _ = w.Write([]byte(`{"Response":{"RecordId":67890,"RequestId":"request-test"}}`))
 		case "DescribeRecordList":
+			if failure == "create" {
+				_, _ = w.Write([]byte(`{"Response":{"RecordList":[],"RequestId":"request-test"}}`))
+				return
+			}
 			_, _ = w.Write([]byte(`{"Response":{"RecordList":[{"RecordId":67890,"Name":"_acme-challenge","Type":"TXT","Value":"test"}],"RequestId":"request-test"}}`))
 		case "DeleteRecord":
 			var record struct {
@@ -170,6 +174,12 @@ func TestTencentCloudDNSProviderSurfacesCreateAndDeletePermissionErrors(t *testi
 			}
 			if counts["CreateRecord"] != 1 {
 				t.Fatalf("expected one CreateRecord request, got %#v", counts)
+			}
+			if failure == "create" && counts["DeleteRecord"] != 0 {
+				t.Fatalf("create failure must not attempt deletion of a record that was never created: %#v", counts)
+			}
+			if failure == "delete" && counts["DeleteRecord"] != 1 {
+				t.Fatalf("delete failure should attempt one cleanup request: %#v", counts)
 			}
 		})
 	}
