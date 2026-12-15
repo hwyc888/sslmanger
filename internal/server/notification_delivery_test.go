@@ -53,8 +53,6 @@ func TestNotificationOutboxDeduplicatesAndRetriesDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := notifications.New(store, vault)
-
 	var calls int
 	var idempotencyKeys []string
 	webhook := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -78,9 +76,7 @@ func TestNotificationOutboxDeduplicatesAndRetriesDelivery(t *testing.T) {
 	}))
 	defer webhook.Close()
 
-	client := webhook.Client()
-	client.CheckRedirect = service.client.CheckRedirect
-	service.client = client
+	service := notifications.NewWithHTTPClient(store, vault, webhook.Client())
 	if _, err := service.SaveSettings(notifications.Update{
 		Enabled: true,
 		WebhookURL: webhook.URL,
