@@ -3,14 +3,14 @@
 This runbook separates three different levels of evidence. They must not be conflated:
 
 1. **Cross-compilation** proves the Go toolchain can produce a binary for a CPU architecture.
-2. **Container installer smoke** exercises the Linux Agent installer against a distribution's user space and filesystem, but uses a stub for `systemctl`; it does not boot systemd or prove kernel/service-manager behavior.
+2. **Container smoke** exercises Agent/Server installers against Kylin and UOS user spaces with a stub for `systemctl`, and separately checks Server/Agent/Updater binary execution in the official openEuler minimal image. It does not boot systemd or prove kernel/service-manager behavior.
 3. **Physical/VM host acceptance** runs the real installer on the target distribution, starts the real systemd service, and verifies heartbeat, certificate deployment, restart, upgrade and rollback.
 
 A distribution is not production-certified until level 3 passes for the exact OS release, CPU architecture and relevant hardware/kernel combination.
 
 ## CI container smoke matrix
 
-The `linux-distro-container-smoke` workflow job runs both the AMD64 Agent and Server installer packages against these container user spaces:
+The `linux-distro-container-smoke` workflow job runs Kylin and UOS AMD64 Agent/Server installer tests, plus a binary-only smoke in the official openEuler minimal image:
 
 | Distribution image | Image source | What this proves |
 |---|---|---|
