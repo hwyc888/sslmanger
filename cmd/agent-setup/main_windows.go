@@ -42,9 +42,13 @@ func main() {
 		fmt.Println("SSLGuard Agent installation package is valid.")
 		return
 	}
-	uninstallMode := len(os.Args) >= 2 && os.Args[1] == "--uninstall"
-	purgeData := len(os.Args) == 3 && os.Args[2] == "--purge-data"
-	if uninstallMode && len(os.Args) > 3 || uninstallMode && len(os.Args) == 3 && !purgeData || !uninstallMode && len(os.Args) != 1 {
+	uninstallerExecutable := strings.EqualFold(filepath.Base(os.Args[0]), "SSLGuard-Agent-Uninstall.exe")
+	uninstallMode := uninstallerExecutable || len(os.Args) >= 2 && os.Args[1] == "--uninstall"
+	purgeData := len(os.Args) == 2 && os.Args[1] == "--purge-data" && uninstallerExecutable ||
+		len(os.Args) == 3 && os.Args[1] == "--uninstall" && os.Args[2] == "--purge-data"
+	if uninstallMode && (len(os.Args) > 3 || len(os.Args) == 2 && !uninstallerExecutable && os.Args[1] != "--uninstall" ||
+		len(os.Args) == 3 && !(os.Args[1] == "--uninstall" && os.Args[2] == "--purge-data")) ||
+		!uninstallMode && len(os.Args) != 1 {
 		fmt.Fprintln(os.Stderr, "Usage: SSLGuard-Agent-Setup.exe [--version | --check-package | --uninstall [--purge-data]]")
 		os.Exit(2)
 	}
