@@ -257,10 +257,6 @@ func install(reader *bufio.Reader, programFilesOverride, programDataOverride str
 		}
 	}
 
-	if err := protectDataDirectory(dataDir); err != nil {
-		return err
-	}
-
 	restartExistingOnFailure := serviceExists && wasRunning
 	installComplete := false
 	defer func() {
@@ -270,6 +266,10 @@ func install(reader *bufio.Reader, programFilesOverride, programDataOverride str
 			}
 		}
 	}()
+
+	if err := protectDataDirectory(dataDir); err != nil {
+		return err
+	}
 
 	if !configExists {
 		fmt.Println("\n首次注册 Agent")
