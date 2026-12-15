@@ -58,6 +58,16 @@ jobs:
           sh -n scripts/install-agent-linux.sh scripts/uninstall-agent-linux.sh scripts/install-server-linux.sh scripts/uninstall-server-linux.sh scripts/test-server-systemd-linux.sh scripts/test-agent-updater-linux.sh scripts/test-nginx-sudoers-linux.sh
           pwsh -NoProfile -Command '$files = @("scripts/install-agent-windows.ps1", "scripts/uninstall-agent-windows.ps1", "scripts/install-server-windows.ps1", "scripts/uninstall-server-windows.ps1", "scripts/test-server-service-windows.ps1", "scripts/test-agent-updater-windows.ps1"); foreach ($file in $files) { $tokens = $null; $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$tokens, [ref]$errors) | Out-Null; if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 } }'
 
+      - name: Validate immutable CI container references
+        shell: bash
+        run: |
+          if grep -Eq 'ghcr\.io/letsencrypt/pebble(-challtestsrv)?:latest' .github/workflows/build.yml; then
+            echo "Pebble CI images must not use mutable latest tags." >&2
+            exit 1
+          fi
+          grep -Eq 'ghcr\.io/letsencrypt/pebble@sha256:[0-9a-f]{64}' .github/workflows/build.yml
+          grep -Eq 'ghcr\.io/letsencrypt/pebble-challtestsrv@sha256:[0-9a-f]{64}' .github/workflows/build.yml
+
       - name: Embed UI assets
         run: |
           mkdir -p internal/webui/dist
@@ -196,7 +206,7 @@ jobs:
             -e PEBBLE_VA_NOSLEEP=1 \
             -e PEBBLE_AUTHZREUSE=0 \
             -e PEBBLE_WFE_NONCEREJECT=0 \
-            ghcr.io/letsencrypt/pebble:latest
+            ghcr.io/letsencrypt/pebble@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef
           for attempt in $(seq 1 30); do
             if curl --fail --silent --show-error --insecure https://localhost:14000/dir >/dev/null; then
               break
@@ -238,7 +248,7 @@ jobs:
           docker run -d --name pebble-challtestsrv \
             --network sslguard-pebble-dns --ip 10.30.50.3 \
             -p 8055:8055 \
-            ghcr.io/letsencrypt/pebble-challtestsrv:latest \
+            ghcr.io/letsencrypt/pebble-challtestsrv@sha256:0152c8cb506e2ecba2900ed47d23932e27e3e6575a7d2c8ef93c7719ee3dea4c \
             -defaultIPv4 10.30.50.3 -defaultIPv6 ""
           docker run -d --name pebble-dns \
             --network sslguard-pebble-dns --ip 10.30.50.2 \
@@ -246,7 +256,7 @@ jobs:
             -e PEBBLE_VA_NOSLEEP=1 \
             -e PEBBLE_AUTHZREUSE=0 \
             -e PEBBLE_WFE_NONCEREJECT=0 \
-            ghcr.io/letsencrypt/pebble:latest \
+            ghcr.io/letsencrypt/pebble@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef \
             -dnsserver 10.30.50.3:8053
           for attempt in $(seq 1 30); do
             if curl --fail --silent --show-error --insecure https://localhost:14000/dir >/dev/null; then
@@ -295,7 +305,7 @@ jobs:
 
       - name: Prepare Pebble external-account-binding profile
         run: |
-          docker create --name pebble-config ghcr.io/letsencrypt/pebble:latest
+          docker create --name pebble-config ghcr.io/letsencrypt/pebble@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef
           docker cp pebble-config:/test/config/pebble-config-external-account-bindings.json "$RUNNER_TEMP/pebble-eab-config.json"
           docker rm pebble-config
 
@@ -308,7 +318,7 @@ jobs:
             -e PEBBLE_VA_NOSLEEP=1 \
             -e PEBBLE_AUTHZREUSE=0 \
             -e PEBBLE_WFE_NONCEREJECT=0 \
-            ghcr.io/letsencrypt/pebble:latest
+            ghcr.io/letsencrypt/pebble@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef
           for attempt in $(seq 1 30); do
             if curl --fail --silent --show-error --insecure https://localhost:14000/dir >/dev/null; then
               break
