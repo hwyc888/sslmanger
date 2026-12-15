@@ -581,6 +581,7 @@ jobs:
       - nginx-sudoers-integration-smoke
       - iis-integration-smoke
       - linux-agent-updater-systemd-smoke
+      - release-signing-smoke
     if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
