@@ -9,15 +9,6 @@ fi
 PACKAGE_DIR=${1:-/package}
 DATA_DIR=/var/lib/sslguard-agent
 DATA_BIN_DIR="$DATA_DIR/bin"
-STUB_DIR=$(mktemp -d /tmp/sslguard-distro-smoke.XXXXXX)
-SYSTEMCTL_LOG="$STUB_DIR/systemctl.log"
-export SSLGUARD_TEST_SYSTEMCTL_LOG="$SYSTEMCTL_LOG"
-
-cleanup() {
-  rm -rf "$STUB_DIR"
-}
-trap cleanup EXIT HUP INT TERM
-
 if [ "$(id -u)" -ne 0 ]; then
   echo "This isolated container acceptance test must run as root." >&2
   exit 1
@@ -50,6 +41,15 @@ if [ "$MODE" = "binary-only" ]; then
   echo "NOTE: this minimal image omits account-management tools; full installer/systemd acceptance requires a complete openEuler host."
   exit 0
 fi
+
+STUB_DIR=$(mktemp -d /tmp/sslguard-distro-smoke.XXXXXX)
+SYSTEMCTL_LOG="$STUB_DIR/systemctl.log"
+export SSLGUARD_TEST_SYSTEMCTL_LOG="$SYSTEMCTL_LOG"
+
+cleanup() {
+  rm -rf "$STUB_DIR"
+}
+trap cleanup EXIT HUP INT TERM
 
 for required in groupadd useradd usermod getent install chown chmod ln mktemp id stat grep sha256sum; do
   if ! command -v "$required" >/dev/null 2>&1; then
