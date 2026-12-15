@@ -30,7 +30,8 @@ function Show-ServiceDiagnostics {
         $_.ProviderName -match 'Service Control Manager|Application Error|Windows Error Reporting|.NET Runtime|SSLGuardAgent' -or
         $_.Message -match 'SSLGuardAgent|SSLGuard Agent|sslguard-agent'
       } |
-      Select-Object -First 12 TimeCreated,ProviderName,Id,LevelDisplayName,Message |
+      Select-Object -First 12 TimeCreated,ProviderName,Id,LevelDisplayName,Message,
+        @{Name='EventData';Expression={($_.Properties | ForEach-Object { [string]$_.Value }) -join ' | '}} |
       Format-List
   }
 }
