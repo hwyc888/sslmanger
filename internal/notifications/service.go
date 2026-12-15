@@ -84,18 +84,31 @@ type storedConfig struct {
 }
 
 func New(store *storage.Store, vault *security.Vault) *Service {
-	return &Service{store: store, vault: vault, client: &http.Client{
-		Timeout: 10 * time.Second,
-		CheckRedirect: func(request *http.Request, via []*http.Request) error {
-			if request.URL.Scheme != "https" {
-				return errors.New("webhook redirects must remain HTTPS")
-			}
-			if len(via) >= 3 {
-				return errors.New("too many webhook redirects")
-			}
-			return nil
-		},
-	}}
+	return NewWithHTTPClient(store, vault, nil)
+}
+
+// NewWithHTTPClient allows the internal service to use a caller-provided
+// transport while retaining the mandatory HTTPS-only redirect policy.
+func NewWithHTTPClient(store *storage.Store, vault *security.Vault, client *http.Client) *Service {
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	} else {
+		copy := *client
+		client = &copy
+		if client.Timeout <= 0 {
+			client.Timeout = 10 * time.Second
+		}
+	}
+	client.CheckRedirect = func(request *http.Request, via []*http.Request) error {
+		if request.URL.Scheme != "https" {
+			return errors.New("webhook redirects must remain HTTPS")
+		}
+		if len(via) >= 3 {
+			return errors.New("too many webhook redirects")
+		}
+		return nil
+	}
+	return &Service{store: store, vault: vault, client: client}
 }
 
 func (s *Service) GetSettings() (Settings, error) {
