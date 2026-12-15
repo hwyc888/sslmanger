@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/hwyc888/sslmanger/internal/agent"
 )
@@ -36,11 +38,25 @@ func enroll(args []string) {
 	fs := flag.NewFlagSet("enroll", flag.ExitOnError)
 	serverURL := fs.String("server", "", "control center HTTPS URL")
 	token := fs.String("token", "", "one-time enrollment token")
+	tokenFile := fs.String("token-file", "", "read the one-time enrollment token from a private file")
 	name := fs.String("name", "", "agent display name")
 	ca := fs.String("server-ca", "", "CA certificate used to verify the control center; required for the built-in self-signed server certificate")
 	dataDir := fs.String("data-dir", defaultDataDir(), "agent data directory")
 	_ = fs.Parse(args)
-	path, err := agent.Enroll(context.Background(), *serverURL, *token, *name, *ca, *dataDir)
+	enrollmentToken := *token
+	if *tokenFile != "" {
+		if enrollmentToken != "" {
+			slog.Error("use either --token or --token-file, not both")
+			os.Exit(2)
+		}
+		var err error
+		enrollmentToken, err = readEnrollmentToken(*tokenFile)
+		if err != nil {
+			slog.Error("read enrollment token file", "error", err)
+			os.Exit(1)
+		}
+	}
+	path, err := agent.Enroll(context.Background(), *serverURL, enrollmentToken, *name, *ca, *dataDir)
 	if err != nil {
 		slog.Error("agent enrollment failed", "error", err)
 		os.Exit(1)
@@ -63,6 +79,25 @@ func run(args []string) {
 	}
 }
 
+func readEnrollmentToken(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() > 4096 || info.Mode().Perm()&0077 != 0 {
+		return "", errors.New("enrollment token file must be a private regular file no larger than 4 KiB")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	token := strings.TrimSpace(string(data))
+	if token == "" {
+		return "", errors.New("enrollment token file is empty")
+	}
+	return token, nil
+}
+
 func defaultDataDir() string {
 	if v := os.Getenv("PROGRAMDATA"); v != "" {
 		return filepath.Join(v, "SSLGuard", "Agent")
@@ -78,7 +113,7 @@ func defaultDataDir() string {
 
 func usage() {
 	fmt.Println("SSLGuard Agent")
-	fmt.Println("  sslguard-agent enroll --server https://host:8443 --token TOKEN --name NAME [--server-ca agent-ca.crt]")
+	fmt.Println("  sslguard-agent enroll --server https://host:8443 (--token TOKEN | --token-file FILE) --name NAME [--server-ca agent-ca.crt]")
 	fmt.Println("  sslguard-agent run --config agent.json")
 	fmt.Println("  sslguard-agent version")
 }

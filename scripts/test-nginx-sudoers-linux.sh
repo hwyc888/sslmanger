@@ -53,7 +53,7 @@ cleanup() {
 trap cleanup EXIT HUP INT TERM
 
 install -m 0755 "$TEST_BINARY_SOURCE" "$TEST_BINARY"
-sh "$SCRIPT_DIR/install-agent-linux.sh" "$AGENT_BINARY"
+sh "$SCRIPT_DIR/install-agent-linux.sh" --skip-enrollment "$AGENT_BINARY"
 
 mkdir -p "$CERT_DIR"
 chown root:sslguard "$CERT_DIR"

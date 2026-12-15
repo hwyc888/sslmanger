@@ -2,6 +2,13 @@
 
 This package installs SSLGuard as a systemd service running under the unprivileged `sslguard-server` account.
 
+## Linux distribution and CPU compatibility
+
+The Linux server release is built for AMD64, ARM64 and LoongArch64. The installer is systemd-based and does not depend on `apt`, `dnf`, or `yum`. Its intended distribution compatibility set includes Ubuntu, Debian, Rocky Linux, AlmaLinux, CentOS Stream, openEuler, Kylin Server, UnionTech UOS Server, Anolis OS, Alibaba Cloud Linux and TencentOS Server.
+
+A target host must provide a running systemd manager and the standard Linux account-management and file-installation utilities. The CI service-lifecycle acceptance currently runs on Ubuntu; cross-compilation checks verify the published CPU architectures. Vendor distribution releases and kernel/systemd combinations outside the CI host still require representative-machine acceptance before production certification. Non-systemd-only systems are not supported by these service installers.
+
+
 ## Install
 
 Run from the Linux release package directory:

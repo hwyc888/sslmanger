@@ -29,7 +29,7 @@ Implemented:
 - SMTP STARTTLS and HTTPS Webhook notification channels; notification credentials are encrypted by the local Vault, events are deduplicated and failed deliveries are retried.
 - Managed certificate metadata, manual renewal endpoint, and authenticated ZIP download containing `fullchain.pem` and `privkey.pem`.
 - Read-only server configuration preflight (`--check-config`) validates listener host/port and HTTP-01 port, generated-certificate server-name syntax, data-directory type, and custom TLS certificate/key match and validity; Linux systemd and the Windows Server installer run it automatically before service start/replacement.
-- Hosted CI acceptance: Go tests, `go vet`, UI production build, Windows/Linux AMD64 builds, Linux systemd and Windows SCM lifecycle, Linux Agent systemd rollback and Windows Agent SCM/Watchdog rollback, real Nginx/IIS deployment and rollback, Pebble ACME issuance/renewal with mandatory-EAB coverage, DNS API contract tests for Cloudflare/DigitalOcean/Route 53/Tencent DNSPod, and notification transport/outbox security tests. AliDNS currently has constructor-level CI coverage only.
+- Hosted CI acceptance: Go tests, `go vet`, UI production build, Windows AMD64 and Linux AMD64/ARM64/LoongArch64 cross-builds, Linux systemd and Windows SCM lifecycle, Linux Agent systemd rollback and Windows Agent SCM/Watchdog rollback, real Nginx/IIS deployment and rollback, Pebble ACME issuance/renewal with mandatory-EAB coverage, DNS API contract tests for Cloudflare/DigitalOcean/Route 53/Tencent DNSPod, and notification transport/outbox security tests. AliDNS currently has constructor-level CI coverage only. Linux distribution compatibility beyond the Ubuntu CI host still requires representative vendor-system acceptance.
 
 Not yet implemented or not yet production-verified:
 
@@ -138,17 +138,25 @@ The Agent reports heartbeat and polls the durable task queue over mTLS. On first
 
 ## Linux
 
+### Center management server
+
 ~~~bash
 ./sslguard-server --listen 127.0.0.1:8443 --data-dir ./data --http-01-port 80
-sudo ./install-agent-linux.sh
-sudo install -m 0644 ./agent-ca.crt /etc/sslguard/agent-ca.crt
-sudo -u sslguard /usr/local/bin/sslguard-agent enroll --server https://sslguard.example.com:8443 --token ONE_TIME_TOKEN --name linux-web-01 --server-ca /etc/sslguard/agent-ca.crt --data-dir /var/lib/sslguard-agent
-sudo install -m 0644 deployments/systemd/sslguard-agent.service /etc/systemd/system/sslguard-agent.service
-sudo systemctl daemon-reload
-sudo systemctl enable --now sslguard-agent
 ~~~
 
-The Linux Agent runs as the unprivileged sslguard user. The installer creates a sudoers allowlist for only the fixed Nginx configuration-test and reload commands. See the Nginx deployment setup in docs/NGINX_DEPLOYMENT.md for the required virtual-host paths and rollback behavior.
+For a production systemd installation, see [Linux server installation](docs/SERVER_INSTALLATION.md).
+
+### Linux Agent (AMD64 / ARM64 / LoongArch64)
+
+Download and extract the matching `sslguard-VERSION-linux-ARCH.tar.gz` package, then run the interactive installer as root:
+
+~~~bash
+sudo ./install-agent-linux.sh
+~~~
+
+The installer prompts for the control-center HTTPS URL, one-time enrollment token, Agent name and optional server CA certificate. It enrolls the Agent, installs the systemd service, enables automatic startup and starts it. No manual enrollment or systemctl commands are required. Supported distribution compatibility and architecture notes are in [Linux Agent installation](docs/LINUX_AGENT_INSTALLATION.md).
+
+The Agent runs as the unprivileged `sslguard` user. When `sudo` and `visudo` are available, the installer validates a restricted sudoers allowlist for only the fixed Nginx configuration-test and reload commands. See [Nginx deployment](docs/NGINX_DEPLOYMENT.md) for deployment paths and rollback behavior.
 
 ## Data protection and backups
 

@@ -24,43 +24,39 @@ Nginx must already have a usable certificate at these paths if it needs to be ru
 
 ## 2. Install the Linux Agent
 
-Install or upgrade the Agent as root:
+Download and extract the Linux release archive matching the host CPU architecture (AMD64 or ARM64; LoongArch64 availability is subject to its build/compatibility validation). Run the interactive installer as root:
 
 ~~~bash
 sudo ./install-agent-linux.sh
 ~~~
 
-The installer is safe to rerun for upgrades. It stops the service only if it was running, atomically replaces the binary and systemd unit, and restarts the service if it was previously active. On a first installation it installs the systemd unit but does not enable or start it before enrollment.
+The installer detects the Linux distribution and CPU architecture, checks for a running systemd manager, and prompts for the control-center HTTPS URL, one-time enrollment token, Agent name, and optional server CA certificate. The token is hidden while typing. For a self-signed control-center certificate, provide the verified `agent-ca.crt`; never copy `agent-ca.key`.
 
-It installs the Agent to `/usr/local/bin/sslguard-agent` and prepares:
+On first installation it creates the restricted `sslguard` account, enrolls the Agent, protects the mTLS identity, installs the Agent/updater binaries and systemd unit, and enables/starts the service. The Agent runs as the unprivileged `sslguard` user. The installer validates a sudoers allowlist for exactly `/usr/sbin/nginx -t` and `/usr/bin/systemctl reload nginx` when `sudo` and `visudo` are installed. If those packages are absent, heartbeat enrollment still works, but Nginx deployment requires installing the distribution's sudo package first.
+
+It installs:
 
 - `/var/lib/sslguard-agent` — Agent identity and configuration.
+- `/var/lib/sslguard-agent/bin` — Agent and updater executables.
 - `/etc/sslguard/certs` — deployed Nginx certificate files.
 - `/etc/sslguard/backups` — previous certificate files.
 
-Enroll the Agent as the restricted sslguard user so its private identity files are protected:
+Check the service and first heartbeat:
 
 ~~~bash
-sudo install -m 0644 ./agent-ca.crt /etc/sslguard/agent-ca.crt
-sudo -u sslguard /usr/local/bin/sslguard-agent enroll --server https://sslguard.example.com:8443 --token ONE_TIME_TOKEN --name nginx-01 --server-ca /etc/sslguard/agent-ca.crt --data-dir /var/lib/sslguard-agent
-~~~
-
-After enrollment, enable and start the systemd unit installed by the Agent installer:
-
-~~~bash
-sudo systemctl enable --now sslguard-agent
-sudo systemctl status sslguard-agent
+systemctl status sslguard-agent
+journalctl -u sslguard-agent -f
 ~~~
 
 ### Upgrade and uninstall
 
-Copy the new Agent binary and rerun the installer:
+For upgrades, extract the newer archive for the same CPU architecture and rerun the installer:
 
 ~~~bash
-sudo ./install-agent-linux.sh ./sslguard-agent
+sudo ./install-agent-linux.sh
 ~~~
 
-The installer preserves `/var/lib/sslguard-agent/agent.json`, the mTLS identity, certificate files, backups, and the existing enabled/disabled service state. If the service was active, it is restarted with the new binary.
+The installer preserves `/var/lib/sslguard-agent/agent.json`, the mTLS identity, server CA trust, certificate files, backups, and the existing enabled/disabled service state. If the service was active, it is restarted with the new binary.
 
 To uninstall the Agent service and binaries:
 
@@ -70,7 +66,7 @@ sudo ./uninstall-agent-linux.sh
 
 Uninstall removes the systemd unit, binary, and Nginx sudoers allowlist. It deliberately preserves `/var/lib/sslguard-agent`, `/etc/sslguard`, and the `sslguard` system user/group so the Agent can be reinstalled without losing its identity or deployment data.
 
-The Agent service runs as the unprivileged `sslguard` user. The installer grants group-write access only to SSLGuard certificate/backup directories and installs a sudoers allowlist for exactly `/usr/sbin/nginx -t` and `/usr/bin/systemctl reload nginx`. The unit enables `ProtectSystem=strict` and allows writes only to the Agent data directory and SSLGuard certificate/backup directories. `NoNewPrivileges` is intentionally not enabled because the two allowlisted commands use sudo; no other command is permitted by the sudoers rule.
+The systemd unit enables `ProtectSystem=strict` and allows writes only to the Agent data directory and SSLGuard certificate/backup directories. `NoNewPrivileges` is intentionally not enabled because the two allowlisted commands use sudo; no other command is permitted by the sudoers rule.
 
 ## 3. Create a deployment from SSLGuard
 
