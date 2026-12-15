@@ -132,11 +132,15 @@ try {
   Wait-ServiceState 'Running'
   $installedService = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
   $serviceCommand = [string]$installedService.PathName
-  $agentPathMatch = [regex]::Match($serviceCommand, '^"([^"]+)"')
+  $agentPathMatch = [regex]::Match($serviceCommand, '^(?:"([^"]+)"|(\S+))')
   if (-not $agentPathMatch.Success) {
-    throw "Windows service command line does not contain a quoted Agent executable path: $serviceCommand"
+    throw "Windows service command line does not contain an Agent executable path: $serviceCommand"
   }
-  $installedAgentPath = $agentPathMatch.Groups[1].Value
+  $installedAgentPath = if ($agentPathMatch.Groups[1].Success) {
+    $agentPathMatch.Groups[1].Value
+  } else {
+    $agentPathMatch.Groups[2].Value
+  }
   $expectedAgentPath = Join-Path $installDir 'sslguard-agent.exe'
   Write-Host "Agent executable registered with SCM: $installedAgentPath"
   if (-not [System.StringComparer]::OrdinalIgnoreCase.Equals(
