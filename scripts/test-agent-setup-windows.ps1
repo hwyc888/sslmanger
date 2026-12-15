@@ -66,9 +66,8 @@ function Invoke-NativeSetup([string[]]$Arguments = @(), [switch]$Uninstaller) {
   $start.RedirectStandardInput = $true
   $start.RedirectStandardOutput = $true
   $start.RedirectStandardError = $true
-  $start.Environment['ProgramFiles'] = $programFilesRoot
-  $start.Environment['ProgramData'] = $programDataRoot
-  foreach ($argument in $Arguments) { [void]$start.ArgumentList.Add($argument) }
+  $nativeArguments = @('--acceptance-root', $testRoot) + $Arguments
+  foreach ($argument in $nativeArguments) { [void]$start.ArgumentList.Add($argument) }
   $process = [System.Diagnostics.Process]::Start($start)
   $process.StandardInput.WriteLine('')
   $process.StandardInput.Close()
@@ -138,8 +137,13 @@ try {
     throw "Windows service command line does not contain a quoted Agent executable path: $serviceCommand"
   }
   $installedAgentPath = $agentPathMatch.Groups[1].Value
-  $installDir = Split-Path -Parent $installedAgentPath
+  $expectedAgentPath = Join-Path $installDir 'sslguard-agent.exe'
   Write-Host "Agent executable registered with SCM: $installedAgentPath"
+  if (-not [System.StringComparer]::OrdinalIgnoreCase.Equals(
+      [System.IO.Path]::GetFullPath($installedAgentPath),
+      [System.IO.Path]::GetFullPath($expectedAgentPath))) {
+    throw "Native install escaped the isolated acceptance root. Expected $expectedAgentPath, got $installedAgentPath"
+  }
   if (-not (Test-Path -LiteralPath $installedAgentPath -PathType Leaf)) {
     throw "Native install registered an Agent executable that does not exist: $installedAgentPath"
   }
