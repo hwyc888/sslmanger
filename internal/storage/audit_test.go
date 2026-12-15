@@ -1,29 +1,53 @@
 package storage
 
 import (
+	"database/sql"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestAuditLogsAreAppendOnly(t *testing.T) {
+func TestAuditLogsAreAppendOnlyOnExistingDatabase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.db")
-	store, err := Open(path)
+	now := time.Now().UTC()
+	legacyDB, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := legacyDB.Exec(`
+CREATE TABLE audit_logs (
+	id TEXT PRIMARY KEY,
+	actor TEXT NOT NULL,
+	action TEXT NOT NULL,
+	resource TEXT NOT NULL,
+	result TEXT NOT NULL,
+	created_at TEXT NOT NULL
+)`); err != nil {
+		legacyDB.Close()
+		t.Fatal(err)
+	}
+	if _, err := legacyDB.Exec(
+		"INSERT INTO audit_logs(id,actor,action,resource,result,created_at) VALUES(?,?,?,?,?,?)",
+		"legacy-entry", "bootstrap-admin", "existing.action", "existing-resource", "success", now.Format(time.RFC3339Nano),
+	); err != nil {
+		legacyDB.Close()
+		t.Fatal(err)
+	}
+	if err := legacyDB.Close(); err != nil {
+		t.Fatal(err)
+	}
 
-	now := time.Now().UTC()
-	if err := store.WriteAudit("bootstrap-admin", "test.create", "resource-1", "success", now); err != nil {
+	store, err := Open(path)
+	if err != nil {
 		t.Fatal(err)
 	}
 	items, err := store.ListAuditLogs(10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(items) != 1 {
-		t.Fatalf("audit entry count=%d, want 1", len(items))
+	if len(items) != 1 || items[0].ID != "legacy-entry" {
+		t.Fatalf("existing audit records were not preserved by migration: %#v", items)
 	}
 	entry := items[0]
 
