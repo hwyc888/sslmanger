@@ -6,6 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 func TestNormalizeServerURL(t *testing.T) {
@@ -63,5 +66,51 @@ func TestCopyFileAtomicReplacesExistingFile(t *testing.T) {
 	}
 	if len(leftovers) != 0 {
 		t.Fatalf("temporary replacement files remain: %v", leftovers)
+	}
+}
+
+func TestCopyFileAtomicWaitsForLockedDestination(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "source.exe")
+	destination := filepath.Join(dir, "sslguard-agent-updater.exe")
+	if err := os.WriteFile(source, []byte("new updater"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(destination, []byte("old updater"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	name, err := windows.UTF16PtrFromString(destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		t.Fatalf("lock destination: %v", err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		done <- copyFileAtomic(source, destination)
+	}()
+	time.Sleep(750 * time.Millisecond)
+	if err := windows.CloseHandle(handle); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("copyFileAtomic() did not retry after the destination lock was released: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("copyFileAtomic() did not finish after the destination lock was released")
+	}
+	got, err := os.ReadFile(destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "new updater" {
+		t.Fatalf("destination content = %q, want %q", got, "new updater")
 	}
 }
