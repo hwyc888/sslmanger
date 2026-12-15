@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/eventlog"
 )
 
 type serviceProgram struct{ run func(context.Context) error }
@@ -50,6 +51,10 @@ func (p *serviceProgram) Execute(args []string, requests <-chan svc.ChangeReques
 				return false, 0
 			}
 			if err != nil {
+				if logger, logErr := eventlog.Open(name); logErr == nil {
+					_ = logger.Error(1, fmt.Sprintf("SSLGuard Agent service worker failed: %v", err))
+					_ = logger.Close()
+				}
 				return true, 1
 			}
 			return false, 0
