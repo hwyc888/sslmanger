@@ -450,7 +450,7 @@ jobs:
 
       - name: Exercise Windows native Agent install, repeat install, and uninstall
         shell: pwsh
-        run: .\\scripts\\test-agent-setup-windows.ps1 -SetupBinaryPath .\\dist\\windows-agent-updater-smoke\\SSLGuard-Agent-Setup.exe -AgentBinaryPath .\\dist\\windows-agent-updater-smoke\\sslguard-agent.exe -UpdaterBinaryPath .\\dist\\windows-agent-updater-smoke\\sslguard-agent-updater.exe
+        run: .\\scripts\\test-agent-setup-windows.ps1 -SetupBinaryPath .\\dist\\windows-agent-updater-smoke\\SSLGuard-Agent-Setup.exe -UninstallerBinaryPath .\\dist\\windows-agent-updater-smoke\\SSLGuard-Agent-Uninstall.exe -AgentBinaryPath .\\dist\\windows-agent-updater-smoke\\sslguard-agent.exe -UpdaterBinaryPath .\\dist\\windows-agent-updater-smoke\\sslguard-agent-updater.exe
 
       - name: Exercise Windows Agent updater SCM and watchdog rollback
         shell: pwsh
