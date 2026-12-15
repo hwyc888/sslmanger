@@ -237,11 +237,15 @@ func ensureNewPath(path string) error {
 }
 
 func ensureOutsideDataDir(dataDir, outputPath string) error {
-	absOutput, err := filepath.Abs(outputPath)
+	resolvedDataDir, err := resolvePath(dataDir)
 	if err != nil {
 		return err
 	}
-	relative, err := filepath.Rel(dataDir, absOutput)
+	resolvedOutput, err := resolvePath(outputPath)
+	if err != nil {
+		return err
+	}
+	relative, err := filepath.Rel(resolvedDataDir, resolvedOutput)
 	if err != nil {
 		return err
 	}
@@ -249,6 +253,33 @@ func ensureOutsideDataDir(dataDir, outputPath string) error {
 		return fmt.Errorf("backup output must be outside the SSLGuard data directory")
 	}
 	return nil
+}
+
+func resolvePath(path string) (string, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	current := absolute
+	missing := make([]string, 0, 4)
+	for {
+		resolved, resolveErr := filepath.EvalSymlinks(current)
+		if resolveErr == nil {
+			for i := len(missing) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, missing[i])
+			}
+			return filepath.Clean(resolved), nil
+		}
+		if !os.IsNotExist(resolveErr) {
+			return "", resolveErr
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return "", resolveErr
+		}
+		missing = append(missing, filepath.Base(current))
+		current = parent
+	}
 }
 
 func requireRegularFile(path string) error {
@@ -690,6 +721,9 @@ func validateRestoredData(dataDir string) error {
 	}
 	if _, err := notifications.New(store, vault).GetSettings(); err != nil {
 		return err
+	}
+	if err := store.ValidateApprovalPayloads(vault); err != nil {
+		return fmt.Errorf("validate approval payloads: %w", err)
 	}
 	return nil
 }
