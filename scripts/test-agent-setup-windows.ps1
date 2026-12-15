@@ -14,6 +14,27 @@ $installDir = Join-Path $programFilesRoot 'SSLGuard'
 $dataDir = Join-Path $programDataRoot 'SSLGuard\Agent'
 $configPath = Join-Path $dataDir 'agent.json'
 
+function Show-ServiceDiagnostics {
+  Write-Host "----- SSLGuardAgent SCM diagnostics -----"
+  & sc.exe queryex $serviceName
+  & sc.exe qc $serviceName
+  $service = Get-CimInstance Win32_Service -Filter "Name='$serviceName'" -ErrorAction SilentlyContinue
+  if ($null -ne $service) {
+    $service | Format-List Name,State,StartMode,StartName,ExitCode,ServiceSpecificExitCode,ProcessId,PathName
+  }
+  $since = (Get-Date).AddMinutes(-5)
+  foreach ($logName in @('System','Application')) {
+    Write-Host "----- Recent $logName events -----"
+    Get-WinEvent -FilterHashtable @{ LogName = $logName; StartTime = $since } -MaxEvents 30 -ErrorAction SilentlyContinue |
+      Where-Object {
+        $_.ProviderName -match 'Service Control Manager|Application Error|Windows Error Reporting|.NET Runtime' -or
+        $_.Message -match 'SSLGuardAgent|sslguard-agent'
+      } |
+      Select-Object -First 12 TimeCreated,ProviderName,Id,LevelDisplayName,Message |
+      Format-List
+  }
+}
+
 function Wait-ServiceState([string]$State, [int]$TimeoutSeconds = 45) {
   $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
   do {
@@ -22,6 +43,7 @@ function Wait-ServiceState([string]$State, [int]$TimeoutSeconds = 45) {
     Start-Sleep -Milliseconds 500
   } while ((Get-Date) -lt $deadline)
   $actual = if ($null -eq $service) { 'missing' } else { $service.Status.ToString() }
+  Show-ServiceDiagnostics
   throw "Service $serviceName did not reach $State; current state: $actual"
 }
 
