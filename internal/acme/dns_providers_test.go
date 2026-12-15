@@ -168,7 +168,7 @@ func TestTestDNSProviderRejectsWildcardAndUnknownProvider(t *testing.T) {
 }
 
 
-func useCloudflareTestZone(t *testing.T) {
+func useDNSProviderTestZone(t *testing.T) {
 	t.Helper()
 	packetConn, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
@@ -207,7 +207,7 @@ func useCloudflareTestZone(t *testing.T) {
 }
 
 func TestCloudflareDNSProviderPermissionProbeCreatesAndDeletesTXT(t *testing.T) {
-	useCloudflareTestZone(t)
+	useDNSProviderTestZone(t)
 	var zoneLookups, creates, deletes int
 	var createdRecordContent string
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
@@ -277,7 +277,7 @@ func TestCloudflareDNSProviderPermissionProbeCreatesAndDeletesTXT(t *testing.T) 
 func TestCloudflareDNSProviderSurfacesCreateAndDeletePermissionErrors(t *testing.T) {
 	for _, failure := range []string{"create", "delete"} {
 		t.Run(failure, func(t *testing.T) {
-			useCloudflareTestZone(t)
+			useDNSProviderTestZone(t)
 			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 				if request.Header.Get("Authorization") != "Bearer cloudflare-test-token" {
 					t.Errorf("Cloudflare request did not use the configured API token")

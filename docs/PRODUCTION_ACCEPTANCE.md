@@ -38,6 +38,18 @@ Record only non-secret evidence. Never attach bearer tokens, EAB HMAC values, DN
 
 A successful Cloudflare permission test confirms the selected token can perform the required DNS API operations for that zone. It does not prove public DNS propagation, ACME validation, or production CA eligibility; the wildcard staging issuance and renewal checks above cover those separate steps.
 
+#### DigitalOcean and Route 53 staging acceptance
+
+- [ ] For DigitalOcean, create a dedicated API token with only the domain read/write access required for DNS record management. Enter it only in the DigitalOcean credential field in SSLGuard.
+- [ ] Run the DNS permission test against a fully qualified hostname in the selected DigitalOcean domain. Confirm the temporary TXT record is created and removed in the DigitalOcean control panel.
+- [ ] For Route 53, create a dedicated IAM identity restricted to the selected hosted zone. Allow only the required `route53:ListResourceRecordSets`, `route53:ChangeResourceRecordSets`, and `route53:GetChange` actions on that zone; configure the Hosted Zone ID in SSLGuard.
+- [ ] Run the Route 53 permission test and verify that the temporary TXT record is removed. Do not grant account-wide Route 53 write access for this test.
+- [ ] For each provider, request a wildcard staging certificate, verify its SAN and issuer, then trigger renewal and confirm the same managed certificate ID is retained and a new certificate version is recorded.
+- [ ] Verify API tokens, AWS secret keys, and session tokens are absent from API responses, audit events, application logs, and screenshots. Confirm DNS credentials are encrypted in the Vault and reused for renewal without re-entry.
+
+The DigitalOcean and Route 53 API-contract tests use local HTTP stubs. They validate request shape and error handling but do not prove access to a live account, public DNS propagation, or successful ACME validation.
+
+
 - [ ] Issue a staging certificate and confirm the SAN set, issuer, serial number, fingerprint, validity dates, and certificate/private-key match.
 - [ ] Confirm the ACME account key and certificate private keys are encrypted at rest in the local Vault, ordinary metadata APIs do not return private-key material, and private-key ZIP export remains Bootstrap-Admin-only.
 - [ ] Trigger a staging renewal and verify that the managed certificate ID remains stable and the previous certificate version is retained.
