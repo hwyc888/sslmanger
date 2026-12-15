@@ -53,6 +53,14 @@ func TestCloudflareLiveWildcardIssueAndRenew(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cleanupCancel()
+		if err := assertCloudflareTXTRecordsAbsent(cleanupCtx, token, zone, challengeOwner); err != nil {
+			t.Errorf("final Cloudflare TXT cleanup check failed: %v", err)
+		}
+	})
+
 	dnsCredentials := map[string]string{"apiToken": token}
 	probe, err := TestDNSProvider(ctx, "cloudflare", testDomain, dnsCredentials)
 	if err != nil {
