@@ -22,7 +22,7 @@ if [ ! -r /etc/os-release ]; then
   exit 1
 fi
 
-for required in groupadd useradd usermod getent install chown chmod ln mktemp id stat grep find sha256sum; do
+for required in groupadd useradd usermod getent install chown chmod ln mktemp id stat grep sha256sum; do
   if ! command -v "$required" >/dev/null 2>&1; then
     echo "The base image is missing required system command: $required" >&2
     exit 1
@@ -129,7 +129,8 @@ if [ "$CONFIG_BEFORE" != "$CONFIG_AFTER" ]; then
   exit 1
 fi
 
-if find "$DATA_DIR" -maxdepth 1 -name '.enrollment-token.*' -print | grep . >/dev/null 2>&1; then
+set -- "$DATA_DIR"/.enrollment-token.*
+if [ -e "$1" ]; then
   echo "A temporary enrollment token file was left behind." >&2
   exit 1
 fi
