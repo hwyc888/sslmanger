@@ -505,9 +505,30 @@ jobs:
       - name: Exercise unprivileged Agent deployment through real sudoers and systemd
         run: sudo sh ./scripts/test-nginx-sudoers-linux.sh ./dist/nginx-sudoers-smoke/sslguard-agent ./dist/nginx-sudoers-smoke/agent-integration.test
 
+  release-signing-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign and verify a release checksum manifest
+        env:
+          COSIGN_PASSWORD: ""
+        run: |
+          set -euo pipefail
+          tmpdir="$(mktemp -d)"
+          trap 'rm -rf "$tmpdir"' EXIT
+          cd "$tmpdir"
+          printf 'SSLGuard release signing smoke\n' > artifact
+          sha256sum artifact > SHA256SUMS
+          cosign generate-key-pair
+          cosign sign-blob --use-signing-config=false --key cosign.key --tlog-upload=false --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+          cosign verify-blob --key cosign.pub --insecure-ignore-tlog --bundle SHA256SUMS.sigstore.json SHA256SUMS
+
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test-and-build, pebble-acme-integration, pebble-dns01-integration, pebble-eab-integration, windows-service-smoke, iis-integration-smoke, linux-server-systemd-smoke, linux-agent-updater-systemd-smoke, nginx-integration-smoke, nginx-sudoers-integration-smoke]
+    needs: [test-and-build, pebble-acme-integration, pebble-dns01-integration, pebble-eab-integration, windows-service-smoke, iis-integration-smoke, linux-server-systemd-smoke, linux-agent-updater-systemd-smoke, nginx-integration-smoke, nginx-sudoers-integration-smoke, release-signing-smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -560,6 +581,7 @@ jobs:
       - nginx-sudoers-integration-smoke
       - iis-integration-smoke
       - linux-agent-updater-systemd-smoke
+      - release-signing-smoke
     if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
