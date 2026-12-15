@@ -22,6 +22,13 @@ function Show-ServiceDiagnostics {
   if ($null -ne $service) {
     $service | Format-List Name,State,StartMode,StartName,ExitCode,ServiceSpecificExitCode,ProcessId,PathName
   }
+  Write-Host "----- SSLGuard updater helper processes -----"
+  Get-CimInstance Win32_Process -Filter "Name='sslguard-agent-updater.exe'" -ErrorAction SilentlyContinue |
+    Select-Object ProcessId,ExecutablePath,CommandLine |
+    Format-List
+  Write-Host "----- Isolated install/data ACLs -----"
+  if (Test-Path -LiteralPath $installDir) { & icacls.exe $installDir }
+  if (Test-Path -LiteralPath $dataDir) { & icacls.exe $dataDir }
   $since = (Get-Date).AddMinutes(-5)
   foreach ($logName in @('System','Application')) {
     Write-Host "----- Recent $logName events -----"
