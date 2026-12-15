@@ -83,7 +83,8 @@ jobs:
         run: go test ./...
 
       - name: Compile optional Cloudflare live acceptance test
-        run: go test -tags cloudflare_live_integration ./internal/acme -run '^TestCloudflareLiveWildcardIssueAndRenew
+        run: go test -tags cloudflare_live_integration ./internal/acme -run TestCloudflareLiveWildcardIssueAndRenew -count=1
+
       - name: Run vet
         run: go vet ./...
 
