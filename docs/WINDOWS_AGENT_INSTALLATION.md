@@ -39,7 +39,7 @@ If an earlier installation was interrupted after enrollment but before service c
 
 ## Uninstall
 
-The Windows release ZIP includes `SSLGuard-Agent-Uninstall.exe`. Double-click it and approve the Windows UAC prompt. The native uninstaller stops and removes the `SSLGuardAgent` service and Program Files binaries while preserving the Agent identity and configuration under `%ProgramData%\\SSLGuard\\Agent`. This allows a later reinstall to reuse the existing enrollment without consuming another one-time token.
+The Windows release ZIP includes `SSLGuard-Agent-Uninstall.exe`. Double-click it and approve the Windows UAC prompt. The native uninstaller stops and removes the `SSLGuardAgent` service and Program Files binaries while preserving the Agent identity and configuration under `%ProgramData%\SSLGuard\Agent`. This allows a later reinstall to reuse the existing enrollment without consuming another one-time token.
 
 To permanently remove the mTLS identity and configuration, use an elevated Command Prompt and run:
 
@@ -47,7 +47,7 @@ To permanently remove the mTLS identity and configuration, use an elevated Comma
 SSLGuard-Agent-Uninstall.exe --purge-data
 ```
 
-The uninstaller deliberately leaves certificates in `LocalMachine\\My` untouched because they may be shared with other services.
+The uninstaller deliberately leaves certificates in `LocalMachine\My` untouched because they may be shared with other services.
 
 ## Windows 10 note
 
