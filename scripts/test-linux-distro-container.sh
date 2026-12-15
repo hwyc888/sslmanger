@@ -180,6 +180,11 @@ if [ "$(stat -c '%a' /etc/sslguard/server.env)" != "640" ] ||
   echo "Server environment file has incorrect ownership or permissions." >&2
   exit 1
 fi
+if [ "$(stat -c '%a' /etc/sslguard/server)" != "750" ] ||
+   [ "$(stat -c '%U:%G' /etc/sslguard/server)" != "root:sslguard-server" ]; then
+  echo "Server TLS configuration directory has incorrect ownership or permissions." >&2
+  exit 1
+fi
 if ! grep -F 'User=sslguard-server' /etc/systemd/system/sslguard-server.service >/dev/null ||
    ! grep -F 'Group=sslguard-server' /etc/systemd/system/sslguard-server.service >/dev/null ||
    ! grep -F 'ProtectSystem=strict' /etc/systemd/system/sslguard-server.service >/dev/null; then
@@ -211,6 +216,11 @@ sh "$PACKAGE_DIR/install-server-linux.sh" "$SERVER_BIN"
 SERVER_ENV_AFTER=$(sha256sum /etc/sslguard/server.env)
 if [ "$SERVER_ENV_BEFORE" != "$SERVER_ENV_AFTER" ]; then
   echo "Re-running the server installer changed the existing environment file." >&2
+  exit 1
+fi
+
+if grep -E '(^| )(enable|start)( |$)' "$SYSTEMCTL_LOG" >/dev/null 2>&1; then
+  echo "An installer unexpectedly started or enabled a service in this container smoke test." >&2
   exit 1
 fi
 
