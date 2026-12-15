@@ -34,7 +34,7 @@ Implemented:
 Not yet implemented or not yet production-verified:
 
 - Commercial CA vendor-specific API purchase/renewal adapters; manually purchased commercial certificates remain manually renewed and re-imported.
-- Live DNS-01 acceptance against an operator-owned zone for each supported provider remains pending.
+- Live DNS-01 acceptance against an operator-owned zone for each supported provider remains pending. An opt-in, manually triggered Cloudflare + Let's Encrypt Staging workflow is available, but it is not a production-acceptance claim until an operator runs it successfully.
 - Production-host acceptance for Windows IIS remains pending; hosted CI already exercises real Windows Server/IIS PFX import, SNI binding, TLS fingerprint verification, and rollback.
 - Apache/Caddy deployment and broader Nginx configuration automation; Nginx virtual-host configuration is still prepared manually.
 - Sensitive administrative reads of access-token inventory, approval queue, audit logs, SMTP/Webhook settings/events, Agent inventory, task/deployment history, renewal policies, and managed-certificate inventory/details/version history are audited; broader read-only and background audit policy remains part of V1.0 hardening.
