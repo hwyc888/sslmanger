@@ -77,7 +77,7 @@ Use a dedicated credential with only the DNS zone/record permissions needed to c
 
 DNS credentials are serialized and encrypted by the local Vault under the managed certificate's secret purpose. They are not returned by certificate APIs. Renewal decrypts the same credential set and uses the recorded DNS provider. Existing Cloudflare certificates that stored a single encrypted API token remain supported.
 
-Provider construction is covered by unit tests. CI Pebble integrations exercise generic HTTP-01 and wildcard DNS-01 issuance/renewal; the DNS-01 test uses a local challenge DNS server and verifies encrypted credential persistence/reuse, but does not call any cloud vendor API. Each provider still needs a controlled account/zone acceptance test before being described as production-verified.
+Provider construction is covered by unit tests. Cloudflare adapter API-contract tests verify scoped zone lookup, TXT creation/deletion, token authentication, and create/delete permission failures against a local API stub. CI Pebble integrations exercise generic HTTP-01 and wildcard DNS-01 issuance/renewal with a local challenge DNS server and verify encrypted credential persistence/reuse; neither test calls a cloud vendor's live API. Each provider still needs a controlled account/zone acceptance test before being described as production-verified.
 
 ## Not implied by this matrix
 
