@@ -10,7 +10,7 @@ A distribution is not production-certified until level 3 passes for the exact OS
 
 ## CI container smoke matrix
 
-The `linux-distro-container-smoke` workflow job runs the AMD64 installer package against these container user spaces:
+The `linux-distro-container-smoke` workflow job runs both the AMD64 Agent and Server installer packages against these container user spaces:
 
 | Distribution image | Image source | What this proves |
 |---|---|---|
@@ -20,16 +20,17 @@ The `linux-distro-container-smoke` workflow job runs the AMD64 installer package
 
 The container test verifies:
 
-- Agent and updater binaries execute on the image architecture.
+- Agent, updater and Server binaries execute on the image architecture.
 - Required account-management and filesystem tools are available.
-- The installer creates the restricted `sslguard` account and group.
-- Agent data-directory ownership and permissions are correct.
+- The Agent installer creates the restricted `sslguard` account and group; the Server installer creates the separate `sslguard-server` account and group.
+- Agent and Server data-directory ownership and permissions are correct.
 - The Agent and updater are installed with executable permissions.
-- The systemd unit contains the expected unprivileged service identity and filesystem sandboxing.
+- Both systemd units contain the expected unprivileged service identity and filesystem sandboxing.
 - The compatibility symlink is installed.
-- A second installer run preserves existing Agent configuration.
+- A second Agent installer run preserves existing Agent configuration, and a second Server installer run preserves its environment file.
+- The Server `--check-config` preflight succeeds under the unprivileged Server account.
 - The enrollment token is not left behind.
-- The test-only `--skip-enrollment` path does not start or enable a service.
+- The test-only Agent `--skip-enrollment` path and the Server installer do not start or enable a service.
 
 **Limitations:** the smoke test injects a `systemctl` stub because ordinary containers do not boot a systemd system manager. It does not test a real systemd daemon, reboot persistence, SELinux/AppArmor policy, vendor kernel behavior, Nginx reload, or a real mTLS heartbeat. The Kylin and UOS images are community-maintained test images, not vendor certification images.
 
