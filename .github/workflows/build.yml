@@ -549,14 +549,24 @@ jobs:
             dist/release/SHA256SUMS.sigstore.json
 
   retain-builds:
-    needs: test-and-build
-    if: ${{ success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    needs:
+      - test-and-build
+      - pebble-acme-integration
+      - pebble-dns01-integration
+      - pebble-eab-integration
+      - windows-service-smoke
+      - linux-server-systemd-smoke
+      - nginx-integration-smoke
+      - nginx-sudoers-integration-smoke
+      - iis-integration-smoke
+      - linux-agent-updater-systemd-smoke
+    if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       actions: write
     steps:
-      - name: Retain latest two successful workflow runs
+      - name: Retain recent main-branch build evidence
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         with:
           script: |
@@ -565,25 +575,36 @@ jobs:
             const current = await github.rest.actions.getWorkflowRun({
               owner, repo, run_id: currentId
             });
+            if (current.data.event !== 'push' || current.data.head_branch !== 'main') {
+              core.info('Skipping retention outside main-branch push runs.');
+              return;
+            }
             const workflowId = current.data.workflow_id;
             const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
               owner, repo, workflow_id: workflowId, per_page: 100
             });
-            const completed = runs.filter(run => run.status === 'completed' && run.id !== currentId);
-            const previous = completed.filter(run => run.conclusion === 'success')
+            const mainPushRuns = runs.filter(run =>
+              run.event === 'push' &&
+              run.head_branch === 'main' &&
+              run.status === 'completed' &&
+              run.id !== currentId
+            );
+            const previousSuccess = mainPushRuns
+              .filter(run => run.conclusion === 'success')
               .sort((a, b) => b.run_number - a.run_number)[0];
             const keep = new Set([currentId]);
-            if (previous) keep.add(previous.id);
-            core.info('Retaining workflow run IDs: ' + [...keep].join(', '));
-            for (const run of completed) {
-              if (keep.has(run.id)) continue;
+            if (previousSuccess) keep.add(previousSuccess.id);
+            core.info('Retaining current and previous successful main push runs: ' + [...keep].join(', '));
+            for (const run of mainPushRuns) {
+              // Keep failed/cancelled main runs for troubleshooting and audit.
+              if (run.conclusion !== 'success' || keep.has(run.id)) continue;
               try {
                 const latest = await github.rest.actions.getWorkflowRun({
                   owner, repo, run_id: run.id
                 });
                 if (latest.data.status !== 'completed') continue;
                 await github.rest.actions.deleteWorkflowRun({ owner, repo, run_id: run.id });
-                core.info('Deleted older completed workflow run ' + run.id);
+                core.info('Deleted older successful main push workflow run ' + run.id);
               } catch (err) {
                 if (err.status !== 404) throw err;
               }
