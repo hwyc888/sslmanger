@@ -179,6 +179,7 @@ jobs:
         run: |
           test -s "dist/release/sslguard-${VERSION}-windows-amd64.zip"
           test -s dist/windows-amd64/SSLGuard-Agent-Setup.exe
+          test -s dist/windows-amd64/SSLGuard-Agent-Uninstall.exe
           test -s "dist/release/sslguard-${VERSION}-linux-amd64.tar.gz"
           test -s "dist/release/sslguard-${VERSION}-linux-arm64.tar.gz"
           test -s "dist/release/sslguard-${VERSION}-linux-loong64.tar.gz"
