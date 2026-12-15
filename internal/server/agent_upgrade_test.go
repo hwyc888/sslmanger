@@ -89,7 +89,7 @@ func TestCreateAgentUpgradeRequiresBootstrapAdminAndSignsDigest(t *testing.T) {
 	found := false
 	for _, entry := range audit {
 		if entry.Actor == "bootstrap-admin" && entry.Action == "agent.upgrade.queue" &&
-			entry.Resource == "agent-upgrade-1/0.8.0" && entry.Result == "queued" {
+			entry.Resource == created.Task.ID && entry.Result == "queued" {
 			found = true
 			break
 		}
