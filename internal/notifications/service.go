@@ -143,12 +143,29 @@ func (s *Service) Send(ctx context.Context, event Event) error {
 	if cfg.SMTPHost == "" && cfg.WebhookURL == "" { return errors.New("no notification channel is configured") }
 	var failures []error
 	if cfg.SMTPHost != "" {
-		if err = s.sendSMTP(ctx, cfg, event); err != nil { failures = append(failures, fmt.Errorf("SMTP delivery failed: %w", err)) }
+		if err = s.sendSMTP(ctx, cfg, event); err != nil {
+			failures = append(failures, fmt.Errorf("SMTP delivery failed: %w", redactDeliveryError(err, cfg.SMTPUsername, cfg.SMTPPassword, cfg.WebhookToken)))
+		}
 	}
 	if cfg.WebhookURL != "" {
-		if err = s.sendWebhook(ctx, cfg, event); err != nil { failures = append(failures, fmt.Errorf("webhook delivery failed: %w", err)) }
+		if err = s.sendWebhook(ctx, cfg, event); err != nil {
+			failures = append(failures, fmt.Errorf("webhook delivery failed: %w", redactDeliveryError(err, cfg.SMTPUsername, cfg.SMTPPassword, cfg.WebhookToken)))
+		}
 	}
 	return errors.Join(failures...)
+}
+
+func redactDeliveryError(err error, secrets ...string) error {
+	if err == nil {
+		return nil
+	}
+	message := err.Error()
+	for _, secret := range secrets {
+		if secret != "" {
+			message = strings.ReplaceAll(message, secret, "[REDACTED]")
+		}
+	}
+	return errors.New(message)
 }
 
 func (s *Service) load() (storedConfig, error) {
