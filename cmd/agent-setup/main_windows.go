@@ -30,25 +30,35 @@ const (
 var setupVersion = "0.7.0"
 
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == "--version" {
-		fmt.Printf("SSLGuard Agent Setup %s\n", setupVersion)
-		return
+	rawArgs := os.Args[1:]
+	programFilesOverride, programDataOverride, args, err := parseAcceptanceInstallRoots(rawArgs)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
 	}
-	if len(os.Args) == 2 && os.Args[1] == "--check-package" {
-		if _, err := validatePackage(); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+	if len(args) == 1 {
+		switch args[0] {
+		case "--version":
+			fmt.Printf("SSLGuard Agent Setup %s\n", setupVersion)
+			return
+		case "--check-package":
+			if _, err := validatePackage(); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			fmt.Println("SSLGuard Agent installation package is valid.")
+			return
 		}
-		fmt.Println("SSLGuard Agent installation package is valid.")
-		return
 	}
+
 	uninstallerExecutable := strings.EqualFold(filepath.Base(os.Args[0]), "SSLGuard-Agent-Uninstall.exe")
-	uninstallMode := uninstallerExecutable || len(os.Args) >= 2 && os.Args[1] == "--uninstall"
-	purgeData := len(os.Args) == 2 && os.Args[1] == "--purge-data" && uninstallerExecutable ||
-		len(os.Args) == 3 && os.Args[1] == "--uninstall" && os.Args[2] == "--purge-data"
-	if uninstallMode && (len(os.Args) > 3 || len(os.Args) == 2 && !uninstallerExecutable && os.Args[1] != "--uninstall" ||
-		len(os.Args) == 3 && !(os.Args[1] == "--uninstall" && os.Args[2] == "--purge-data")) ||
-		!uninstallMode && len(os.Args) != 1 {
+	uninstallMode := uninstallerExecutable || len(args) > 0 && args[0] == "--uninstall"
+	purgeData := uninstallerExecutable && len(args) == 1 && args[0] == "--purge-data" ||
+		!uninstallerExecutable && len(args) == 2 && args[0] == "--uninstall" && args[1] == "--purge-data"
+	validUninstallArgs := uninstallerExecutable && (len(args) == 0 || len(args) == 1 && args[0] == "--purge-data") ||
+		!uninstallerExecutable && (len(args) == 1 && args[0] == "--uninstall" ||
+			len(args) == 2 && args[0] == "--uninstall" && args[1] == "--purge-data")
+	if uninstallMode && !validUninstallArgs || !uninstallMode && len(args) != 0 {
 		fmt.Fprintln(os.Stderr, "Usage: SSLGuard-Agent-Setup.exe [--version | --check-package | --uninstall [--purge-data]]")
 		os.Exit(2)
 	}
@@ -61,7 +71,7 @@ func main() {
 		os.Exit(1)
 	}
 	if !elevated {
-		if err := relaunchElevated(os.Args[1:]); err != nil {
+		if err := relaunchElevated(rawArgs); err != nil {
 			fmt.Fprintf(os.Stderr, "安装需要管理员权限，且无法启动 UAC 提权：%v\n", err)
 			pause(reader)
 			os.Exit(1)
@@ -70,7 +80,7 @@ func main() {
 	}
 
 	if uninstallMode {
-		if err := uninstall(purgeData); err != nil {
+		if err := uninstall(purgeData, programFilesOverride, programDataOverride); err != nil {
 			fmt.Fprintf(os.Stderr, "卸载未完成：%v\n", err)
 			pause(reader)
 			os.Exit(1)
@@ -89,7 +99,7 @@ func main() {
 	fmt.Println("此程序会自动注册 Agent、安装 Windows 服务并设置开机启动。")
 	fmt.Println("无需 PowerShell。")
 
-	if err := install(reader); err != nil {
+	if err := install(reader, programFilesOverride, programDataOverride); err != nil {
 		fmt.Printf("\n安装未完成：%v\n", err)
 		fmt.Println("修复问题后可以重新双击本安装程序继续；已完成的注册身份会保留。")
 		pause(reader)
@@ -106,9 +116,15 @@ func main() {
 	pause(reader)
 }
 
-func uninstall(purgeData bool) error {
-	programFiles := os.Getenv("ProgramFiles")
-	programData := os.Getenv("ProgramData")
+func uninstall(purgeData bool, programFilesOverride, programDataOverride string) error {
+	programFiles := programFilesOverride
+	if programFiles == "" {
+		programFiles = os.Getenv("ProgramFiles")
+	}
+	programData := programDataOverride
+	if programData == "" {
+		programData = os.Getenv("ProgramData")
+	}
 	if programFiles == "" || programData == "" {
 		return errors.New("Windows 未提供 ProgramFiles 或 ProgramData 系统目录")
 	}
@@ -171,8 +187,7 @@ func uninstall(purgeData bool) error {
 	fmt.Println("LocalMachine 证书存储未被修改，以免删除其他服务共用的证书。")
 	return nil
 }
-
-func install(reader *bufio.Reader) error {
+func install(reader *bufio.Reader, programFilesOverride, programDataOverride string) error {
 	packageDir, err := executableDirectory()
 	if err != nil {
 		return err
@@ -184,8 +199,14 @@ func install(reader *bufio.Reader) error {
 		return err
 	}
 
-	programFiles := os.Getenv("ProgramFiles")
-	programData := os.Getenv("ProgramData")
+	programFiles := programFilesOverride
+	if programFiles == "" {
+		programFiles = os.Getenv("ProgramFiles")
+	}
+	programData := programDataOverride
+	if programData == "" {
+		programData = os.Getenv("ProgramData")
+	}
 	if programFiles == "" || programData == "" {
 		return errors.New("Windows 未提供 ProgramFiles 或 ProgramData 系统目录")
 	}
@@ -519,38 +540,40 @@ func copyFileAtomic(source, destination string) error {
 	}
 	defer input.Close()
 
-	tempPath := destination + ".new"
-	_ = os.Remove(tempPath)
-	output, err := os.OpenFile(tempPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0755)
+	output, err := os.CreateTemp(filepath.Dir(destination), filepath.Base(destination)+".*.new")
 	if err != nil {
-		return err
+		return fmt.Errorf("create temporary file for %s: %w", destination, err)
 	}
+	tempPath := output.Name()
 	_, copyErr := io.Copy(output, input)
 	if copyErr == nil {
 		copyErr = output.Sync()
 	}
+	if copyErr == nil {
+		copyErr = output.Chmod(0755)
+	}
 	closeErr := output.Close()
 	if copyErr != nil {
 		_ = os.Remove(tempPath)
-		return copyErr
+		return fmt.Errorf("write temporary file for %s: %w", destination, copyErr)
 	}
 	if closeErr != nil {
 		_ = os.Remove(tempPath)
-		return closeErr
+		return fmt.Errorf("close temporary file for %s: %w", destination, closeErr)
 	}
 	from, err := windows.UTF16PtrFromString(tempPath)
 	if err != nil {
 		_ = os.Remove(tempPath)
-		return err
+		return fmt.Errorf("encode temporary path %s: %w", tempPath, err)
 	}
 	to, err := windows.UTF16PtrFromString(destination)
 	if err != nil {
 		_ = os.Remove(tempPath)
-		return err
+		return fmt.Errorf("encode destination path %s: %w", destination, err)
 	}
 	if err := windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH); err != nil {
 		_ = os.Remove(tempPath)
-		return err
+		return fmt.Errorf("replace %s: %w", destination, err)
 	}
 	return nil
 }
