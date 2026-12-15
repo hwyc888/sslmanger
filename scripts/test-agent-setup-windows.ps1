@@ -77,6 +77,9 @@ function Invoke-NativeSetup([string[]]$Arguments = @(), [switch]$Uninstaller) {
   if ($stdout) { Write-Host $stdout }
   if ($stderr) { Write-Host $stderr }
   if ($process.ExitCode -ne 0) {
+    if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
+      Show-ServiceDiagnostics
+    }
     throw "Native setup command failed with exit code $($process.ExitCode): $($Arguments -join ' ')"
   }
 }
