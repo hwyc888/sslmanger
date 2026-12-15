@@ -30,6 +30,9 @@ function Show-ServiceDiagnostics {
   Write-Host "----- Isolated install/data ACLs -----"
   if (Test-Path -LiteralPath $installDir) { & icacls.exe $installDir }
   if (Test-Path -LiteralPath $dataDir) { & icacls.exe $dataDir }
+  foreach ($protectedFile in @($configPath, (Join-Path $dataDir 'agent.crt'), (Join-Path $dataDir 'agent.key'))) {
+    if (Test-Path -LiteralPath $protectedFile) { & icacls.exe $protectedFile }
+  }
   if (Test-Path -LiteralPath $serviceLogPath) {
     Write-Host "----- SSLGuard Agent service error log -----"
     Get-Content -LiteralPath $serviceLogPath -Tail 80
