@@ -22,7 +22,7 @@ if [ ! -r /etc/os-release ]; then
   exit 1
 fi
 
-for required in groupadd useradd usermod getent install chown chmod ln mktemp id stat grep; do
+for required in groupadd useradd usermod getent install chown chmod ln mktemp id stat grep find sha256sum; do
   if ! command -v "$required" >/dev/null 2>&1; then
     echo "The base image is missing required system command: $required" >&2
     exit 1
