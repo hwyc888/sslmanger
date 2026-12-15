@@ -523,7 +523,7 @@ jobs:
           printf 'SSLGuard release signing smoke\n' > artifact
           sha256sum artifact > SHA256SUMS
           cosign generate-key-pair
-          cosign sign-blob --key cosign.key --tlog-upload=false --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+          cosign sign-blob --use-signing-config=false --key cosign.key --tlog-upload=false --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
           cosign verify-blob --key cosign.pub --insecure-ignore-tlog --bundle SHA256SUMS.sigstore.json SHA256SUMS
 
   publish-release:
