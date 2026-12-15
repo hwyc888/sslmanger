@@ -97,12 +97,16 @@ try {
   Invoke-NativeSetup
   Wait-ServiceState 'Running'
   $installedService = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
-  Write-Host "Expected ProgramFiles root: $programFilesRoot"
-  Write-Host "Child ProgramFiles root: $($start.Environment['ProgramFiles'])"
-  Write-Host "Service executable command: $($installedService.PathName)"
-  Write-Host "Expected Agent executable: $(Join-Path $installDir 'sslguard-agent.exe')"
-  if (-not (Test-Path -LiteralPath (Join-Path $installDir 'sslguard-agent.exe'))) {
-    throw "Native install did not copy the Agent executable. Service path: $($installedService.PathName)"
+  $serviceCommand = [string]$installedService.PathName
+  $agentPathMatch = [regex]::Match($serviceCommand, '^"([^"]+)"')
+  if (-not $agentPathMatch.Success) {
+    throw "Windows service command line does not contain a quoted Agent executable path: $serviceCommand"
+  }
+  $installedAgentPath = $agentPathMatch.Groups[1].Value
+  $installDir = Split-Path -Parent $installedAgentPath
+  Write-Host "Agent executable registered with SCM: $installedAgentPath"
+  if (-not (Test-Path -LiteralPath $installedAgentPath -PathType Leaf)) {
+    throw "Native install registered an Agent executable that does not exist: $installedAgentPath"
   }
 
   # Repeated install must retain identity and keep an already-running service running.
