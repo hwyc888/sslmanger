@@ -1,6 +1,6 @@
 # Release and artifact verification
 
-SSLGuard publishes versioned Windows and Linux AMD64 packages from semantic-version Git tags. The release workflow runs only after the normal UI build, installer syntax checks, Go tests, vet, and both platform cross-builds succeed.
+SSLGuard publishes versioned Windows and Linux AMD64 packages from semantic-version Git tags. The release workflow runs only after the UI build, installer syntax checks, Go tests, vet, Windows/Linux cross-builds, Pebble ACME/DNS-01/EAB, Nginx/IIS and service/updater acceptance jobs, and the Cosign local sign/verify smoke test succeed.
 
 ## Prepare a release
 
