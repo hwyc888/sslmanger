@@ -3,22 +3,22 @@
 This runbook separates three different levels of evidence. They must not be conflated:
 
 1. **Cross-compilation** proves the Go toolchain can produce a binary for a CPU architecture.
-2. **Container smoke** exercises Agent/Server installers against Kylin and UOS user spaces with a stub for `systemctl`, and separately checks Server/Agent/Updater binary execution in the official openEuler minimal image. It does not boot systemd or prove kernel/service-manager behavior.
+2. **Container smoke** exercises Agent/Server installers against openEuler, Kylin and UOS user spaces with a stub for `systemctl`. The openEuler minimal image receives the required account-management tools and systemd unit directory during test setup. It does not boot systemd or prove kernel/service-manager behavior.
 3. **Physical/VM host acceptance** runs the real installer on the target distribution, starts the real systemd service, and verifies heartbeat, certificate deployment, restart, upgrade and rollback.
 
 A distribution is not production-certified until level 3 passes for the exact OS release, CPU architecture and relevant hardware/kernel combination.
 
 ## CI container smoke matrix
 
-The `linux-distro-container-smoke` workflow job runs Kylin and UOS AMD64 Agent/Server installer tests, plus a binary-only smoke in the official openEuler minimal image:
+The `linux-distro-container-smoke` workflow job runs AMD64 Agent/Server installer tests in all three container user spaces:
 
 | Distribution image | Image source | What this proves |
 |---|---|---|
-| openEuler 24.03 LTS SP3 | Official openEuler image | Full Server/Agent installer user-space smoke after provisioning shadow/util-linux; systemctl is stubbed |
+| openEuler 24.03 LTS SP3 | Official openEuler image | Full Server/Agent installer user-space smoke after provisioning shadow/util-linux and the systemd unit directory; systemctl is stubbed |
 | Kylin Server V10 SP3 | Community-maintained container image | Kylin V10 SP3 user-space smoke only |
 | UnionTech UOS Server V20 1070 | Community-maintained container image | UOS V20 1070 user-space smoke only |
 
-For Kylin and UOS, the installer container test verifies:
+For all three distributions, the installer container test verifies:
 
 - Agent, updater and Server binaries execute on the image architecture.
 - Required account-management and filesystem tools are available.
