@@ -4,7 +4,7 @@ SSLGuard supports Bootstrap-Admin-initiated upgrades for Linux/AMD64 and Windows
 
 ## Bootstrap an existing Agent once
 
-Automatic upgrades require Agent version `0.7.0` or later because earlier signed-task Agents do not contain the updater helper. Install the first updater-capable release manually with the normal Linux or Windows Agent installer. The installer preserves `agent.json`, the mTLS identity, the pinned task-signing key, and the server CA trust. The server rejects remote upgrade requests for Agents that report a version older than `0.7.0` or no valid version.
+Automatic upgrades require Agent version `0.7.0` or later because earlier signed-task Agents do not contain the updater helper. Install the first updater-capable release manually with the normal Linux installer or the Windows `SSLGuard-Agent-Setup.exe` from the complete Windows AMD64 ZIP (see [Windows Agent installation](WINDOWS_AGENT_INSTALLATION.md)). The installer preserves `agent.json`, the mTLS identity, the pinned task-signing key, and the server CA trust. The server rejects remote upgrade requests for Agents that report a version older than `0.7.0` or no valid version.
 
 After this one-time bootstrap, subsequent releases can be queued through the upgrade API.
 

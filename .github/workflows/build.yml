@@ -94,6 +94,7 @@ jobs:
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${GITHUB_SHA}" -o dist/windows-amd64/sslguard-server.exe ./cmd/server
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${GITHUB_SHA} -X github.com/hwyc888/sslmanger/internal/agent.Version=${VERSION}" -o dist/windows-amd64/sslguard-agent.exe ./cmd/agent
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dist/windows-amd64/sslguard-agent-updater.exe ./cmd/agent-updater
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.setupVersion=${VERSION}" -o dist/windows-amd64/SSLGuard-Agent-Setup.exe ./cmd/agent-setup
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dist/windows-amd64/sslguard-backup.exe ./cmd/sslguard-backup
           cp README.md dist/windows-amd64/README.md
           cp scripts/install-agent-windows.ps1 dist/windows-amd64/
@@ -101,6 +102,7 @@ jobs:
           cp scripts/install-server-windows.ps1 dist/windows-amd64/
           cp scripts/uninstall-server-windows.ps1 dist/windows-amd64/
           cp docs/IIS_DEPLOYMENT.md dist/windows-amd64/
+          cp docs/WINDOWS_AGENT_INSTALLATION.md dist/windows-amd64/
           cp docs/WINDOWS_SERVER_INSTALLATION.md dist/windows-amd64/
 
       - name: Build Linux AMD64
@@ -132,6 +134,7 @@ jobs:
       - name: Verify release package contents and checksums
         run: |
           test -s "dist/release/sslguard-${VERSION}-windows-amd64.zip"
+          test -s dist/windows-amd64/SSLGuard-Agent-Setup.exe
           test -s "dist/release/sslguard-${VERSION}-linux-amd64.tar.gz"
           test -s "dist/release/sslguard-agent-${VERSION}-windows-amd64.exe"
           test -s "dist/release/sslguard-agent-${VERSION}-linux-amd64"
@@ -376,6 +379,10 @@ jobs:
           go build -trimpath -o dist/windows-agent-updater-smoke/sslguard-agent.exe ./cmd/agent
           go build -trimpath -ldflags "-X main.version=0.6.0 -X github.com/hwyc888/sslmanger/internal/agent.Version=0.6.0" -o dist/windows-agent-updater-smoke/sslguard-agent-previous.exe ./cmd/agent
           go build -trimpath -o dist/windows-agent-updater-smoke/sslguard-agent-updater.exe ./cmd/agent-updater
+          go test ./cmd/agent-setup
+          go build -trimpath -o dist/windows-agent-updater-smoke/SSLGuard-Agent-Setup.exe ./cmd/agent-setup
+          & .\dist\windows-agent-updater-smoke\SSLGuard-Agent-Setup.exe --check-package
+          if ($LASTEXITCODE -ne 0) { throw "Native Agent setup package validation failed." }
 
       - name: Exercise Windows Agent updater SCM and watchdog rollback
         shell: pwsh

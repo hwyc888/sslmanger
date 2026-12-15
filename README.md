@@ -128,10 +128,11 @@ See [Automation and notifications](docs/AUTOMATION_AND_NOTIFICATIONS.md) for ren
 
 For the built-in self-signed control-center certificate, copy `agent-ca.crt` to the target server through a trusted channel and verify its SHA-256 fingerprint from the server startup log.
 
-```powershell
-.\sslguard-agent.exe enroll --server https://sslguard.example.com:8443 --token ONE_TIME_TOKEN --name web-01 --server-ca .\agent-ca.crt --data-dir C:\ProgramData\SSLGuard\Agent
-.\sslguard-agent.exe run --config C:\ProgramData\SSLGuard\Agent\agent.json
-```
+### Windows 10 / Windows Server
+
+The Windows release ZIP includes `SSLGuard-Agent-Setup.exe`. Extract the complete ZIP and double-click this setup executable. Approve the Windows UAC prompt, then enter the control-center HTTPS URL, one-time enrollment token, Agent display name, and (when using the built-in self-signed control-center TLS certificate) the verified `agent-ca.crt` path. The installer enrolls the Agent, protects its mTLS identity, registers the `SSLGuardAgent` automatic Windows service, configures updater rollback, and starts it. No PowerShell or manual service commands are required. Do not double-click `sslguard-agent.exe` itself; it is the background service worker.
+
+See [Windows Agent installation](docs/WINDOWS_AGENT_INSTALLATION.md) for first install, verification, upgrade and recovery steps.
 
 The Agent reports heartbeat and polls the durable task queue over mTLS. On first poll it pins the server's Ed25519 task-signing public key in `agent.json`; every task is verified before execution. Upgrade the server before upgrading Agents: legacy Agents receive HTTP 426 and cannot claim tasks until updated. Bootstrap Admins can queue a signed Agent upgrade using a digest from the Sigstore-verified release manifest after each Agent has been manually bootstrapped once to version 0.7.0 or later. Linux and Windows use separate updater helpers with SHA-256 verification, atomic replacement, first-start confirmation, and rollback. Arbitrary shell/PowerShell execution is intentionally unsupported. See [Signed Agent task payloads](docs/AGENT_TASK_SIGNING.md) and [Secure Agent updates](docs/AGENT_UPDATES.md).
 
