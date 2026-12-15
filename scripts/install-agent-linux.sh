@@ -18,6 +18,7 @@ SUDOERS_FILE="/etc/sudoers.d/sslguard-nginx"
 UNIT_FILE="/etc/systemd/system/sslguard-agent.service"
 SUDOERS_TMP=""
 TTY_STATE=""
+ENROLL_TOKEN_FILE=""
 was_active=0
 had_unit=0
 had_config=0
@@ -29,6 +30,9 @@ cleanup() {
   fi
   if [ -n "$SUDOERS_TMP" ]; then
     rm -f "$SUDOERS_TMP"
+  fi
+  if [ -n "$ENROLL_TOKEN_FILE" ]; then
+    rm -f "$ENROLL_TOKEN_FILE"
   fi
   if [ "$was_active" -eq 1 ]; then
     systemctl start sslguard-agent.service >/dev/null 2>&1 || true
@@ -97,6 +101,14 @@ if ! command -v runuser >/dev/null 2>&1 && ! command -v su >/dev/null 2>&1; then
   echo "runuser or su is required to enroll the Agent as its restricted service account." >&2
   exit 1
 fi
+
+run_as_sslguard() {
+  if command -v runuser >/dev/null 2>&1; then
+    runuser -u sslguard -- "$@"
+  else
+    su -s /bin/sh -c 'exec "$@"' sslguard sh "$@"
+  fi
+}
 
 if [ -f "$SCRIPT_DIR/sslguard-agent.service" ]; then
   UNIT_SOURCE="$SCRIPT_DIR/sslguard-agent.service"
@@ -213,7 +225,13 @@ if [ "$SKIP_ENROLL" -eq 0 ] && [ ! -f "$DATA_DIR/agent.json" ]; then
   IFS= read -r SERVER_CA
   [ -n "$SERVER_CA" ] || SERVER_CA="$DEFAULT_CA"
 
-    if [ -n "$SERVER_CA" ]; then
+    ENROLL_TOKEN_FILE=$(mktemp "$DATA_DIR/.enrollment-token.XXXXXX")
+  printf '%s' "$ENROLL_TOKEN" > "$ENROLL_TOKEN_FILE"
+  chown sslguard:sslguard "$ENROLL_TOKEN_FILE"
+  chmod 0400 "$ENROLL_TOKEN_FILE"
+  unset ENROLL_TOKEN
+
+  if [ -n "$SERVER_CA" ]; then
     case "$SERVER_CA" in
       /*) ;;
       *) SERVER_CA="$SCRIPT_DIR/$SERVER_CA" ;;
@@ -224,19 +242,12 @@ if [ "$SKIP_ENROLL" -eq 0 ] && [ ! -f "$DATA_DIR/agent.json" ]; then
     fi
     install -o root -g sslguard -m 0644 "$SERVER_CA" "$DATA_DIR/server-ca-input.crt"
     SERVER_CA="$DATA_DIR/server-ca-input.crt"
-    if command -v runuser >/dev/null 2>&1; then
-      runuser -u sslguard -- "$DATA_BIN_DIR/sslguard-agent" enroll --server "$SERVER_URL" --token "$ENROLL_TOKEN" --name "$AGENT_NAME" --server-ca "$SERVER_CA" --data-dir "$DATA_DIR"
-    else
-      su -s /bin/sh -c 'exec "$@"' sslguard sh "$DATA_BIN_DIR/sslguard-agent" enroll --server "$SERVER_URL" --token "$ENROLL_TOKEN" --name "$AGENT_NAME" --server-ca "$SERVER_CA" --data-dir "$DATA_DIR"
-    fi
+    run_as_sslguard "$DATA_BIN_DIR/sslguard-agent" enroll --server "$SERVER_URL" --token-file "$ENROLL_TOKEN_FILE" --name "$AGENT_NAME" --server-ca "$SERVER_CA" --data-dir "$DATA_DIR"
   else
-    if command -v runuser >/dev/null 2>&1; then
-      runuser -u sslguard -- "$DATA_BIN_DIR/sslguard-agent" enroll --server "$SERVER_URL" --token "$ENROLL_TOKEN" --name "$AGENT_NAME" --data-dir "$DATA_DIR"
-    else
-      su -s /bin/sh -c 'exec "$@"' sslguard sh "$DATA_BIN_DIR/sslguard-agent" enroll --server "$SERVER_URL" --token "$ENROLL_TOKEN" --name "$AGENT_NAME" --data-dir "$DATA_DIR"
-    fi
+    run_as_sslguard "$DATA_BIN_DIR/sslguard-agent" enroll --server "$SERVER_URL" --token-file "$ENROLL_TOKEN_FILE" --name "$AGENT_NAME" --data-dir "$DATA_DIR"
   fi
-  unset ENROLL_TOKEN
+  rm -f "$ENROLL_TOKEN_FILE"
+  ENROLL_TOKEN_FILE=""
   rm -f "$DATA_DIR/server-ca-input.crt"
   chown -R sslguard:sslguard "$DATA_DIR"
   chmod 0700 "$DATA_DIR"
