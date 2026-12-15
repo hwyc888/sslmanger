@@ -13,6 +13,7 @@ $programDataRoot = Join-Path $testRoot 'ProgramData'
 $installDir = Join-Path $programFilesRoot 'SSLGuard'
 $dataDir = Join-Path $programDataRoot 'SSLGuard\Agent'
 $configPath = Join-Path $dataDir 'agent.json'
+$serviceLogPath = Join-Path $dataDir 'agent-service.log'
 
 function Show-ServiceDiagnostics {
   Write-Host "----- SSLGuardAgent SCM diagnostics -----"
@@ -29,6 +30,10 @@ function Show-ServiceDiagnostics {
   Write-Host "----- Isolated install/data ACLs -----"
   if (Test-Path -LiteralPath $installDir) { & icacls.exe $installDir }
   if (Test-Path -LiteralPath $dataDir) { & icacls.exe $dataDir }
+  if (Test-Path -LiteralPath $serviceLogPath) {
+    Write-Host "----- SSLGuard Agent service error log -----"
+    Get-Content -LiteralPath $serviceLogPath -Tail 80
+  }
   $since = (Get-Date).AddMinutes(-5)
   foreach ($logName in @('System','Application')) {
     Write-Host "----- Recent $logName events -----"
