@@ -232,6 +232,34 @@ CREATE INDEX IF NOT EXISTS idx_notification_events_pending ON notification_event
 	if err != nil {
 		return err
 	}
+	if _, err := db.Exec(`
+CREATE TRIGGER IF NOT EXISTS audit_logs_immutable_update
+BEFORE UPDATE ON audit_logs
+BEGIN
+	SELECT RAISE(ABORT, 'audit log entries are immutable');
+END;
+`); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`
+CREATE TRIGGER IF NOT EXISTS audit_logs_prevent_replace
+BEFORE INSERT ON audit_logs
+WHEN EXISTS (SELECT 1 FROM audit_logs WHERE id=NEW.id)
+BEGIN
+	SELECT RAISE(ABORT, 'audit log entries are immutable');
+END;
+`); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`
+CREATE TRIGGER IF NOT EXISTS audit_logs_immutable_delete
+BEFORE DELETE ON audit_logs
+BEGIN
+	SELECT RAISE(ABORT, 'audit log entries are immutable');
+END;
+`); err != nil {
+		return err
+	}
 	if err := migrateDomainGroups(db); err != nil {
 		return err
 	}

@@ -120,6 +120,8 @@ Never delete the original directory or backup as part of the acceptance test. Lo
 - [ ] Verify revoked/expired requester tokens cannot execute pending approvals.
 - [ ] Verify only Bootstrap Admin can run the DNS permission test; Operator can submit an issuance request but cannot perform the live DNS write test. Confirm the audit event records provider/domain/outcome only and never credentials.
 - [ ] Inspect audit logs and confirm they contain actor, resource identifiers, and outcomes but no credentials, raw tokens, private keys, EAB secrets, or PFX passwords.
+- [ ] Verify direct SQL UPDATE, DELETE, and INSERT OR REPLACE attempts against existing audit records are rejected while new audit entries can still be appended.
+- [ ] Protect the database file and data directory: SQLite append-only triggers guard normal database writes but are not cryptographic tamper evidence against an administrator who can replace the database or drop its triggers.
 
 See `SECURITY_ACCEPTANCE.md`, `SCOPED_ACCESS_TOKENS.md`, and `APPROVAL_WORKFLOW.md` for the automated policy and recovery coverage.
 
