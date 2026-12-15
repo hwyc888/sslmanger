@@ -134,10 +134,6 @@ The Windows release ZIP includes `SSLGuard-Agent-Setup.exe`. Extract the complet
 
 See [Windows Agent installation](docs/WINDOWS_AGENT_INSTALLATION.md) for first install, verification, upgrade and recovery steps.
 
-### Linux
-
-Linux enrollment and service installation continue to use the documented shell installer and systemd unit:
-
 The Agent reports heartbeat and polls the durable task queue over mTLS. On first poll it pins the server's Ed25519 task-signing public key in `agent.json`; every task is verified before execution. Upgrade the server before upgrading Agents: legacy Agents receive HTTP 426 and cannot claim tasks until updated. Bootstrap Admins can queue a signed Agent upgrade using a digest from the Sigstore-verified release manifest after each Agent has been manually bootstrapped once to version 0.7.0 or later. Linux and Windows use separate updater helpers with SHA-256 verification, atomic replacement, first-start confirmation, and rollback. Arbitrary shell/PowerShell execution is intentionally unsupported. See [Signed Agent task payloads](docs/AGENT_TASK_SIGNING.md) and [Secure Agent updates](docs/AGENT_UPDATES.md).
 
 ## Linux
