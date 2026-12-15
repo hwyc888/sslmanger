@@ -219,9 +219,6 @@ func install(reader *bufio.Reader, programFilesOverride, programDataOverride str
 	if err := os.MkdirAll(dataDir, 0700); err != nil {
 		return fmt.Errorf("创建 Agent 数据目录：%w", err)
 	}
-	if err := protectDataDirectory(dataDir); err != nil {
-		return err
-	}
 
 	manager, err := mgr.Connect()
 	if err != nil {
@@ -258,6 +255,10 @@ func install(reader *bufio.Reader, programFilesOverride, programDataOverride str
 				return err
 			}
 		}
+	}
+
+	if err := protectDataDirectory(dataDir); err != nil {
+		return err
 	}
 
 	restartExistingOnFailure := serviceExists && wasRunning
