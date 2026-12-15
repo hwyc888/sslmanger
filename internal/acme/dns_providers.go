@@ -102,16 +102,7 @@ func newDNS01Provider(name string, credentials map[string]string) (challenge.Pro
 		return provider, nil
 
 	case "digitalocean":
-		if credentials["authToken"] == "" {
-			return nil, errors.New("DigitalOcean API token is required")
-		}
-		config := digitalocean.NewDefaultConfig()
-		config.AuthToken = credentials["authToken"]
-		provider, err := digitalocean.NewDNSProviderConfig(config)
-		if err != nil {
-			return nil, errors.New("configure DigitalOcean DNS provider")
-		}
-		return provider, nil
+		return newDigitalOceanDNS01Provider(credentials["authToken"], "")
 
 	default:
 		return nil, errors.New("unsupported DNS-01 provider; choose Cloudflare, AliDNS, Tencent Cloud DNSPod, AWS Route 53, or DigitalOcean")
@@ -198,6 +189,23 @@ func newCloudflareDNS01Provider(token, baseURL string) (challenge.Provider, erro
 	provider, err := cloudflare.NewDNSProviderConfig(config)
 	if err != nil {
 		return nil, errors.New("configure Cloudflare DNS provider")
+	}
+	return provider, nil
+}
+
+
+// newDigitalOceanDNS01Provider keeps the production API endpoint unchanged;
+// baseURL is supplied only by the local API-contract tests.
+func newDigitalOceanDNS01Provider(token, baseURL string) (challenge.Provider, error) {
+	if token == "" {
+		return nil, errors.New("DigitalOcean API token is required")
+	}
+	config := digitalocean.NewDefaultConfig()
+	config.AuthToken = token
+	config.BaseURL = baseURL
+	provider, err := digitalocean.NewDNSProviderConfig(config)
+	if err != nil {
+		return nil, errors.New("configure DigitalOcean DNS provider")
 	}
 	return provider, nil
 }
