@@ -14,7 +14,7 @@ The `linux-distro-container-smoke` workflow job runs Kylin and UOS AMD64 Agent/S
 
 | Distribution image | Image source | What this proves |
 |---|---|---|
-| openEuler 24.03 LTS SP3 | Official openEuler minimal image | Server/Agent/Updater binary runtime only; image omits account-management utilities, so installer execution is not claimed |
+| openEuler 24.03 LTS SP3 | Official openEuler image | Full Server/Agent installer user-space smoke after provisioning shadow/util-linux; systemctl is stubbed |
 | Kylin Server V10 SP3 | Community-maintained container image | Kylin V10 SP3 user-space smoke only |
 | UnionTech UOS Server V20 1070 | Community-maintained container image | UOS V20 1070 user-space smoke only |
 
