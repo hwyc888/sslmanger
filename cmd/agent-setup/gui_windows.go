@@ -98,7 +98,6 @@ func runGUI() {
 
 	instance, _, _ := guiGetModuleHandle.Call(0)
 	className, _ := syscall.UTF16PtrFromString(guiWindowClass)
-	title, _ := syscall.UTF16PtrFromString("SSLGuard Agent 安装向导")
 	background := uintptr(6) // COLOR_WINDOW + 1
 	class := guiWindowClassEx{
 		Size: uint32(unsafe.Sizeof(guiWindowClassEx{})),
