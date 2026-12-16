@@ -8,7 +8,7 @@ UNINSTALL_SCRIPT="$SCRIPT_DIR/uninstall-server-linux.sh"
 SERVICE="sslguard-server.service"
 DATA_DIR="/var/lib/sslguard-server"
 ENV_FILE="/etc/sslguard/server.env"
-PORT=8443
+PORT=18443
 MARKER="$DATA_DIR/upgrade-preservation-marker.txt"
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -56,6 +56,7 @@ if ! grep -Fqx 'SSLGUARD_SERVER_NAMES=' "$ENV_FILE"; then
   echo "Installer did not enable automatic local TLS SAN discovery." >&2
   exit 1
 fi
+sed -i "s|^SSLGUARD_LISTEN=.*|SSLGUARD_LISTEN=0.0.0.0:$PORT|" "$ENV_FILE"
 sed -i 's|^SSLGUARD_HTTP01_PORT=.*|SSLGUARD_HTTP01_PORT=18080|' "$ENV_FILE"
 systemctl daemon-reload
 systemctl enable --now "$SERVICE"
