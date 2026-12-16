@@ -130,7 +130,18 @@ if ! getent group sslguard >/dev/null 2>&1; then
   groupadd --system sslguard
 fi
 NOLOGIN=$(command -v nologin 2>/dev/null || true)
-[ -n "$NOLOGIN" ] || NOLOGIN="/usr/sbin/nologin"
+if [ -z "$NOLOGIN" ]; then
+  for candidate in /usr/sbin/nologin /sbin/nologin; do
+    if [ -x "$candidate" ]; then
+      NOLOGIN="$candidate"
+      break
+    fi
+  done
+fi
+if [ -z "$NOLOGIN" ] || [ ! -x "$NOLOGIN" ]; then
+  echo "A nologin shell is required for the restricted sslguard Agent account." >&2
+  exit 1
+fi
 if ! id sslguard >/dev/null 2>&1; then
   useradd --system --home "$DATA_DIR" --shell "$NOLOGIN" --gid sslguard sslguard
 else
@@ -162,7 +173,7 @@ chmod 2770 /etc/sslguard /etc/sslguard/certs /etc/sslguard/backups
 
 # The Nginx allowlist is optional for heartbeat-only Agents. When sudo and
 # visudo are installed, validate the exact two-command rule before enabling it.
-if command -v sudo >/dev/null 2>&1 && command -v visudo >/dev/null 2>&1 && [ -x /usr/bin/systemctl ]; then
+if command -v sudo >/dev/null 2>&1 && command -v visudo >/dev/null 2>&1 && [ -x /usr/bin/systemctl ] && [ -d /etc/sudoers.d ]; then
   SUDOERS_TMP=$(mktemp)
   cat > "$SUDOERS_TMP" <<'EOF'
 sslguard ALL=(root) NOPASSWD: /usr/sbin/nginx -t, /usr/bin/systemctl reload nginx

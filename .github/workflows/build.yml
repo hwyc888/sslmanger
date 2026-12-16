@@ -55,7 +55,7 @@ jobs:
 
       - name: Validate installer scripts
         run: |
-          sh -n scripts/install-agent-linux.sh scripts/uninstall-agent-linux.sh scripts/install-server-linux.sh scripts/uninstall-server-linux.sh scripts/test-server-systemd-linux.sh scripts/test-agent-updater-linux.sh scripts/test-nginx-sudoers-linux.sh
+          sh -n scripts/install-agent-linux.sh scripts/uninstall-agent-linux.sh scripts/install-server-linux.sh scripts/uninstall-server-linux.sh scripts/test-server-systemd-linux.sh scripts/test-agent-updater-linux.sh scripts/test-nginx-sudoers-linux.sh scripts/test-linux-distro-container.sh scripts/collect-linux-distro-acceptance.sh
           pwsh -NoProfile -Command '$files = @("scripts/install-agent-windows.ps1", "scripts/uninstall-agent-windows.ps1", "scripts/install-server-windows.ps1", "scripts/uninstall-server-windows.ps1", "scripts/test-server-service-windows.ps1", "scripts/test-agent-updater-windows.ps1"); foreach ($file in $files) { $tokens = $null; $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$tokens, [ref]$errors) | Out-Null; if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 } }'
 
       - name: Validate immutable CI container references
@@ -67,6 +67,9 @@ jobs:
           fi
           grep -Eq 'ghcr\.io/letsencrypt/pebble@sha256:[0-9a-f]{64}' .github/workflows/build.yml
           grep -Eq 'ghcr\.io/letsencrypt/pebble-challtestsrv@sha256:[0-9a-f]{64}' .github/workflows/build.yml
+          grep -Eq 'openeuler/openeuler:24\.03-lts-sp3@sha256:[0-9a-f]{64}' .github/workflows/build.yml
+          grep -Eq 'opstool/kylin:v10sp3-x86_64@sha256:[0-9a-f]{64}' .github/workflows/build.yml
+          grep -Eq 'macrosan/uos:v20-1070@sha256:[0-9a-f]{64}' .github/workflows/build.yml
 
       - name: Embed UI assets
         run: |
@@ -116,6 +119,7 @@ jobs:
           cp deployments/systemd/sslguard-agent.service dist/linux-amd64/
           cp scripts/install-agent-linux.sh dist/linux-amd64/
           cp scripts/uninstall-agent-linux.sh dist/linux-amd64/
+          cp scripts/collect-linux-distro-acceptance.sh dist/linux-amd64/
           cp deployments/systemd/sslguard-server.service dist/linux-amd64/
           cp deployments/systemd/sslguard-server.env.example dist/linux-amd64/
           cp scripts/install-server-linux.sh dist/linux-amd64/
@@ -123,6 +127,7 @@ jobs:
           cp docs/NGINX_DEPLOYMENT.md dist/linux-amd64/
           cp docs/SERVER_INSTALLATION.md dist/linux-amd64/
           cp docs/LINUX_AGENT_INSTALLATION.md dist/linux-amd64/
+          cp docs/LINUX_DISTRO_ACCEPTANCE.md dist/linux-amd64/
 
       - name: Build Linux ARM64
         run: |
@@ -135,6 +140,7 @@ jobs:
           cp deployments/systemd/sslguard-agent.service dist/linux-arm64/
           cp scripts/install-agent-linux.sh dist/linux-arm64/
           cp scripts/uninstall-agent-linux.sh dist/linux-arm64/
+          cp scripts/collect-linux-distro-acceptance.sh dist/linux-arm64/
           cp deployments/systemd/sslguard-server.service dist/linux-arm64/
           cp deployments/systemd/sslguard-server.env.example dist/linux-arm64/
           cp scripts/install-server-linux.sh dist/linux-arm64/
@@ -142,6 +148,7 @@ jobs:
           cp docs/NGINX_DEPLOYMENT.md dist/linux-arm64/
           cp docs/SERVER_INSTALLATION.md dist/linux-arm64/
           cp docs/LINUX_AGENT_INSTALLATION.md dist/linux-arm64/
+          cp docs/LINUX_DISTRO_ACCEPTANCE.md dist/linux-arm64/
 
       - name: Build Linux LoongArch64
         run: |
@@ -154,6 +161,7 @@ jobs:
           cp deployments/systemd/sslguard-agent.service dist/linux-loong64/
           cp scripts/install-agent-linux.sh dist/linux-loong64/
           cp scripts/uninstall-agent-linux.sh dist/linux-loong64/
+          cp scripts/collect-linux-distro-acceptance.sh dist/linux-loong64/
           cp deployments/systemd/sslguard-server.service dist/linux-loong64/
           cp deployments/systemd/sslguard-server.env.example dist/linux-loong64/
           cp scripts/install-server-linux.sh dist/linux-loong64/
@@ -161,6 +169,7 @@ jobs:
           cp docs/NGINX_DEPLOYMENT.md dist/linux-loong64/
           cp docs/SERVER_INSTALLATION.md dist/linux-loong64/
           cp docs/LINUX_AGENT_INSTALLATION.md dist/linux-loong64/
+          cp docs/LINUX_DISTRO_ACCEPTANCE.md dist/linux-loong64/
 
       - name: Package release archives
         run: |
@@ -578,6 +587,66 @@ jobs:
       - name: Exercise unprivileged Agent deployment through real sudoers and systemd
         run: sudo sh ./scripts/test-nginx-sudoers-linux.sh ./dist/nginx-sudoers-smoke/sslguard-agent ./dist/nginx-sudoers-smoke/agent-integration.test
 
+  linux-distro-container-smoke:
+    needs: test-and-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: openEuler 24.03 LTS SP3 (official container)
+            image: openeuler/openeuler:24.03-lts-sp3@sha256:03b3f365bbba13e9f90c70b08bd9aa0002bc69db858c2808cfab8a55d6e184e3
+          - distro: Kylin Server V10 SP3 (community container)
+            image: opstool/kylin:v10sp3-x86_64@sha256:d36025ef0a08afb808ebc60bfd1ccd657fabe962fd33a0204025722af536f222
+          - distro: UnionTech UOS Server V20 1070 (community container)
+            image: macrosan/uos:v20-1070@sha256:8037b012a311412e5bd4d79a37bf27367f8b2868a82a3cd449cbbf398024a5e6
+            mode: installer
+    name: Linux distro smoke - ${{ matrix.distro }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download Linux AMD64 release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sslguard-linux-amd64
+          path: dist/linux-amd64
+
+      - name: Run installer compatibility smoke in ${{ matrix.distro }}
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          chmod 0755 dist/linux-amd64/sslguard-agent dist/linux-amd64/sslguard-agent-updater dist/linux-amd64/sslguard-server dist/linux-amd64/sslguard-backup
+          docker pull --platform linux/amd64 "$IMAGE"
+          docker run --rm --network host --platform linux/amd64 \
+            --volume "$GITHUB_WORKSPACE:/workspace:ro" \
+            --volume "$GITHUB_WORKSPACE/dist/linux-amd64:/package:ro" \
+            "$IMAGE" /bin/sh -c '
+              set -eu
+              if ! command -v groupadd >/dev/null 2>&1 ||
+                 ! command -v useradd >/dev/null 2>&1 ||
+                 ! command -v usermod >/dev/null 2>&1 ||
+                 ! command -v getent >/dev/null 2>&1 ||
+                 { ! command -v runuser >/dev/null 2>&1 && ! command -v su >/dev/null 2>&1; }; then
+                if command -v dnf >/dev/null 2>&1; then
+                  dnf -y --setopt=timeout=20 --setopt=retries=1 install shadow util-linux
+                elif command -v yum >/dev/null 2>&1; then
+                  yum -y --setopt=timeout=20 --setopt=retries=1 install shadow-utils util-linux
+                elif command -v apt-get >/dev/null 2>&1; then
+                  apt-get -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=1 update
+                  apt-get -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=1 install -y passwd util-linux
+                else
+                  echo "No supported package manager is available to provision the base image test prerequisites." >&2
+                  exit 1
+                fi
+              fi
+              mkdir -p /etc/systemd/system
+              exec /bin/sh /workspace/scripts/test-linux-distro-container.sh /package
+            '
+
   release-signing-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -601,7 +670,7 @@ jobs:
 
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test-and-build, pebble-acme-integration, pebble-dns01-integration, pebble-eab-integration, windows-service-smoke, iis-integration-smoke, linux-server-systemd-smoke, linux-agent-updater-systemd-smoke, nginx-integration-smoke, nginx-sudoers-integration-smoke, release-signing-smoke]
+    needs: [test-and-build, pebble-acme-integration, pebble-dns01-integration, pebble-eab-integration, windows-service-smoke, iis-integration-smoke, linux-server-systemd-smoke, linux-agent-updater-systemd-smoke, nginx-integration-smoke, nginx-sudoers-integration-smoke, linux-distro-container-smoke, release-signing-smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -654,6 +723,7 @@ jobs:
       - linux-server-systemd-smoke
       - nginx-integration-smoke
       - nginx-sudoers-integration-smoke
+      - linux-distro-container-smoke
       - iis-integration-smoke
       - linux-agent-updater-systemd-smoke
       - release-signing-smoke
