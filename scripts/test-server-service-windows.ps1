@@ -99,7 +99,6 @@ try {
   if ($upgraded.PathName -match '--server-names=localhost,127\.0\.0\.1') {
     throw 'Upgrade did not enable automatic local interface SAN discovery.'
   }
-  $migratedPathName = $upgraded.PathName
   if (-not (Test-Path -LiteralPath $marker)) {
     throw 'Upgrade did not preserve existing server data.'
   }
