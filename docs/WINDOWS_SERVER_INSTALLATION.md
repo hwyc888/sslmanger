@@ -10,7 +10,7 @@ Open an elevated PowerShell session in the Windows release package directory:
 .\install-server-windows.ps1 -BinaryPath .\sslguard-server.exe
 ~~~
 
-The service starts automatically with a loopback-only listener (`127.0.0.1:8443`) and a generated local server certificate. Configure a production hostname and TLS certificate before exposing the control center externally:
+The service starts automatically with an all-interface listener (`0.0.0.0:8443`). When the built-in certificate is used, SSLGuard includes localhost, the machine hostname, and active non-loopback interface IP addresses in its SANs. Restrict inbound TCP 8443 to trusted management networks in Windows Defender Firewall; do not expose the management console directly to the public Internet. For a production hostname and trusted TLS certificate, configure:
 
 ~~~powershell
 .\install-server-windows.ps1 -BinaryPath .\sslguard-server.exe `
@@ -22,7 +22,7 @@ The service starts automatically with a loopback-only listener (`127.0.0.1:8443`
   -Http01Port 80
 ~~~
 
-For Agents on the LAN, do not leave the listener at the default `127.0.0.1:8443`: loopback accepts connections only from the server itself. For a server whose LAN address is `192.168.22.249`, use the generated certificate with `-Listen 0.0.0.0:8443 -ServerNames 192.168.22.249`, or use a trusted TLS certificate whose SAN contains the DNS name/IP that Agents will use. After changing the service configuration, restart `SSLGuardServer`. The generated leaf certificate is created only when `server.crt` and `server.key` do not already exist; changing `-ServerNames` on an existing installation does not regenerate that certificate. If the existing generated certificate lacks the LAN IP SAN, stop the service, update its listener/server-name configuration, back up and remove only `server.crt` and `server.key` from the server data directory, then start the service to generate a new leaf certificate. Keep `agent-ca.crt` and `agent-ca.key`; the Agent must trust the existing `agent-ca.crt` through a trusted transfer. If using a custom TLS certificate, replace it with one whose SAN contains the Agent's DNS name/IP instead. Allow inbound TCP 8443 in Windows Defender Firewall (Advanced Security → Inbound Rules → New Rule → Port → TCP 8443 → Allow), limiting the rule to the required network profiles and source addresses. When updating an installation with a custom data directory, also pass its existing `-DataDir` value because supplying configuration options rebuilds the service command line.
+The default generated certificate automatically includes the active LAN IP addresses, so Agents can use an address such as `192.168.22.249` without manually deleting certificate files. If the machine's active interface addresses change, the next server start refreshes missing SANs while retaining the existing server private key and Agent CA. You can set `-ServerNames` to an explicit comma-separated DNS/IP list when you need fixed names; if you use a custom TLS certificate, its SAN must contain the exact DNS name/IP used by Agents. Existing installations that still have the old default `127.0.0.1:8443` are migrated to `0.0.0.0:8443` on the next installer run; custom listener addresses are preserved. Allow inbound TCP 8443 in Windows Defender Firewall (Advanced Security → Inbound Rules → New Rule → Port → TCP 8443 → Allow), limiting the rule to the required private/domain network profiles and source addresses. When updating an installation with a custom data directory, also pass its existing `-DataDir` value if you explicitly supply configuration options because that rebuilds the service command line.
 
 Both TLS paths must be supplied together. Keep the private key accessible to LocalSystem but not to ordinary users. The installer restricts the server data directory to SYSTEM and Administrators; store custom TLS files under that directory when possible.
 
@@ -85,7 +85,7 @@ Purging deletes the Vault key, Agent CA private key, database, administrator tok
 
 ## Operational notes
 
-- The default listener is loopback-only. Configure firewall rules and a trusted TLS certificate before remote access.
+- The default listener binds to all interfaces on TCP 8443. Restrict inbound access with Windows Defender Firewall and use a trusted TLS certificate for browser access in production.
 - HTTP-01 requires inbound TCP port 80 on the public validation path. If another service owns that port, use a dedicated listener and proxy/forward the ACME challenge path.
 - The service restarts automatically after an unexpected process failure. Windows Service Control Manager controls start, stop, and automatic startup.
 - The server is not installed as a Windows service by the Agent installer; use this separate server installer.
