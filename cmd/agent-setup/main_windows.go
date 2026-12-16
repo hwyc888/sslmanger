@@ -3,11 +3,10 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
-	"io"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -33,7 +32,7 @@ func main() {
 	if len(os.Args) == 2 {
 		switch os.Args[1] {
 		case "--version":
-			fmt.Printf("SSLGuard Agent Setup %s\n", setupVersion)
+			fmt.Printf("SSLGuard Agent Setup %s\\n", setupVersion)
 			return
 		case "--check-package":
 			if _, err := validatePackage(); err != nil {
@@ -45,53 +44,30 @@ func main() {
 		}
 	}
 
-	reader := bufio.NewReader(os.Stdin)
 	elevated, err := isAdministrator()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "无法检查 Windows 管理员权限：%v\n", err)
-		pause(reader)
-		os.Exit(1)
+		showSetupMessage("无法检查 Windows 管理员权限："+err.Error(), true)
+		return
 	}
 	if !elevated {
 		if err := relaunchElevated(); err != nil {
-			fmt.Fprintf(os.Stderr, "安装需要管理员权限，且无法启动 UAC 提权：%v\n", err)
-			pause(reader)
-			os.Exit(1)
+			showSetupMessage("安装需要管理员权限，且无法启动 UAC 提权："+err.Error(), true)
 		}
 		return
 	}
-
-	fmt.Println("================================================")
-	fmt.Printf("       SSLGuard Agent 安装向导  v%s\n", setupVersion)
-	fmt.Println("================================================")
-	fmt.Println("此程序会自动注册 Agent、安装 Windows 服务并设置开机启动。")
-	fmt.Println("无需 PowerShell。")
-
-	if err := install(reader); err != nil {
-		fmt.Printf("\n安装未完成：%v\n", err)
-		fmt.Println("修复问题后可以重新双击本安装程序继续；已完成的注册身份会保留。")
-		pause(reader)
-		os.Exit(1)
+	if err := runSetupGUI(); err != nil {
+		showSetupMessage("无法启动 SSLGuard Agent 安装界面："+err.Error(), true)
 	}
-
-	fmt.Println("\n================================================")
-	fmt.Println("SSLGuard Agent 安装完成。")
-	fmt.Printf("Windows 服务：%s\n", serviceName)
-	fmt.Println("服务已启动（如果这是已有且原本停止的服务，则保留停止状态）。")
-	fmt.Println("请在 SSLGuard 管理后台的「资源管理 → 服务器节点」查看心跳状态。")
-	fmt.Println("首次连接通常会在一分钟内显示；服务运行不等于中心服务器已连通。")
-	fmt.Println("================================================")
-	pause(reader)
 }
 
-func install(reader *bufio.Reader) error {
+func install(serverURL, token, name, serverCA string) error {
 	packageDir, err := executableDirectory()
 	if err != nil {
 		return err
 	}
 	agentSource := filepath.Join(packageDir, "sslguard-agent.exe")
 	updaterSource := filepath.Join(packageDir, "sslguard-agent-updater.exe")
-	agentVersion, err := validatePackageFiles(agentSource, updaterSource)
+	_, err = validatePackageFiles(agentSource, updaterSource)
 	if err != nil {
 		return err
 	}
@@ -141,7 +117,6 @@ func install(reader *bufio.Reader) error {
 		}
 		wasRunning = status.State == svc.Running
 		if wasRunning {
-			fmt.Println("\n正在停止现有 Agent 服务以安全替换程序文件……")
 			if _, err := service.Control(svc.Stop); err != nil {
 				return fmt.Errorf("停止现有 Agent 服务：%w", err)
 			}
@@ -156,18 +131,35 @@ func install(reader *bufio.Reader) error {
 	defer func() {
 		if restartExistingOnFailure && !installComplete {
 			if err := startAndWait(service, 30*time.Second); err != nil {
-				fmt.Fprintf(os.Stderr, "警告：安装失败后无法自动恢复原 Agent 服务：%v\n", err)
-			}
+				}
 		}
 	}()
 
 	if !configExists {
-		fmt.Println("\n首次注册 Agent")
-		serverURL, token, name, serverCA, err := collectEnrollmentDetails(reader, packageDir)
+		serverURL, err = normalizeServerURL(serverURL)
 		if err != nil {
 			return err
 		}
-		fmt.Println("\n正在通过 HTTPS/mTLS 注册到 SSLGuard 中心服务器……")
+		if strings.TrimSpace(token) == "" {
+			return errors.New("一次性注册令牌不能为空")
+		}
+		name = strings.TrimSpace(name)
+		if name == "" || len(name) > 128 || strings.ContainsAny(name, "\\r\\n\\x00") {
+			return errors.New("服务器显示名称不能为空、不能超过 128 个字符，也不能包含换行符")
+		}
+		serverCA = strings.Trim(strings.TrimSpace(serverCA), "\\\"")
+		if serverCA != "" {
+			if !filepath.IsAbs(serverCA) {
+				serverCA = filepath.Join(packageDir, serverCA)
+			}
+			serverCA, err = filepath.Abs(serverCA)
+			if err != nil {
+				return err
+			}
+			if !regularFileExists(serverCA) {
+				return fmt.Errorf("找不到中心服务器 CA 证书：%s", serverCA)
+			}
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		createdConfig, enrollErr := agent.Enroll(ctx, serverURL, token, name, serverCA, dataDir)
 		cancel()
@@ -177,12 +169,7 @@ func install(reader *bufio.Reader) error {
 		if !samePath(createdConfig, configPath) {
 			return fmt.Errorf("Agent 返回了非预期配置路径：%s", createdConfig)
 		}
-	} else if serviceExists {
-		fmt.Printf("\n检测到现有 Agent（版本 %s），将保留注册身份并更新程序文件。\n", agentVersion)
-	} else {
-		fmt.Println("\n检测到未完成的 Agent 注册配置，将继续安装 Windows 服务并保留现有身份。")
 	}
-
 	if err := protectDataDirectory(dataDir); err != nil {
 		return err
 	}
@@ -198,7 +185,6 @@ func install(reader *bufio.Reader) error {
 	}
 
 	if service == nil {
-		fmt.Println("正在注册 Windows 后台服务……")
 		service, err = manager.CreateService(serviceName, targetAgent, mgr.Config{
 			DisplayName:      serviceDisplayName,
 			Description:      "SSLGuard certificate management Agent",
@@ -237,71 +223,12 @@ func install(reader *bufio.Reader) error {
 	}
 
 	if !serviceExists || wasRunning {
-		fmt.Println("正在启动 SSLGuard Agent 服务……")
 		if err := startAndWait(service, 30*time.Second); err != nil {
 			return err
 		}
 	}
 	installComplete = true
 	return nil
-}
-
-func collectEnrollmentDetails(reader *bufio.Reader, packageDir string) (string, string, string, string, error) {
-	fmt.Println("请输入 SSLGuard 中心管理服务器的 HTTPS 地址。")
-	serverURL, err := readLine(reader, "中心服务器地址（例如 https://sslguard.example.com:8443）：", "")
-	if err != nil {
-		return "", "", "", "", err
-	}
-	serverURL, err = normalizeServerURL(serverURL)
-	if err != nil {
-		return "", "", "", "", err
-	}
-
-	token, err := readSecret(reader, "一次性注册令牌（输入时不显示）：")
-	if err != nil {
-		return "", "", "", "", err
-	}
-	if token == "" {
-		return "", "", "", "", errors.New("一次性注册令牌不能为空")
-	}
-
-	defaultName, _ := os.Hostname()
-	if strings.TrimSpace(defaultName) == "" {
-		defaultName = "windows-agent"
-	}
-	name, err := readLine(reader, "服务器显示名称 ["+defaultName+"]：", defaultName)
-	if err != nil {
-		return "", "", "", "", err
-	}
-	name = strings.TrimSpace(name)
-	if name == "" || len(name) > 128 || strings.ContainsAny(name, "\r\n\x00") {
-		return "", "", "", "", errors.New("服务器显示名称不能为空、不能超过 128 个字符，也不能包含换行符")
-	}
-
-	defaultCA := ""
-	candidateCA := filepath.Join(packageDir, "agent-ca.crt")
-	if regularFileExists(candidateCA) {
-		defaultCA = candidateCA
-	}
-	serverCA, err := readLine(reader, "中心服务器 CA 证书路径（使用正规受信任 TLS 证书时留空） ["+defaultCA+"]：", defaultCA)
-	if err != nil {
-		return "", "", "", "", err
-	}
-	serverCA = strings.Trim(strings.TrimSpace(serverCA), "\"")
-	if serverCA != "" {
-		if !filepath.IsAbs(serverCA) {
-			serverCA = filepath.Join(packageDir, serverCA)
-		}
-		absoluteCA, absErr := filepath.Abs(serverCA)
-		if absErr != nil {
-			return "", "", "", "", absErr
-		}
-		serverCA = absoluteCA
-		if !regularFileExists(serverCA) {
-			return "", "", "", "", fmt.Errorf("找不到中心服务器 CA 证书：%s", serverCA)
-		}
-	}
-	return serverURL, token, name, serverCA, nil
 }
 
 func normalizeServerURL(value string) (string, error) {
@@ -311,6 +238,27 @@ func normalizeServerURL(value string) (string, error) {
 		return "", errors.New("中心服务器地址必须是纯 HTTPS 地址，例如 https://sslguard.example.com:8443，不能包含路径、账号或查询参数")
 	}
 	return strings.TrimRight(value, "/"), nil
+}
+
+func checkControlCenterConnectivity(serverURL string) error {
+	parsed, err := url.Parse(serverURL)
+	if err != nil {
+		return fmt.Errorf("解析中心服务器地址失败：%w", err)
+	}
+	port := parsed.Port()
+	if port == "" {
+		port = "443"
+	}
+	address := net.JoinHostPort(parsed.Hostname(), port)
+	connection, err := net.DialTimeout("tcp", address, 5*time.Second)
+	if err != nil {
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			return fmt.Errorf("中心服务器 %s 拒绝了 TCP 连接。请确认 SSLGuard Server 正在运行，并监听 0.0.0.0:%s 或服务器局域网 IP；默认 127.0.0.1:%s 只允许服务器本机访问。同时检查服务器防火墙是否允许 TCP %s 入站。原始错误：%w", address, port, port, port, err)
+		}
+		return fmt.Errorf("无法连接中心服务器 %s：请检查网络、防火墙和服务器监听地址。原始错误：%w", address, err)
+	}
+	_ = connection.Close()
+	return nil
 }
 
 func validatePackage() (string, error) {
@@ -476,35 +424,6 @@ func samePath(left, right string) bool {
 	leftAbs, leftErr := filepath.Abs(left)
 	rightAbs, rightErr := filepath.Abs(right)
 	return leftErr == nil && rightErr == nil && strings.EqualFold(filepath.Clean(leftAbs), filepath.Clean(rightAbs))
-}
-
-func readLine(reader *bufio.Reader, prompt, defaultValue string) (string, error) {
-	fmt.Print(prompt)
-	value, err := reader.ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return "", err
-	}
-	value = strings.TrimSpace(value)
-	if value == "" {
-		value = defaultValue
-	}
-	return value, nil
-}
-
-func readSecret(reader *bufio.Reader, prompt string) (string, error) {
-	fmt.Print(prompt)
-	var oldMode uint32
-	consoleModeChanged := windows.GetConsoleMode(windows.Stdin, &oldMode) == nil
-	if consoleModeChanged {
-		_ = windows.SetConsoleMode(windows.Stdin, oldMode&^windows.ENABLE_ECHO_INPUT)
-		defer windows.SetConsoleMode(windows.Stdin, oldMode)
-	}
-	value, err := reader.ReadString('\n')
-	fmt.Println()
-	if err != nil && !errors.Is(err, io.EOF) {
-		return "", err
-	}
-	return strings.TrimSpace(value), nil
 }
 
 func isAdministrator() (bool, error) {
