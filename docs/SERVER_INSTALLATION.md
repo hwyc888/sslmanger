@@ -17,7 +17,7 @@ Run from the Linux release package directory:
 sudo sh ./install-server-linux.sh
 ~~~
 
-The installer places the binary at `/usr/local/bin/sslguard-server`, installs the systemd unit, creates `/var/lib/sslguard-server`, and creates `/etc/sslguard/server.env` if it does not already exist. Re-running the installer is safe for upgrades: the existing environment file, Vault, CA identity, database, and admin token are preserved. If the service was active, the installer restarts it with the new binary; otherwise its existing stopped state is preserved.
+The installer places the binary at `/usr/local/bin/sslguard-server`, installs the systemd unit, creates `/var/lib/sslguard-server`, and creates `/etc/sslguard/server.env` if it does not already exist. Re-running the installer is safe for upgrades: the existing environment file, Vault, CA identity, database, and admin token are preserved. The installer migrates only the old default `SSLGUARD_LISTEN=127.0.0.1:8443` to `0.0.0.0:8443` and the old default `SSLGUARD_SERVER_NAMES=localhost` to automatic SAN discovery; customized values are preserved. If the service was active, the installer restarts it with the new binary; otherwise its existing stopped state is preserved.
 
 ## Configure before first start
 
