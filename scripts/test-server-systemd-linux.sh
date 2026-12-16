@@ -8,7 +8,7 @@ UNINSTALL_SCRIPT="$SCRIPT_DIR/uninstall-server-linux.sh"
 SERVICE="sslguard-server.service"
 DATA_DIR="/var/lib/sslguard-server"
 ENV_FILE="/etc/sslguard/server.env"
-PORT=18443
+PORT=8443
 MARKER="$DATA_DIR/upgrade-preservation-marker.txt"
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -36,7 +36,18 @@ cleanup() {
 trap cleanup EXIT HUP INT TERM
 
 sh "$INSTALL_SCRIPT" "$BIN_SOURCE"
-sed -i "s|^SSLGUARD_LISTEN=.*|SSLGUARD_LISTEN=127.0.0.1:$PORT|" "$ENV_FILE"
+# Simulate an existing installation with the previous loopback-only defaults.
+sed -i 's|^SSLGUARD_LISTEN=.*|SSLGUARD_LISTEN=127.0.0.1:8443|' "$ENV_FILE"
+sed -i 's|^SSLGUARD_SERVER_NAMES=.*|SSLGUARD_SERVER_NAMES=localhost|' "$ENV_FILE"
+sh "$INSTALL_SCRIPT" "$BIN_SOURCE"
+if ! grep -Fqx 'SSLGUARD_LISTEN=0.0.0.0:8443' "$ENV_FILE"; then
+  echo "Installer did not migrate the default loopback listener." >&2
+  exit 1
+fi
+if ! grep -Fqx 'SSLGUARD_SERVER_NAMES=' "$ENV_FILE"; then
+  echo "Installer did not enable automatic local TLS SAN discovery." >&2
+  exit 1
+fi
 sed -i 's|^SSLGUARD_HTTP01_PORT=.*|SSLGUARD_HTTP01_PORT=18080|' "$ENV_FILE"
 systemctl daemon-reload
 systemctl enable --now "$SERVICE"
