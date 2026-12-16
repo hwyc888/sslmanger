@@ -6,6 +6,19 @@ import (
 	"testing"
 )
 
+func TestACMEAccountKeyPurposeWithEABPreservesLegacyAndSeparatesOrders(t *testing.T) {
+	const directoryURL = "https://acme.example.test/directory"
+	const email = "admin@example.test"
+	if got, want := ACMEAccountKeyPurposeWithEAB(directoryURL, email, ""), ACMEAccountKeyPurpose(directoryURL, email); got != want {
+		t.Fatalf("empty EAB KID purpose = %q, want legacy purpose %q", got, want)
+	}
+	first := ACMEAccountKeyPurposeWithEAB(directoryURL, email, "order-one-kid")
+	second := ACMEAccountKeyPurposeWithEAB(directoryURL, email, "order-two-kid")
+	if first == second || first == ACMEAccountKeyPurpose(directoryURL, email) {
+		t.Fatal("different EAB KIDs must use distinct Vault purposes")
+	}
+}
+
 func TestVaultEncryptDecryptAndPurposeBinding(t *testing.T) {
 	vault, err := NewVault(t.TempDir())
 	if err != nil {
