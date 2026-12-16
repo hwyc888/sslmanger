@@ -454,7 +454,3 @@ func relaunchElevated() error {
 	return windows.ShellExecute(0, verb, file, nil, directory, 1)
 }
 
-func pause(reader *bufio.Reader) {
-	fmt.Print("\n按 Enter 键关闭此窗口……")
-	_, _ = reader.ReadString('\n')
-}
