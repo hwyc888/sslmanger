@@ -15,7 +15,7 @@ import (
 	"github.com/hwyc888/sslmanger/internal/security"
 	"github.com/hwyc888/sslmanger/internal/server"
 	"github.com/hwyc888/sslmanger/internal/storage"
-}
+)
 
 func TestEnrollmentAndHeartbeatOverRealHTTPSAndMTLS(t *testing.T) {
 	dataDir := t.TempDir()
