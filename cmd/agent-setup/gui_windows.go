@@ -4,7 +4,6 @@ package main
 
 import (
 	"bufio"
-	"fmt"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -150,8 +149,7 @@ func createSetupControls(parent, instance uintptr) {
 	createControl(parent, instance, "STATIC", "一次性注册令牌", 20, 98, 190, 22, 0, 0)
 	guiFields[guiIDToken] = createControl(parent, instance, "EDIT", "", 210, 94, 310, 26, guiWSBorder|guiESAutoHScroll|guiESPassword, guiIDToken)
 	createControl(parent, instance, "STATIC", "Agent 显示名称", 20, 138, 190, 22, 0, 0)
-	name, _ := syscall.UTF16PtrFromString(defaultAgentDisplayName())
-	guiFields[guiIDName] = createControl(parent, instance, "EDIT", syscall.UTF16ToString(unsafe.Slice(name, 256)), 210, 134, 310, 26, guiWSBorder|guiESAutoHScroll, guiIDName)
+	guiFields[guiIDName] = createControl(parent, instance, "EDIT", defaultAgentDisplayName(), 210, 134, 310, 26, guiWSBorder|guiESAutoHScroll, guiIDName)
 	createControl(parent, instance, "STATIC", "中心服务器 CA 证书（可选）", 20, 178, 190, 22, 0, 0)
 	guiFields[guiIDCA] = createControl(parent, instance, "EDIT", "", 210, 174, 310, 26, guiWSBorder|guiESAutoHScroll, guiIDCA)
 	createControl(parent, instance, "STATIC", "使用内置 TLS 证书时，请填写管理员提供并核验过的 agent-ca.crt 路径。\n使用正规受信任 TLS 证书时可留空。", 20, 214, 500, 42, 0, 0)
@@ -252,6 +250,3 @@ func showSetupMessage(message string, isError bool) {
 	guiMessageBox.Call(0, uintptr(unsafe.Pointer(textPtr)), uintptr(unsafe.Pointer(titlePtr)), flags)
 }
 
-func init() {
-	_ = fmt.Sprintf
-}
