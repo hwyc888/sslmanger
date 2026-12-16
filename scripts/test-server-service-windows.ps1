@@ -46,6 +46,13 @@ function Test-ServerHealth([int]$Port) {
   throw "SSLGuard Server health endpoint did not become ready at $uri."
 }
 
+function Test-ServerBoundToAllInterfaces([int]$Port) {
+  $listeners = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
+  if (-not ($listeners | Where-Object { $_.LocalAddress -eq '0.0.0.0' })) {
+    throw "SSLGuard Server is not listening on 0.0.0.0:$Port."
+  }
+}
+
 if (-not (Test-Path -LiteralPath $BinaryPath -PathType Leaf)) {
   throw "Server binary not found: $BinaryPath"
 }
@@ -91,6 +98,7 @@ try {
     throw
   }
   Wait-ServiceState $serviceName 'Running'
+  Test-ServerBoundToAllInterfaces $listenPort
   Test-ServerHealth $listenPort
   $upgraded = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
   if ($upgraded.PathName -notmatch '--listen=0\.0\.0\.0:8443') {
@@ -123,6 +131,7 @@ try {
     throw 'Fresh Windows installation did not default to 0.0.0.0:8443.'
   }
   Wait-ServiceState $serviceName 'Running'
+  Test-ServerBoundToAllInterfaces $listenPort
   Test-ServerHealth $listenPort
   & $uninstallScript
   Wait-ServiceRemoved $serviceName
