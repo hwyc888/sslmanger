@@ -6,7 +6,7 @@ The Windows release ZIP contains a native Windows graphical installer named `SSL
 
 - Windows 10 or Windows Server, 64-bit AMD64.
 - A reachable SSLGuard control center over HTTPS.
-- A one-time Agent enrollment token created by a Bootstrap Admin in **Resource Management → Server Nodes**. The token expires after 15 minutes.
+- A one-time Agent enrollment token created by a Bootstrap Admin in **Resource Management → Server Nodes**. Click **Generate Enrollment Token**, then **Copy Token** in the token panel. The token is single-use and expires after 15 minutes.
 - If the control center uses SSLGuard's built-in self-signed TLS certificate, obtain `agent-ca.crt` from the control-center administrator through a trusted channel. Verify its SHA-256 fingerprint with the administrator. Never copy `agent-ca.key`.
 
 ## First installation
