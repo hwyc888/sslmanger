@@ -131,7 +131,6 @@ func install(serverURL, token, name, serverCA string) error {
 	defer func() {
 		if restartExistingOnFailure && !installComplete {
 			_ = startAndWait(service, 30*time.Second)
-				}
 		}
 	}()
 
