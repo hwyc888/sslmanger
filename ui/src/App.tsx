@@ -746,7 +746,14 @@ export default function App() {
   }
 
   async function issueCertificate(e: FormEvent) {
-    e.preventDefault(); setAcmeLoading(true); setError(''); setNotice('')
+    e.preventDefault()
+    const eabKid = acmeEABKid.trim()
+    const eabHMAC = acmeEABHMAC.trim()
+    if (Boolean(eabKid) !== Boolean(eabHMAC)) {
+      setError('EAB KID 和 HMAC Key 必须同时填写，不能只填写其中一项。')
+      return
+    }
+    setAcmeLoading(true); setError(''); setNotice('')
     const names = acmeDomains.split(/[\s,;]+/).map(v => v.trim()).filter(Boolean)
     try {
       const result = await api<{ jobId?: string; approval?: ApprovalRequest }>('/api/v1/acme/issue', { method: 'POST', body: JSON.stringify({
@@ -755,7 +762,7 @@ export default function App() {
         ...(acmeCA.startsWith('custom:') ? { directoryUrl: acmeDirectoryURL, caName: customProviders.find(provider => acmeCA === 'custom:' + provider.id)?.name || 'Custom CA' } : {}),
         challenge: acmeChallenge,
         ...(acmeChallenge === 'dns-01' ? { dnsProvider, dnsCredentials } : {}),
-        ...(acmeEABKid && acmeEABHMAC ? { eabKid: acmeEABKid, eabHmacKey: acmeEABHMAC } : {}),
+        ...(eabKid && eabHMAC ? { eabKid, eabHmacKey: eabHMAC } : {}),
       }) })
       setDNSCredentials({}); setAcmeEABKid(''); setAcmeEABHMAC('')
       if (approvalNotice(result)) { await refresh(); return }
