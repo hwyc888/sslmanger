@@ -99,7 +99,8 @@ fi
 trap - EXIT
 
 echo "Review server settings in $ENV_FILE before first start."
-echo "For public access, configure the listener, server names, and TLS certificate/key paths."
+echo "The HTTPS listener defaults to 0.0.0.0:8443; restrict inbound TCP 8443 to trusted management networks."
+echo "For production browser access, configure the intended server names and a trusted TLS certificate/key."
 echo "The TLS key must be readable by group sslguard-server; use root:sslguard-server and mode 0640."
 echo "Enable and start after configuration:"
 echo "  sudo systemctl enable --now sslguard-server"
