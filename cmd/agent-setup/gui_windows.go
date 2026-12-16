@@ -199,6 +199,7 @@ func agentSetupWindowProc(hwnd uintptr, message uint32, wParam, lParam uintptr) 
 			}
 			for _, field := range guiFields { enableControl(field, false) }
 			guiSetWindowText.Call(hwnd, uintptr(unsafe.Pointer(mustUTF16("SSLGuard Agent 正在注册和安装…"))))
+			guiUpdateWindow.Call(hwnd)
 			guiInstallDone = true
 			reader := bufio.NewReader(strings.NewReader(strings.Join([]string{
 				serverURL, token, name, ca, "",
