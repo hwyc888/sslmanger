@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -32,6 +33,16 @@ var setupVersion = "0.7.0"
 func main() {
 	if len(os.Args) == 2 {
 		switch os.Args[1] {
+		case "--gui-install":
+			if !windows.GetCurrentProcessToken().IsElevated() {
+				fmt.Println("安装需要管理员权限")
+				os.Exit(1)
+			}
+			if err := install(nil); err != nil {
+				fmt.Println(err)
+				os.Exit(1)
+			}
+			return
 		case "--version":
 			fmt.Printf("SSLGuard Agent Setup %s\n", setupVersion)
 			return
@@ -247,6 +258,9 @@ func install(reader *bufio.Reader) error {
 }
 
 func collectEnrollmentDetails(reader *bufio.Reader, packageDir string) (string, string, string, string, error) {
+	if reader == nil {
+		return readDashboardEnrollment(os.Stdin)
+	}
 	fmt.Println("请输入 SSLGuard 中心管理服务器的 HTTPS 地址。")
 	serverURL, err := readLine(reader, "中心服务器地址（例如 https://sslguard.example.com:8443）：", "")
 	if err != nil {
@@ -302,6 +316,19 @@ func collectEnrollmentDetails(reader *bufio.Reader, packageDir string) (string, 
 		}
 	}
 	return serverURL, token, name, serverCA, nil
+}
+
+func readDashboardEnrollment(input io.Reader) (string, string, string, string, error) {
+	var request struct{ Server, Token, Name, CA string }
+	if err := json.NewDecoder(io.LimitReader(input, 32768)).Decode(&request); err != nil {
+		return "", "", "", "", errors.New("无法读取注册信息")
+	}
+	server, err := normalizeServerURL(request.Server)
+	token, name := strings.TrimSpace(request.Token), strings.TrimSpace(request.Name)
+	if err == nil && (token == "" || name == "") {
+		err = errors.New("请填写节点名称和一次性令牌")
+	}
+	return server, token, name, strings.TrimSpace(request.CA), err
 }
 
 func normalizeServerURL(value string) (string, error) {

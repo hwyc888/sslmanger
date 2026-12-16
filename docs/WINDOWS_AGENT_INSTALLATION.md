@@ -11,7 +11,7 @@ The Windows release ZIP contains a native interactive installer named `SSLGuard-
 
 ## First installation
 
-1. Download and extract the complete `sslguard-VERSION-windows-amd64.zip` release package. Do not run the standalone `sslguard-agent.exe`; it is the background service worker, not the installer.
+1. Download and extract the complete `sslguard-VERSION-windows-amd64.zip` release package. Double-click `sslguard-agent.exe` for the Chinese Windows dashboard (Windows PowerShell 5.1 and WinForms). Approve elevation, enter the registration details and select **注册并安装**. Keep the matching setup and updater executables alongside the Agent. After installation, reopen the dashboard to manage the service. Closing the window leaves the service running. The following steps describe the alternative console installer.
 2. Double-click `SSLGuard-Agent-Setup.exe`. Windows displays a UAC prompt because installing a system service requires administrator permission. Approve it.
 3. Enter the control-center HTTPS URL, one-time enrollment token, and a display name for this Windows computer. The token is not echoed while typing.
 4. If the control center uses a public, system-trusted TLS certificate, leave the server CA path empty. If it uses the built-in self-signed certificate, place the verified `agent-ca.crt` beside the setup executable or enter its full path when prompted.

@@ -130,7 +130,7 @@ For the built-in self-signed control-center certificate, copy `agent-ca.crt` to 
 
 ### Windows 10 / Windows Server
 
-The Windows release ZIP includes `SSLGuard-Agent-Setup.exe`. Extract the complete ZIP and double-click this setup executable. Approve the Windows UAC prompt, then enter the control-center HTTPS URL, one-time enrollment token, Agent display name, and (when using the built-in self-signed control-center TLS certificate) the verified `agent-ca.crt` path. The installer enrolls the Agent, protects its mTLS identity, registers the `SSLGuardAgent` automatic Windows service, configures updater rollback, and starts it. No PowerShell or manual service commands are required. Do not double-click `sslguard-agent.exe` itself; it is the background service worker.
+Extract the complete Windows ZIP and double-click `sslguard-agent.exe` to open the Chinese dashboard (Windows PowerShell 5.1 and WinForms), or use `SSLGuard-Agent-Setup.exe` for console setup. Approve UAC and provide the control-center HTTPS URL, one-time enrollment token, display name and verified `agent-ca.crt` for a self-signed server. Both flows use the same installer to protect the mTLS identity, install the automatic `SSLGuardAgent` service and configure updater rollback. The dashboard can start, stop and restart the service. Check the control center for heartbeat status.
 
 See [Windows Agent installation](docs/WINDOWS_AGENT_INSTALLATION.md) for first install, verification, upgrade and recovery steps.
 

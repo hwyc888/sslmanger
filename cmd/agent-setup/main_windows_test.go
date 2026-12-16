@@ -2,7 +2,22 @@
 
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func TestDashboardEnrollment(t *testing.T) {
+	server, token, name, ca, err := readDashboardEnrollment(strings.NewReader(`{"Server":"https://example.org/","Token":" abc ","Name":"节点","CA":"C:\\agent.crt"}`))
+	if err != nil || server != "https://example.org" || token != "abc" || name != "节点" || ca != `C:\agent.crt` {
+		t.Fatal("unexpected registration details", err)
+	}
+	for _, data := range []string{`{`, `{"Server":"http://example.org","Name":"x","Token":"abc"}`, `{"Server":"https://example.org","Name":"x"}`} {
+		if _, _, _, _, err := readDashboardEnrollment(strings.NewReader(data)); err == nil {
+			t.Error("invalid registration accepted")
+		}
+	}
+}
 
 func TestNormalizeServerURL(t *testing.T) {
 	tests := []struct {

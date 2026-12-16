@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/hwyc888/sslmanger/internal/agent"
@@ -17,6 +18,10 @@ var version = "0.7.0"
 var commit = "dev"
 
 func main() {
+	if runtime.GOOS == "windows" && (len(os.Args) == 1 || len(os.Args) == 2 && os.Args[1] == "gui") {
+		openDashboard()
+		return
+	}
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)
@@ -113,6 +118,9 @@ func defaultDataDir() string {
 
 func usage() {
 	fmt.Println("SSLGuard Agent")
+	if runtime.GOOS == "windows" {
+		fmt.Println("  sslguard-agent gui")
+	}
 	fmt.Println("  sslguard-agent enroll --server https://host:8443 (--token TOKEN | --token-file FILE) --name NAME [--server-ca agent-ca.crt]")
 	fmt.Println("  sslguard-agent run --config agent.json")
 	fmt.Println("  sslguard-agent version")
