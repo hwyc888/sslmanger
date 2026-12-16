@@ -227,6 +227,7 @@ export default function App() {
   const [acmeLoading, setAcmeLoading] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [enrollmentToken, setEnrollmentToken] = useState('')
   const refresh = useCallback(async () => {
     if (!authenticated) return
     try {
@@ -903,11 +904,24 @@ export default function App() {
   }
 
   async function createEnrollmentToken() {
+    setEnrollmentToken('')
     try {
       const result = await api<{ token?: string; expiresAt?: string; approval?: ApprovalRequest }>('/api/v1/agent/enrollment-tokens', { method: 'POST', body: '{}' })
       if (approvalNotice(result)) { await refresh(); return }
-      setNotice(`一次性注册令牌（15 分钟有效）：${result.token}`)
+      if (!result.token) throw new Error('服务器未返回注册令牌')
+      setEnrollmentToken(result.token)
+      setNotice('一次性注册令牌（15 分钟有效），请立即复制并在 Agent 安装时使用。')
     } catch (e) { setError(e instanceof Error ? e.message : '创建令牌失败') }
+  }
+
+  async function copyEnrollmentToken() {
+    if (!enrollmentToken) return
+    try {
+      await navigator.clipboard.writeText(enrollmentToken)
+      setNotice('注册令牌已复制到剪贴板。请在有效期内完成 Agent 注册。')
+    } catch {
+      setError('复制失败：请确认当前页面使用 HTTPS，并允许浏览器访问剪贴板。')
+    }
   }
   async function probe(id: string) {
     try { const result = await api<{ jobId: string }>(`/api/v1/domains/${id}/probe`, { method: 'POST', body: '{}' }); setNotice(`已创建巡检任务 ${result.jobId}`); await refresh() }
@@ -1094,7 +1108,7 @@ export default function App() {
       <div className="sidebar-bottom"><span className="online-dot"/> 控制中心已连接</div>
     </aside>
     <main className="main-content" data-active-page={activePage}><header className="topbar"><div><p className="eyebrow">{currentPage.eyebrow}</p><h1>{currentPage.title}</h1></div><div className="top-actions"><span className="role-pill">{session ? roleLabel(session.role) : "身份验证中"}</span><span className="server-state"><i/>系统运行中</span><button className="ghost" onClick={logout}>退出</button></div></header>
-      {error && <div className="alert error">{error}</div>}{notice && <div className="alert success">{notice}</div>}
+      {error && <div className="alert error">{error}</div>}{notice && <div className="alert success">{notice}{enrollmentToken && <div className="enrollment-token-copy"><code>{enrollmentToken}</code><button type="button" className="ghost" onClick={() => void copyEnrollmentToken()}>复制令牌</button></div>}</div>}
       <section id="managed-certificates" data-page="certificates" className="panel cert-panel"><div className="panel-head certificate-list-head"><div><p className="eyebrow">MANAGED CERTIFICATES</p><h2>托管证书</h2><p className="muted">统一查看 ACME 与手动导入的证书、到期时间和续期状态。</p></div><div className="certificate-list-actions"><span className="muted">共 {managedCertificates.length} 张</span>{canOperate && <><button type="button" className="primary" onClick={() => setCertificateAction('issue')}>申请证书</button><button type="button" className="ghost" onClick={() => setCertificateAction('pfx')}>导入 PFX</button><button type="button" className="ghost" onClick={() => setCertificateAction('pem')}>导入 PEM</button></>}</div></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>CA / 验证</th><th>到期时间</th><th>状态</th><th>操作</th></tr></thead><tbody>{managedCertificates.map(c=>{const days=daysLeft(c.notAfter);return <tr key={c.id}><td><strong>{c.domains.join(', ')}</strong><small>{c.fingerprintSha256.slice(0,24)}…</small><small>{renewalPolicies.find(p => p.certificateId === c.id)?.enabled ? '自动续期已启用' : (c.ca === 'manual' ? '手动商业证书' : '自动续期未启用')}</small></td><td>{c.ca==='manual'?'手动导入':certificateCALabel(c.ca)}<small>{c.issuer}{c.challenge?` · ${c.challenge}`:''}{c.dnsProvider?` · ${c.dnsProvider}`:''}</small></td><td><span className={days<=30?'warning-text':''}>{date(c.notAfter)}（{days<=0?'已过期':`剩余 ${days} 天`}）</span></td><td><Status value={c.status}/></td><td><button className="link-button" onClick={()=>void openCertificateHistory(c.id)}>历史</button>{canOperate && <button className="link-button" onClick={()=>void renewManaged(c.id)}>续期</button>}{isAdmin && <button className="link-button" onClick={()=>void downloadManaged(c.id)}>下载</button>}</td></tr>})}{managedCertificates.length===0&&<tr><td colSpan={5} className="empty">尚无托管证书。可使用右上角的申请或导入入口添加第一张证书。</td></tr>}</tbody></table></div></section>
       {historyCertificateId && <section data-page="certificates" className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">CERTIFICATE VERSION HISTORY</p><h2>证书历史版本</h2></div><button className="ghost" onClick={() => { setHistoryCertificateId(''); setCertificateVersions([]) }}>关闭</button></div>{historyLoading ? <div className="empty">正在读取历史版本…</div> : <div className="table-wrap"><table><thead><tr><th>版本</th><th>颁发者</th><th>SHA-256 指纹</th><th>原证书到期时间</th><th>归档时间</th></tr></thead><tbody>{certificateVersions.map(v => <tr key={v.id}><td><strong>V{v.version}</strong></td><td>{v.issuer}</td><td><code>{v.fingerprintSha256.slice(0,24)}…</code></td><td>{date(v.notAfter)}</td><td>{date(v.replacedAt)}</td></tr>)}{certificateVersions.length===0&&<tr><td colSpan={5} className="empty">该证书尚无历史版本；首次更新或 ACME 续期后会自动归档旧版本。</td></tr>}</tbody></table></div>}</section>}
       <section data-page="certificates" className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">DISCOVERED CERTIFICATES</p><h2>最近发现的公开证书</h2></div><span className="muted">共 {certificates.length} 条记录</span></div><div className="table-wrap"><table><thead><tr><th>域名</th><th>颁发者</th><th>到期时间</th><th>证书链</th><th>SHA-256 指纹</th></tr></thead><tbody>{certificates.slice(0,12).map(c=><tr key={c.id}><td><strong>{c.hostname}</strong><small>{c.subject}</small></td><td>{c.issuer}</td><td>{date(c.notAfter)}</td><td><Status value={c.chainValid?'valid':'invalid'}/></td><td><code>{c.fingerprintSha256.slice(0,20)}…</code></td></tr>)}{certificates.length===0&&<tr><td colSpan={5} className="empty">暂无证书数据。添加域名后自动开始探测。</td></tr>}</tbody></table></div></section>
