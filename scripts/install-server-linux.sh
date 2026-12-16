@@ -77,9 +77,9 @@ else
   # Migrate only the exact previous defaults; preserve any operator-customized values.
   if grep -Fqx 'SSLGUARD_LISTEN=127.0.0.1:8443' "$ENV_FILE"; then
     sed -i 's/^SSLGUARD_LISTEN=127\.0\.0\.1:8443$/SSLGUARD_LISTEN=0.0.0.0:8443/' "$ENV_FILE"
-  fi
-  if grep -Fqx 'SSLGUARD_SERVER_NAMES=localhost' "$ENV_FILE"; then
-    sed -i 's/^SSLGUARD_SERVER_NAMES=localhost$/SSLGUARD_SERVER_NAMES=/' "$ENV_FILE"
+    if grep -Fqx 'SSLGUARD_SERVER_NAMES=localhost' "$ENV_FILE"; then
+      sed -i 's/^SSLGUARD_SERVER_NAMES=localhost$/SSLGUARD_SERVER_NAMES=/' "$ENV_FILE"
+    fi
   fi
 fi
 
