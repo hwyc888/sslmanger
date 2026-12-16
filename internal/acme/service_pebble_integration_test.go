@@ -76,7 +76,7 @@ func runPebbleIssueAndRenew(t *testing.T, eabKid, eabHMAC string) {
 	if len(issued.PrivateKeyEncrypted) == 0 || len(issued.CertificatePEM) == 0 {
 		t.Fatal("issued certificate or encrypted private key was not persisted")
 	}
-	account, err := store.GetACMEAccount(directoryURL, email)
+	account, err := store.GetACMEAccount(directoryURL, email, eabKid)
 	if err != nil {
 		t.Fatal("persist ACME account registration:", err)
 	}
@@ -256,7 +256,7 @@ func TestIssueAndRenewDNS01AgainstPebble(t *testing.T) {
 		t.Fatal("Vault did not preserve the DNS credential used for issuance")
 	}
 
-	account, err := store.GetACMEAccount(directoryURL, email)
+	account, err := store.GetACMEAccount(directoryURL, email, eabKid)
 	if err != nil {
 		t.Fatal("persist ACME DNS-01 account registration:", err)
 	}
