@@ -1,0 +1,37 @@
+name: Recover signed 0.7 releases
+on:
+  push:
+    branches: [recover/0.7]
+permissions:
+  actions: read
+  contents: write
+  id-token: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          publish() (
+            tag=$1
+            run=$2
+            sha=$3
+            test "$(gh api repos/$GH_REPO/git/ref/tags/$tag --jq .object.sha)" = "$sha"
+            test "$(gh api repos/$GH_REPO/actions/runs/$run --jq .head_sha)" = "$sha"
+            gh api repos/$GH_REPO/actions/runs/$run/jobs | jq -e '[.jobs[] | select(.conclusion=="success")] | length == 11'
+            if gh release view "$tag" >/dev/null 2>&1; then return; fi
+            gh run download "$run" -n sslguard-release-packages -D "$tag"
+            cd "$tag"
+            sha256sum -c SHA256SUMS
+            cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+            identity="https://github.com/$GITHUB_WORKFLOW_REF"
+            cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "$identity" --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+            notes=$(printf '%s\n\n[原始构建](https://github.com/%s/actions/runs/%s) · `%s`\n\n已校验 SHA-256 并使用 Sigstore 签名。个人私有仓库不支持 GitHub 来源证明。补发签名验证请使用以下证书身份\n\n`%s`\n' "$4" "$GH_REPO" "$run" "$sha" "$identity")
+            gh release create "$tag" --verify-tag --title "SSLGuard $tag" --notes "$notes" --latest="$5" *.zip *.tar.gz sslguard-agent-* SHA256SUMS SHA256SUMS.sigstore.json
+          )
+          publish v0.7.0 49764789430 276f026b1d0ae94a3a3a4c9f84f749e4a3f335c1 '提供 Windows 和 Linux 安装包、Agent 签名升级与回滚，支持局域网访问中心服务器。' false
+          publish v0.7.1 49764789465 d8d6f3b22c5bcab93274ddd4e58649e91a606b39 'Windows Agent 新增中文图形界面，支持注册、安装、查看和控制服务。首次安装请完整解压 Windows ZIP，双击 sslguard-agent.exe。' true
