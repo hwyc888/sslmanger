@@ -69,9 +69,11 @@ if ($null -ne $configOverride -or $null -eq $existingService) {
   $serviceArguments = $arguments -join ' '
 } else {
   $serviceArguments = $existingArgs
-  # Migrate only the exact previous defaults; preserve custom listener and certificate settings.
-  $serviceArguments = $serviceArguments -replace '(?<!\S)--listen=127\.0\.0\.1:8443(?=\s|$)', '--listen=0.0.0.0:8443'
-  $serviceArguments = $serviceArguments -replace '(?<!\S)--server-names=localhost,127\.0\.0\.1(?=\s|$)', '--server-names='
+  # Migrate the old default listener; clear names only when they also match the old default.
+  if ($serviceArguments -match '(?<!\S)--listen=127\.0\.0\.1:8443(?=\s|$)') {
+    $serviceArguments = $serviceArguments -replace '(?<!\S)--listen=127\.0\.0\.1:8443(?=\s|$)', '--listen=0.0.0.0:8443'
+    $serviceArguments = $serviceArguments -replace '(?<!\S)--server-names=localhost,127\.0\.0\.1(?=\s|$)', '--server-names='
+  }
 }
 
 $protectedDataRoot = [System.IO.Path]::GetFullPath((Join-Path $env:ProgramData 'SSLGuard')).TrimEnd('\') + '\'
