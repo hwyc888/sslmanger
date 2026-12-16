@@ -57,7 +57,7 @@ See [Production acceptance runbook](docs/PRODUCTION_ACCEPTANCE.md) for the opera
 5. Enter the administrator token in the web console.
 6. Add a domain to discover its currently presented public certificate, or use **申请 / 托管新证书** to request a certificate through ACME.
 
-The default listener binds to loopback only. For a remote control center:
+The command above explicitly binds to loopback for a local-only quick start. The server default is now `0.0.0.0:8443`. For LAN access, use the remote-access example below, restrict inbound TCP 8443 to trusted management networks, and ensure the TLS certificate SAN contains the address Agents use:
 
 ```powershell
 .\sslguard-server.exe --listen 0.0.0.0:8443 --data-dir C:\ProgramData\SSLGuard --server-names sslguard.example.com --tls-cert C:\certs\fullchain.pem --tls-key C:\certs\privkey.pem --http-01-port 80
@@ -143,6 +143,8 @@ The Agent reports heartbeat and polls the durable task queue over mTLS. On first
 ~~~bash
 ./sslguard-server --listen 127.0.0.1:8443 --data-dir ./data --http-01-port 80
 ~~~
+
+This command intentionally restricts the listener to the local machine. For LAN access, use `--listen 0.0.0.0:8443`; when `--server-names` is omitted, the generated certificate includes the host name and active non-loopback interface IPs. Restrict inbound TCP 8443 to trusted management networks.
 
 For a production systemd installation, see [Linux server installation](docs/SERVER_INSTALLATION.md).
 
