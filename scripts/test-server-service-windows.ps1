@@ -125,7 +125,7 @@ try {
   }
 
   # Reinstall from preserved state with no overrides; the new default must bind all interfaces.
-  & $installScript -BinaryPath $BinaryPath
+  & $installScript -BinaryPath $BinaryPath -DataDir $dataDir
   $reinstalled = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
   if ($reinstalled.PathName -notmatch '--listen=0\.0\.0\.0:8443') {
     throw 'Fresh Windows installation did not default to 0.0.0.0:8443.'
