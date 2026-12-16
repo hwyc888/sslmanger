@@ -51,9 +51,9 @@ const (
 )
 
 var (
-	user32DLL = syscall.NewLazySystemDLL("user32.dll")
-	kernel32DLL = syscall.NewLazySystemDLL("kernel32.dll")
-	comdlg32DLL = syscall.NewLazySystemDLL("comdlg32.dll")
+	user32DLL = windows.NewLazySystemDLL("user32.dll")
+	kernel32DLL = windows.NewLazySystemDLL("kernel32.dll")
+	comdlg32DLL = windows.NewLazySystemDLL("comdlg32.dll")
 
 	procRegisterClassExW = user32DLL.NewProc("RegisterClassExW")
 	procCreateWindowExW = user32DLL.NewProc("CreateWindowExW")
