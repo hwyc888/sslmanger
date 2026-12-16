@@ -12,6 +12,7 @@ import (
 	"sync"
 	"syscall"
 	"unsafe"
+	"unicode/utf16"
 
 	"golang.org/x/sys/windows"
 )
@@ -448,7 +449,11 @@ func (g *setupGUI) finishInstall(err error) {
 }
 
 func (g *setupGUI) browseServerCA() {
-	filter := windows.StringToUTF16("CA certificates (*.crt;*.pem)\x00*.crt;*.pem\x00All files (*.*)\x00*.*\x00\x00")
+	filter := make([]uint16, 0, 96)
+	for _, part := range []string{"CA certificates (*.crt;*.pem)", "*.crt;*.pem", "All files (*.*)", "*.*", ""} {
+		filter = append(filter, utf16.Encode([]rune(part))...)
+		filter = append(filter, 0)
+	}
 	title, _ := windows.UTF16PtrFromString("选择 SSLGuard 中心服务器 CA 证书")
 	buffer := make([]uint16, 32768)
 
