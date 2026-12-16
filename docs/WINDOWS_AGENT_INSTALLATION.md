@@ -1,6 +1,6 @@
 # Windows Agent installation (no PowerShell required)
 
-The Windows release ZIP contains a native interactive installer named `SSLGuard-Agent-Setup.exe`. End users do not need to open PowerShell, run `sc.exe`, or manually create the Windows service.
+The Windows release ZIP contains a native Windows graphical installer named `SSLGuard-Agent-Setup.exe`. Double-click it to open a form for the control-center HTTPS URL, one-time enrollment token, Agent display name, and optional server CA certificate (with a file picker). The token field is masked. End users do not need to open a console, PowerShell, run `sc.exe`, or manually create the Windows service.
 
 ## Requirements
 
@@ -24,6 +24,16 @@ The installer uses the following locations:
 - Windows service: `SSLGuardAgent`
 
 The Agent private key and configuration are readable only by LocalSystem and local Administrators. The one-time enrollment token is not saved.
+
+## Troubleshooting: connection refused
+
+If the installer reports `connectex: No connection could be made because the target machine actively refused it`, the TCP connection was rejected before TLS or token validation. This is not an invalid enrollment-token or CA-certificate error.
+
+The default Windows Server installer binds the control center to `127.0.0.1:8443`, which accepts connections only from the server itself. For Agents on other computers, reconfigure the server listener to `0.0.0.0:8443` (or the server's LAN IP), include the address used by Agents in the server certificate SAN, restart the `SSLGuardServer` service, and allow inbound TCP 8443 in Windows Defender Firewall. For example, when using the server's generated certificate and LAN IP `192.168.22.249`, configure the Windows Server installer with `-Listen 0.0.0.0:8443 -ServerNames 192.168.22.249`. If using a custom certificate, its SAN must include the DNS name or IP address used by the Agent.
+
+To add the firewall rule without PowerShell, open **Windows Defender Firewall with Advanced Security → Inbound Rules → New Rule**, choose **Port → TCP → 8443**, allow the connection on the intended network profiles, and give the rule a name such as **SSLGuard HTTPS 8443**. Restrict the rule to the required private/domain networks and source addresses where practical.
+
+From the Agent computer, verify that the configured server address and port are reachable before retrying registration. After TCP connectivity succeeds, the installer continues with HTTPS certificate verification and one-time-token enrollment.
 
 ## Verify the installation
 
