@@ -2,9 +2,11 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"crypto/tls"
 	"crypto/x509"
 	"net/http"
+	"os"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
