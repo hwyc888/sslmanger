@@ -46,7 +46,7 @@ WoTrus is configured as a custom ACME provider because the supplied WoTrus guide
 - ACME issuance and renewal use the selected built-in lego directory shortcode or saved custom HTTPS Directory URL.
 - ZeroSSL EAB is generated through lego; for other CAs, SSLGuard checks the ACME directory metadata and uses the supplied KID/HMAC when required.
 - HTTP-01 is supported. DNS-01 supports Cloudflare, Alibaba Cloud DNS (AliDNS), Tencent Cloud DNSPod, AWS Route 53, and DigitalOcean. DNS-01 follows CNAME delegation by default with the pinned Lego v5.3.1 client; TXT records are published at the effective CNAME target. The DNS permission test reports the actual TXT owner name. DNS API credentials are encrypted in the local Vault and reused for renewal; legacy Cloudflare token records remain compatible.
-- EAB-scoped ACME accounts are isolated by Directory URL, contact email, and EAB KID. The HMAC key is used for initial account registration and is not persisted; the ACME account key/registration are encrypted in the Vault.
+- EAB-scoped ACME accounts are isolated by Directory URL, contact email, and EAB KID. The HMAC key is used for initial account registration and is not retained in the long-lived ACME account record (pending Operator approvals keep the request payload encrypted temporarily); the ACME account key/registration are encrypted in the Vault.
 - PEM/CRT/KEY and PFX/P12 commercial certificates can be imported, validated, stored encrypted, versioned, and deployed.
 - Manually imported commercial certificates are not automatically renewed.
 
