@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-acme/lego/v5/challenge"
+	"github.com/go-acme/lego/v5/challenge/dns01"
 	"github.com/go-acme/lego/v5/providers/dns/alidns"
 	"github.com/go-acme/lego/v5/providers/dns/cloudflare"
 	"github.com/go-acme/lego/v5/providers/dns/digitalocean"
@@ -112,6 +113,7 @@ func newDNS01Provider(name string, credentials map[string]string) (challenge.Pro
 type DNSPermissionTestResult struct {
 	Provider        string `json:"provider"`
 	Domain          string `json:"domain"`
+	TXTRecordName   string `json:"txtRecordName"`
 	TXTRecordCreated bool  `json:"txtRecordCreated"`
 	TXTRecordRemoved bool  `json:"txtRecordRemoved"`
 	CleanupPending   bool  `json:"cleanupPending"`
@@ -146,7 +148,11 @@ func runDNSPermissionProbe(ctx context.Context, provider challenge.Provider, pro
 	}
 	keyAuth := token + "." + keyAuthSuffix
 
-	result := DNSPermissionTestResult{Provider: providerName, Domain: domainName}
+	challengeInfo := dns01.GetChallengeInfo(ctx, domainName, keyAuth)
+	result := DNSPermissionTestResult{
+		Provider: providerName, Domain: domainName,
+		TXTRecordName: strings.TrimSuffix(challengeInfo.EffectiveFQDN, "."),
+	}
 	presentErr := provider.Present(ctx, domainName, token, keyAuth)
 	result.TXTRecordCreated = presentErr == nil
 
