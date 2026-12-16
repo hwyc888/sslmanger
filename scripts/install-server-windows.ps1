@@ -52,16 +52,17 @@ $configOverride = @('Listen','DataDir','ServerNames','Http01Port','TlsCert','Tls
   Select-Object -First 1
 if ($null -ne $configOverride -or $null -eq $existingService) {
   if ($PSBoundParameters.ContainsKey('DataDir')) { $effectiveDataDir = [System.IO.Path]::GetFullPath($DataDir) }
-  $effectiveListen = if ($Listen) { $Listen } else { '127.0.0.1:8443' }
-  $effectiveNames = if ($ServerNames) { $ServerNames } else { 'localhost,127.0.0.1' }
+  $effectiveListen = if ($Listen) { $Listen } else { '0.0.0.0:8443' }
   $effectivePort = if ($PSBoundParameters.ContainsKey('Http01Port')) { $Http01Port } else { 80 }
   $arguments = @(
     '--listen=' + $effectiveListen,
     '--data-dir="' + $effectiveDataDir + '"',
-    '--server-names=' + $effectiveNames,
     '--http-01-port=' + $effectivePort,
     '--allow-private-probes=' + ([string]$AllowPrivateProbes).ToLowerInvariant()
   )
+  if ($ServerNames) {
+    $arguments += '--server-names=' + $ServerNames
+  }
   if ($TlsCert) {
     $arguments += '--tls-cert="' + [System.IO.Path]::GetFullPath($TlsCert) + '"'
     $arguments += '--tls-key="' + [System.IO.Path]::GetFullPath($TlsKey) + '"'
@@ -69,6 +70,11 @@ if ($null -ne $configOverride -or $null -eq $existingService) {
   $serviceArguments = $arguments -join ' '
 } else {
   $serviceArguments = $existingArgs
+  if ($serviceArguments.Contains('--listen=127.0.0.1:8443')) {
+    $serviceArguments = $serviceArguments.Replace('--listen=127.0.0.1:8443', '--listen=0.0.0.0:8443')
+    $serviceArguments = $serviceArguments.Replace(' --server-names=localhost,127.0.0.1', '')
+    Write-Host 'Migrated the default loopback listener to 0.0.0.0:8443 and enabled local interface SAN discovery.'
+  }
 }
 
 $protectedDataRoot = [System.IO.Path]::GetFullPath((Join-Path $env:ProgramData 'SSLGuard')).TrimEnd('\') + '\'

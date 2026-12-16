@@ -27,6 +27,8 @@ import (
 	"github.com/hwyc888/sslmanger/internal/storage"
 )
 
+const defaultListenAddress = "0.0.0.0:8443"
+
 var version = "0.7.0"
 var commit = "dev"
 
@@ -43,11 +45,11 @@ func main() {
 func runServer(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("sslguard-server", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	listen := flags.String("listen", "127.0.0.1:8443", "HTTPS listen address")
+	listen := flags.String("listen", defaultListenAddress, "HTTPS listen address")
 	dataDir := flags.String("data-dir", "./data", "persistent data directory")
 	tlsCert := flags.String("tls-cert", "", "custom TLS certificate PEM")
 	tlsKey := flags.String("tls-key", "", "custom TLS private key PEM")
-	serverNames := flags.String("server-names", "localhost,127.0.0.1", "DNS names or IP addresses in the auto-generated server certificate")
+	serverNames := flags.String("server-names", defaultServerNames(), "DNS names or IP addresses in the auto-generated server certificate")
 	allowPrivate := flags.Bool("allow-private-probes", false, "allow probing private IP addresses; enable only for trusted internal networks")
 	http01Port := flags.Int("http-01-port", 80, "TCP port used for ACME HTTP-01 challenges")
 	checkConfig := flags.Bool("check-config", false, "validate server configuration and exit")
@@ -57,6 +59,9 @@ func runServer(ctx context.Context, args []string) error {
 	}
 	if *checkConfig && flags.NArg() > 0 {
 		return errors.New("--check-config does not accept positional arguments")
+	}
+	if strings.TrimSpace(*serverNames) == "" {
+		*serverNames = defaultServerNames()
 	}
 	if *showVersion {
 		fmt.Printf("SSLGuard Server %s (%s)\n", version, commit)
@@ -158,6 +163,49 @@ func runServer(ctx context.Context, args []string) error {
 	return nil
 }
 
+func defaultServerNames() string {
+	names := []string{"localhost", "127.0.0.1"}
+	seen := map[string]bool{"localhost": true, "127.0.0.1": true}
+	add := func(value string) {
+		normalized, err := domain.NormalizeHostname(value)
+		if err != nil || seen[normalized] {
+			return
+		}
+		seen[normalized] = true
+		names = append(names, normalized)
+	}
+
+	if hostname, err := os.Hostname(); err == nil {
+		add(hostname)
+	}
+	interfaces, err := net.Interfaces()
+	if err == nil {
+		for _, iface := range interfaces {
+			if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+				continue
+			}
+			addresses, addressErr := iface.Addrs()
+			if addressErr != nil {
+				continue
+			}
+			for _, address := range addresses {
+				var ip net.IP
+				switch value := address.(type) {
+				case *net.IPNet:
+					ip = value.IP
+				case *net.IPAddr:
+					ip = value.IP
+				}
+				if ip == nil || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsMulticast() {
+					continue
+				}
+				add(ip.String())
+			}
+		}
+	}
+	return strings.Join(names, ",")
+}
+
 func validateServerConfig(listen, dataDir, tlsCert, tlsKey, serverNames string, allowPrivateProbes bool, http01Port int) ([]string, error) {
 	if (tlsCert == "") != (tlsKey == "") {
 		return nil, errors.New("--tls-cert and --tls-key must be supplied together")
@@ -196,7 +244,7 @@ func validateServerConfig(listen, dataDir, tlsCert, tlsKey, serverNames string, 
 			return nil, err
 		}
 		if !isLoopbackListenHost(host) {
-			warnings = append(warnings, "non-loopback listener will use a locally generated self-signed certificate; configure --tls-cert and --tls-key before remote access")
+			warnings = append(warnings, "non-loopback listener will use a locally generated self-signed certificate; install agent-ca.crt in trusted clients or configure --tls-cert and --tls-key for browser/production access")
 		}
 	} else {
 		pair, err := tls.LoadX509KeyPair(tlsCert, tlsKey)

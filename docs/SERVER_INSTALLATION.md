@@ -17,22 +17,24 @@ Run from the Linux release package directory:
 sudo sh ./install-server-linux.sh
 ~~~
 
-The installer places the binary at `/usr/local/bin/sslguard-server`, installs the systemd unit, creates `/var/lib/sslguard-server`, and creates `/etc/sslguard/server.env` if it does not already exist. Re-running the installer is safe for upgrades: the existing environment file, Vault, CA identity, database, and admin token are preserved. If the service was active, the installer restarts it with the new binary; otherwise its existing stopped state is preserved.
+The installer places the binary at `/usr/local/bin/sslguard-server`, installs the systemd unit, creates `/var/lib/sslguard-server`, and creates `/etc/sslguard/server.env` if it does not already exist. Re-running the installer is safe for upgrades: the existing environment file, Vault, CA identity, database, and admin token are preserved. The installer migrates only the old default `SSLGUARD_LISTEN=127.0.0.1:8443` to `0.0.0.0:8443` and the old default `SSLGUARD_SERVER_NAMES=localhost` to automatic SAN discovery; customized values are preserved. If the service was active, the installer restarts it with the new binary; otherwise its existing stopped state is preserved.
 
 ## Configure before first start
 
-Edit `/etc/sslguard/server.env`. Defaults bind the management listener to loopback and use a locally generated server certificate:
+Edit `/etc/sslguard/server.env`. The default listener binds to all interfaces on TCP 8443. The generated server certificate automatically includes localhost, the machine hostname, and active non-loopback interface IP addresses:
 
 ~~~ini
-SSLGUARD_LISTEN=127.0.0.1:8443
-SSLGUARD_SERVER_NAMES=localhost
+SSLGUARD_LISTEN=0.0.0.0:8443
+SSLGUARD_SERVER_NAMES=
 SSLGUARD_HTTP01_PORT=80
 SSLGUARD_TLS_CERT=
 SSLGUARD_TLS_KEY=
 SSLGUARD_ALLOW_PRIVATE_PROBES=false
 ~~~
 
-For a public deployment, configure the intended listener address and server names. Set both TLS paths or leave both empty to use the generated local certificate. The server service runs with `CAP_NET_BIND_SERVICE` so the ACME HTTP-01 listener can bind port 80. If another web server already owns port 80, configure the HTTP-01 port and reverse-proxy/forward the public challenge path to that listener.
+Leave `SSLGUARD_SERVER_NAMES` empty for automatic hostname and active-interface IP discovery. Set it to an explicit comma-separated DNS/IP list when fixed names are required. If the active interface addresses change, the next server start refreshes missing SANs in the generated leaf certificate while preserving the server private key and Agent CA. If using a custom TLS certificate, its SAN must contain the exact DNS name/IP Agents use.
+
+The Linux installer migrates the old default `127.0.0.1:8443` listener to `0.0.0.0:8443` and the old default `localhost` server-name setting to automatic discovery. Other custom listener and certificate settings are preserved. Allow inbound TCP 8443 only from trusted management networks in the host/network firewall; do not expose the management console directly to the public Internet. For a public deployment, configure a trusted TLS certificate and the intended DNS name. The server service runs with `CAP_NET_BIND_SERVICE` so the ACME HTTP-01 listener can bind port 80. If another web server already owns port 80, configure the HTTP-01 port and reverse-proxy/forward the public challenge path to that listener.
 
 If using a custom TLS key, place it in `/etc/sslguard/server/`, make the directory accessible to group `sslguard-server`, and set the key to `root:sslguard-server` with mode `0640`. Do not make private keys world-readable.
 
@@ -46,9 +48,8 @@ You can also run the check manually after editing the environment file. Pass the
 
 ~~~bash
 sudo -u sslguard-server /usr/local/bin/sslguard-server --check-config \
-  --listen=127.0.0.1:8443 \
+  --listen=0.0.0.0:8443 \
   --data-dir=/var/lib/sslguard-server \
-  --server-names=localhost \
   --http-01-port=80 \
   --allow-private-probes=false
 ~~~

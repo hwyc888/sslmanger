@@ -128,6 +128,7 @@ export default function App() {
   const [managedCertificates, setManagedCertificates] = useState<ManagedCertificate[]>([])
   const [customProviders, setCustomProviders] = useState<CustomACMEProvider[]>([])
   const [agents, setAgents] = useState<Agent[]>([])
+  const [enrollmentToken, setEnrollmentToken] = useState<{ token: string; expiresAt: string } | null>(null)
   const [agentTasks, setAgentTasks] = useState<AgentTask[]>([])
   const [deploymentTasks, setDeploymentTasks] = useState<DeploymentTask[]>([])
   const [retryingDeploymentTaskId, setRetryingDeploymentTaskId] = useState('')
@@ -906,8 +907,40 @@ export default function App() {
     try {
       const result = await api<{ token?: string; expiresAt?: string; approval?: ApprovalRequest }>('/api/v1/agent/enrollment-tokens', { method: 'POST', body: '{}' })
       if (approvalNotice(result)) { await refresh(); return }
-      setNotice(`一次性注册令牌（15 分钟有效）：${result.token}`)
+      if (!result.token || !result.expiresAt) throw new Error('服务器未返回有效的注册令牌')
+      setEnrollmentToken({ token: result.token, expiresAt: result.expiresAt })
+      setError('')
+      setNotice('Agent 一次性注册令牌已生成，请复制后在 15 分钟内完成注册。')
     } catch (e) { setError(e instanceof Error ? e.message : '创建令牌失败') }
+  }
+
+  async function copyEnrollmentToken() {
+    if (!enrollmentToken?.token) return
+    try {
+      let copied = false
+      if (navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(enrollmentToken.token)
+          copied = true
+        } catch { /* Fall back to the selection-based copy for restricted browser permissions. */ }
+      }
+      if (!copied) {
+        const field = document.createElement('textarea')
+        field.value = enrollmentToken.token
+        field.setAttribute('readonly', '')
+        field.style.position = 'fixed'
+        field.style.opacity = '0'
+        document.body.appendChild(field)
+        field.select()
+        copied = document.execCommand('copy')
+        field.remove()
+        if (!copied) throw new Error('浏览器未允许访问剪贴板')
+      }
+      setError('')
+      setNotice('注册令牌已复制到剪贴板。')
+    } catch (e) {
+      setError(e instanceof Error ? `复制失败，请手动选择令牌复制：${e.message}` : '复制失败，请手动选择令牌复制')
+    }
   }
   async function probe(id: string) {
     try { const result = await api<{ jobId: string }>(`/api/v1/domains/${id}/probe`, { method: 'POST', body: '{}' }); setNotice(`已创建巡检任务 ${result.jobId}`); await refresh() }
@@ -1309,7 +1342,7 @@ export default function App() {
             <div className="domain-batch-editor-actions"><button type="submit" className="primary" disabled={domainBatchBusy}>{domainBatchBusy ? '保存中…' : '保存全部并重新巡检'}</button></div>
           </form>}
           <div className="table-wrap"><table><thead><tr>{canOperate && <th>选择 <input type="checkbox" checked={filteredDomains.length > 0 && selectedDomainIds.length === filteredDomains.length} onChange={e => toggleAllDomainSelection(e.target.checked)} aria-label="全选当前域名" disabled={domainBatchBusy}/></th>}<th>域名</th><th>状态</th><th>证书有效期</th><th>操作</th></tr></thead><tbody>{filteredDomains.map(d => { const c=latestByDomain.get(d.id); const days=c?daysLeft(c.notAfter):null; return <tr key={d.id}>{canOperate && <td className="domain-select-cell"><input type="checkbox" checked={selectedDomainIds.includes(d.id)} onChange={e => toggleDomainSelection(d.id, e.target.checked)} aria-label={'选择 ' + d.hostname} disabled={domainBatchBusy}/></td>}<td><strong>{d.hostname}</strong><small>:{d.port}{d.sni !== d.hostname ? ' · SNI ' + d.sni : ''}</small><small>{domainGroupNames.get(d.groupId) || '未分组'}</small></td><td><Status value={d.status}/></td><td>{c ? <span className={days!==null&&days<=30?'warning-text':''}>{days!==null&&days<=0?'已过期':'剩余 ' + days + ' 天'}</span> : '等待探测'}</td><td><div className="domain-actions">{canOperate && <><button className="link-button" onClick={() => void probe(d.id)} disabled={deletingDomainId === d.id || domainBatchBusy}>重新检测</button><button className="link-button" onClick={() => editDomain(d)} disabled={deletingDomainId === d.id || domainBatchBusy}>编辑</button><button className="link-button danger-text" onClick={() => void deleteDomain(d)} disabled={deletingDomainId === d.id || domainBatchBusy}>{deletingDomainId === d.id ? '删除中…' : '删除'}</button></>}</div></td></tr> })}{filteredDomains.length===0&&<tr><td colSpan={canOperate ? 5 : 4} className="empty">{domains.length === 0 ? '尚未添加域名' : '当前筛选没有匹配的域名'}</td></tr>}</tbody></table></div>
-        </div><div className="panel" data-page="agents"><div className="panel-head"><div><p className="eyebrow">AGENTS</p><h2>Agent 节点</h2></div>{canOperate && <button className="ghost" onClick={() => void createEnrollmentToken()}>生成注册令牌</button>}</div><div className="agent-list">{agents.map(a=><div className="agent-entry" key={a.id}><div className="agent-row"><div className="agent-icon">{a.os.toLowerCase().includes('win')?'W':'L'}</div><div className="agent-info"><strong>{a.name}</strong><small>{a.os} · {a.arch} · {a.version || '版本未知'}</small></div><Status value={a.status}/><div className="agent-actions">{canOperate && <button className="link-button" onClick={() => void queueAgentPing(a.id)}>连通性测试</button>}{isAdmin && a.arch.toLowerCase() === 'amd64' && ['linux', 'windows'].includes(a.os.toLowerCase()) && <button className="link-button" onClick={() => { setUpgradeAgentId(upgradeAgentId === a.id ? '' : a.id); setUpgradeVersion(''); setUpgradeSHA256('') }}>{upgradeAgentId === a.id ? '取消升级' : '升级 Agent'}</button>}</div></div>{isAdmin && upgradeAgentId === a.id && <form className="agent-upgrade-form" onSubmit={e => void queueAgentUpgrade(e, a.id)}><label>发布版本<input value={upgradeVersion} onChange={e => setUpgradeVersion(e.target.value)} placeholder="0.7.0" pattern="(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)" required/><small>填写不带 v 前缀的 MAJOR.MINOR.PATCH 版本。</small></label><label>SHA-256<input value={upgradeSHA256} onChange={e => setUpgradeSHA256(e.target.value)} placeholder="64 位十六进制摘要" pattern="[A-Fa-f0-9]{64}" minLength={64} maxLength={64} required/><small>从已验证签名的 SHA256SUMS 清单复制对应平台 Agent 摘要。</small></label><div className="agent-upgrade-actions"><button className="primary" disabled={upgradeSubmitting}>{upgradeSubmitting ? '创建升级任务中…' : '确认升级'}</button><span className="hint">先验证 Sigstore 清单签名和构建证明；旧 Agent 需先手动安装 0.7.0 或更新版本。</span></div></form>}</div>)}{agents.length===0&&<div className="empty">暂无 Agent 注册。可在服务器安装 Agent 后进行注册。</div>}</div></div></section>
+        </div><div className="panel" data-page="agents"><div className="panel-head"><div><p className="eyebrow">AGENTS</p><h2>Agent 节点</h2></div>{isAdmin && <button className="ghost" onClick={() => void createEnrollmentToken()}>生成注册令牌</button>}</div>{enrollmentToken && <div className="enrollment-token-panel"><div className="enrollment-token-heading"><div><strong>Agent 一次性注册令牌</strong><small>有效期至 {date(enrollmentToken.expiresAt)} · 仅显示在当前页面，不会保存到浏览器存储</small></div><button type="button" className="link-button" onClick={() => setEnrollmentToken(null)}>关闭</button></div><div className="enrollment-token-value"><code>{enrollmentToken.token}</code><button type="button" className="primary" onClick={() => void copyEnrollmentToken()}>复制令牌</button></div></div>}<div className="agent-list">{agents.map(a=><div className="agent-entry" key={a.id}><div className="agent-row"><div className="agent-icon">{a.os.toLowerCase().includes('win')?'W':'L'}</div><div className="agent-info"><strong>{a.name}</strong><small>{a.os} · {a.arch} · {a.version || '版本未知'}</small></div><Status value={a.status}/><div className="agent-actions">{canOperate && <button className="link-button" onClick={() => void queueAgentPing(a.id)}>连通性测试</button>}{isAdmin && a.arch.toLowerCase() === 'amd64' && ['linux', 'windows'].includes(a.os.toLowerCase()) && <button className="link-button" onClick={() => { setUpgradeAgentId(upgradeAgentId === a.id ? '' : a.id); setUpgradeVersion(''); setUpgradeSHA256('') }}>{upgradeAgentId === a.id ? '取消升级' : '升级 Agent'}</button>}</div></div>{isAdmin && upgradeAgentId === a.id && <form className="agent-upgrade-form" onSubmit={e => void queueAgentUpgrade(e, a.id)}><label>发布版本<input value={upgradeVersion} onChange={e => setUpgradeVersion(e.target.value)} placeholder="0.7.0" pattern="(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)" required/><small>填写不带 v 前缀的 MAJOR.MINOR.PATCH 版本。</small></label><label>SHA-256<input value={upgradeSHA256} onChange={e => setUpgradeSHA256(e.target.value)} placeholder="64 位十六进制摘要" pattern="[A-Fa-f0-9]{64}" minLength={64} maxLength={64} required/><small>从已验证签名的 SHA256SUMS 清单复制对应平台 Agent 摘要。</small></label><div className="agent-upgrade-actions"><button className="primary" disabled={upgradeSubmitting}>{upgradeSubmitting ? '创建升级任务中…' : '确认升级'}</button><span className="hint">先验证 Sigstore 清单签名和构建证明；旧 Agent 需先手动安装 0.7.0 或更新版本。</span></div></form>}</div>)}{agents.length===0&&<div className="empty">暂无 Agent 注册。可在服务器安装 Agent 后进行注册。</div>}</div></div></section>
       <section data-page="agents" className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">AGENT TASK QUEUE</p><h2>Agent 任务队列</h2></div><span className="muted">最近 {agentTasks.length} 项</span></div><div className="table-wrap"><table><thead><tr><th>Agent</th><th>任务类型</th><th>状态</th><th>尝试次数</th><th>更新时间</th><th>错误信息</th></tr></thead><tbody>{agentTasks.map(t => { const agent = agents.find(a => a.id === t.agentId); return <tr key={t.id}><td><strong>{agent?.name || t.agentId.slice(0, 8)}</strong></td><td>{t.kind}</td><td><Status value={t.status}/></td><td>{t.attempts}/{t.maxAttempts}</td><td>{date(t.updatedAt)}</td><td>{t.error || '—'}</td></tr> })}{agentTasks.length===0&&<tr><td colSpan={6} className="empty">暂无 Agent 任务。可在 Agent 节点中下发连通性测试。</td></tr>}</tbody></table></div></section>
       <section data-page="deployments" className="panel cert-panel"><div className="panel-head"><div><p className="eyebrow">DEPLOYMENT LIFECYCLE</p><h2>部署历史与执行状态</h2></div><span className="muted">最近 {deploymentTasks.length} 项</span></div>
         <div className="stats-grid">
