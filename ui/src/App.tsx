@@ -909,6 +909,7 @@ export default function App() {
       if (approvalNotice(result)) { await refresh(); return }
       if (!result.token || !result.expiresAt) throw new Error('服务器未返回有效的注册令牌')
       setEnrollmentToken({ token: result.token, expiresAt: result.expiresAt })
+      setError('')
       setNotice('Agent 一次性注册令牌已生成，请复制后在 15 分钟内完成注册。')
     } catch (e) { setError(e instanceof Error ? e.message : '创建令牌失败') }
   }
@@ -916,9 +917,14 @@ export default function App() {
   async function copyEnrollmentToken() {
     if (!enrollmentToken?.token) return
     try {
+      let copied = false
       if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(enrollmentToken.token)
-      } else {
+        try {
+          await navigator.clipboard.writeText(enrollmentToken.token)
+          copied = true
+        } catch { /* Fall back to the selection-based copy for restricted browser permissions. */ }
+      }
+      if (!copied) {
         const field = document.createElement('textarea')
         field.value = enrollmentToken.token
         field.setAttribute('readonly', '')
@@ -926,10 +932,11 @@ export default function App() {
         field.style.opacity = '0'
         document.body.appendChild(field)
         field.select()
-        const copied = document.execCommand('copy')
+        copied = document.execCommand('copy')
         field.remove()
         if (!copied) throw new Error('浏览器未允许访问剪贴板')
       }
+      setError('')
       setNotice('注册令牌已复制到剪贴板。')
     } catch (e) {
       setError(e instanceof Error ? `复制失败，请手动选择令牌复制：${e.message}` : '复制失败，请手动选择令牌复制')
