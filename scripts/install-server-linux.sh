@@ -74,6 +74,14 @@ if [ ! -f "$ENV_FILE" ]; then
 else
   chown root:sslguard-server "$ENV_FILE"
   chmod 0640 "$ENV_FILE"
+  if grep -Fqx 'SSLGUARD_LISTEN=127.0.0.1:8443' "$ENV_FILE"; then
+    sed -i 's|^SSLGUARD_LISTEN=127\.0\.0\.1:8443$|SSLGUARD_LISTEN=0.0.0.0:8443|' "$ENV_FILE"
+    if grep -Fqx 'SSLGUARD_SERVER_NAMES=localhost' "$ENV_FILE" ||
+      grep -Fqx 'SSLGUARD_SERVER_NAMES=localhost,127.0.0.1' "$ENV_FILE"; then
+      sed -i 's|^SSLGUARD_SERVER_NAMES=.*$|SSLGUARD_SERVER_NAMES=|' "$ENV_FILE"
+    fi
+    echo "Migrated the default loopback listener to 0.0.0.0:8443 and enabled local interface SAN discovery."
+  fi
 fi
 
 install -m 0755 "$BIN_SOURCE" "$INSTALL_DIR/sslguard-server.new"
