@@ -39,6 +39,7 @@ const (
 	ofnFileMustExist   = 0x00001000
 	ofnPathMustExist   = 0x00000800
 	ofnNoChangeDir     = 0x00000008
+	ofnExplorer        = 0x00080000
 )
 
 const (
@@ -459,11 +460,12 @@ func (g *setupGUI) browseServerCA() {
 	dialog := setupOpenFileName{
 		StructSize: uint32(unsafe.Sizeof(setupOpenFileName{})),
 		Owner:      g.window,
-		Filter:     &filter[0],
-		File:       &buffer[0],
+		Filter:      &filter[0],
+		FilterIndex: 1,
+		File:        &buffer[0],
 		MaxFile:    uint32(len(buffer)),
 		Title:      title,
-		Flags:      ofnFileMustExist | ofnPathMustExist | ofnNoChangeDir,
+		Flags:      ofnExplorer | ofnFileMustExist | ofnPathMustExist | ofnNoChangeDir,
 	}
 	if selected, _, _ := procGetOpenFileNameW.Call(uintptr(unsafe.Pointer(&dialog))); selected != 0 {
 		setSetupText(g.serverCA, windows.UTF16ToString(buffer))
