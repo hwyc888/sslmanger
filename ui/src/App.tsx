@@ -29,7 +29,7 @@ type ACMEProvider = { code: string; name: string; product: string; directory: st
 type CustomACMEProvider = { id: string; name: string; directoryUrl: string; eabRequired: boolean; createdAt: string; updatedAt: string }
 type ACMECheckResult = { directoryUrl: string; externalAccountRequired: boolean }
 type DNSCredentialField = { key: string; label: string; placeholder: string; required?: boolean }
-type DNSPermissionTestResult = { provider: string; domain: string; txtRecordCreated: boolean; txtRecordRemoved: boolean }
+type DNSPermissionTestResult = { provider: string; domain: string; txtRecordName: string; txtRecordCreated: boolean; txtRecordRemoved: boolean }
 const dnsCredentialFields: Record<string, DNSCredentialField[]> = {
   cloudflare: [{ key: 'apiToken', label: 'Cloudflare API Token', placeholder: 'Zone:Read + DNS:Edit 最小权限', required: true }],
   alidns: [
@@ -449,6 +449,16 @@ export default function App() {
     setProviderTestResult(null); setProviderTestedURL(''); setError(''); setNotice('')
   }
 
+  function startWoTrusSetup() {
+    setEditingProviderId('')
+    setProviderName('WoTrus')
+    setProviderDirectoryURL('')
+    setProviderTestResult(null)
+    setProviderTestedURL('')
+    setError('')
+    setNotice('已预填 WoTrus 服务商名称。请从沃通自动化订单页面或技术支持获取 ACME Directory URL；当前使用指南没有列出该地址。')
+  }
+
   async function deleteCustomProvider(provider: CustomACMEProvider) {
     if (!window.confirm('确定删除自定义服务商“' + provider.name + '”吗？已签发证书不受影响，续期仍使用已保存的 Directory URL。')) return
     setError(''); setNotice('')
@@ -729,7 +739,7 @@ export default function App() {
         body: JSON.stringify({ provider: dnsProvider, domain: dnsTestDomain.trim(), dnsCredentials }),
       })
       setDNSTestResult(result)
-      setNotice(`DNS 权限验证成功：${result.domain} 的临时 TXT 记录已创建并清理。`)
+      setNotice(`DNS 权限验证成功：临时 TXT 记录 ${result.txtRecordName} 已创建并清理。`)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'DNS 服务商权限验证失败')
     } finally { setDNSTesting(false) }
@@ -1129,6 +1139,17 @@ export default function App() {
           <article className="provider-summary"><span>商业 CA 专有 API</span><strong>未接入</strong><small>购买、订单及厂商专有续期 API 仍需单独开发</small></article>
         </div>
         <section className="panel provider-notice"><strong>接入与安全说明</strong><p>自定义服务商必须提供公开可访问的 HTTPS ACME Directory。SSLGuard 会在保存前读取并验证 Directory 元数据，自动识别是否要求 EAB；为防止 SSRF，当前拒绝 localhost、内网、链路本地和保留 IP 地址。</p><p>内置目录代码不代表已使用每家 CA 的真实生产账户完成签发验收。商业证书也可通过 PEM / CRT / KEY 或 PFX / P12 导入；手动导入不等于厂商 API 接入，也不会自动续期。</p></section>
+        <section className="panel wotrus-guide">
+          <div className="panel-head"><div><p className="eyebrow">WOTRUS ACME</p><h2>沃通 ACME 接入向导</h2></div><span className="muted">标准 ACME + EAB</span></div>
+          <ol className="wotrus-steps">
+            <li>在 WoTrus Buy 购买支持自动化的产品。当前指南列出的产品为「超快 SSL（RSA）」和「超快 SSL 通配型（RSA）」。</li>
+            <li>进入订单管理，点击「自动化」并完成初始化。</li>
+            <li>从沃通自动化页面取得该订单的 EAB KID、HMAC Key，以及 SSLGuard 要使用的 ACME Directory URL。</li>
+            <li>在下方添加服务商，名称填写 WoTrus，粘贴 Directory URL 并测试。申请证书时再填写订单对应的 EAB 凭据。</li>
+          </ol>
+          <p className="hint">这份《沃通 ACME 自动化工具使用指南》展示了 EAB KID/HMAC 和客户端工具下载，但没有列出 ACME Directory URL。不要猜测地址或填写官网首页；请从沃通订单自动化页面或技术支持取得准确地址。SSLGuard 使用自身 ACME 客户端，不需要在目标服务器另外运行 wtcertbot。</p>
+          {isAdmin && <div className="acme-actions"><button type="button" className="ghost" onClick={startWoTrusSetup}>预填 WoTrus 服务商</button><span className="hint">预填名称后仍需填写并测试沃通提供的 Directory URL。</span></div>}
+        </section>
         {isAdmin && <section className="panel provider-editor">
           <div className="panel-head"><div><p className="eyebrow">CUSTOM ACME DIRECTORY</p><h2>{editingProviderId ? '编辑自定义服务商' : '添加自定义服务商'}</h2></div><span className="muted">支持其他 ACME CA / 企业公网 ACME 服务</span></div>
           <form className="acme-form" onSubmit={saveCustomProvider}>
@@ -1213,7 +1234,7 @@ export default function App() {
         <label>联系邮箱<input type="email" value={acmeEmail} onChange={e => setAcmeEmail(e.target.value)} placeholder="admin@example.com" required/></label>
         <label>证书颁发机构<select value={acmeCA} onChange={e => selectACMEProvider(e.target.value)}><optgroup label="内置 ACME 服务商">{acmeProviders.map(provider => <option key={provider.code} value={provider.code}>{provider.name}（{provider.product}）</option>)}</optgroup>{customProviders.length > 0 && <optgroup label="自定义服务商">{customProviders.map(provider => <option key={provider.id} value={'custom:' + provider.id}>{provider.name}{provider.eabRequired ? '（需要 EAB）' : ''}</option>)}</optgroup>}</select><small>没有列出的 CA？请到「证书中心 → CA / DNS 服务商」添加它的 ACME Directory URL。</small></label>
         {acmeCA.startsWith('custom:') && <label className="wide-field">自定义 ACME Directory URL<input value={acmeDirectoryURL} readOnly/><small>该地址来自已保存的自定义服务商。更新地址请到「证书中心 → CA / DNS 服务商」编辑并重新测试。</small></label>}
-        <label>域名验证方式<select value={acmeChallenge} onChange={e => setAcmeChallenge(e.target.value)}><option value="http-01">HTTP-01（需要公网 80 端口）</option><option value="dns-01">DNS-01（自动创建并清理 TXT 记录）</option></select></label>
+        <label>域名验证方式<select value={acmeChallenge} onChange={e => setAcmeChallenge(e.target.value)}><option value="http-01">HTTP-01（需要公网 80 端口）</option><option value="dns-01">DNS-01（TXT 直连 / CNAME 委派自动识别）</option></select></label>
         {acmeChallenge === 'dns-01' && <>
           <label>DNS 服务商<select value={dnsProvider} onChange={e => { setDNSProvider(e.target.value); setDNSCredentials({}); setDNSTestResult(null) }}><option value="cloudflare">Cloudflare</option><option value="alidns">阿里云 DNS（AliDNS）</option><option value="tencentcloud">腾讯云 DNSPod</option><option value="route53">AWS Route 53</option><option value="digitalocean">DigitalOcean DNS</option></select></label>
           {dnsCredentialFields[dnsProvider].map(field => <label key={field.key}>{field.label}<input type="password" autoComplete="off" value={dnsCredentials[field.key] || ''} onChange={e => { setDNSCredentials(current => ({ ...current, [field.key]: e.target.value })); setDNSTestResult(null) }} placeholder={field.placeholder} required={field.required}/></label>)}
@@ -1221,9 +1242,9 @@ export default function App() {
             <label className="wide">权限测试域名<input value={dnsTestDomain} onChange={e => { setDNSTestDomain(e.target.value); setDNSTestResult(null) }} placeholder="example.com" /><small>填写你有权管理的 DNS Zone 域名，不要填写通配符。</small></label>
             <div className="wide dns-permission-test">
               <button type="button" className="ghost" disabled={dnsTesting || !dnsTestDomain.trim() || !dnsCredentialFields[dnsProvider].filter(field => field.required).every(field => Boolean(dnsCredentials[field.key]?.trim()))} onClick={() => void testDNSProviderPermissions()}>{dnsTesting ? '正在创建并清理临时 TXT…' : '测试 DNS 凭据和 TXT 权限'}</button>
-              {dnsTestResult && <span className="dns-test-success">通过：TXT 已创建并清理 · {dnsTestResult.domain}</span>}
+              {dnsTestResult && <span className="dns-test-success">通过：TXT 已创建并清理 · {dnsTestResult.txtRecordName}</span>}
             </div>
-            <p className="hint wide">测试会在 _acme-challenge.{dnsTestDomain || 'example.com'} 临时创建一条随机 TXT 记录并立即清理，以验证实际写入和删除权限；请仅使用自己管理的域名。若清理失败，接口会明确提示并指导手动删除。凭据仅用于本次测试，不会保存；正式申请时才会由 Vault 加密保存。</p>
+            <p className="hint wide">测试会临时创建随机 TXT 记录并立即清理，结果会显示实际记录所有者。DNS-01 支持直接 TXT 验证；若将 _acme-challenge 配置为 CNAME，Lego v5.3.1 默认会跟随 CNAME，并在目标域名写入 TXT。此时所选 DNS API 凭据必须有权管理 CNAME 指向的目标 DNS 区域。凭据仅用于本次权限测试，不会保存；正式申请时由 Vault 加密保存。</p>
           </> : <p className="hint wide">DNS 凭据和 TXT 权限测试仅限 Bootstrap Admin 执行。Operator 可以继续提交证书申请，等待 Bootstrap Admin 审批。</p>}
         </>}
         {!['letsencrypt','letsencrypt-staging','zerossl'].includes(acmeCA) && <><label>External Account Binding KID<input value={acmeEABKid} onChange={e => setAcmeEABKid(e.target.value)} placeholder="CA 提供的 EAB KID（如需要）"/></label><label>External Account Binding HMAC Key<input type="password" value={acmeEABHMAC} onChange={e => setAcmeEABHMAC(e.target.value)} placeholder="CA 提供的 EAB HMAC Key（如需要）"/></label></>}
