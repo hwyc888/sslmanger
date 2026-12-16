@@ -19,6 +19,31 @@ import (
 	"github.com/hwyc888/sslmanger/internal/storage"
 )
 
+func TestDefaultServerListenerBindsAllInterfaces(t *testing.T) {
+	if defaultListenAddress != "0.0.0.0:8443" {
+		t.Fatalf("default listener=%q, want 0.0.0.0:8443", defaultListenAddress)
+	}
+}
+
+func TestDefaultServerNamesIncludesLoopbackAndLocalAddresses(t *testing.T) {
+	names, err := normalizeServerNames(defaultServerNames())
+	if err != nil {
+		t.Fatalf("normalizeServerNames(defaultServerNames()) error=%v", err)
+	}
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		if seen[name] {
+			t.Errorf("default server names contain duplicate %q", name)
+		}
+		seen[name] = true
+	}
+	for _, required := range []string{"localhost", "127.0.0.1"} {
+		if !seen[required] {
+			t.Errorf("default server names do not contain %q: %#v", required, names)
+		}
+	}
+}
+
 func TestRunServerRequiresTLSCertificateAndKeyTogether(t *testing.T) {
 	err := runServer(context.Background(), []string{"--tls-cert=server.crt"})
 	if err == nil || !strings.Contains(err.Error(), "must be supplied together") {
