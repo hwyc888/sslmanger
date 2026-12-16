@@ -22,6 +22,8 @@ The service starts automatically with a loopback-only listener (`127.0.0.1:8443`
   -Http01Port 80
 ~~~
 
+For Agents on the LAN, do not leave the listener at the default `127.0.0.1:8443`: loopback accepts connections only from the server itself. For a server whose LAN address is `192.168.22.249`, use the generated certificate with `-Listen 0.0.0.0:8443 -ServerNames 192.168.22.249`, or use a trusted TLS certificate whose SAN contains the DNS name/IP that Agents will use. After changing the service configuration, restart `SSLGuardServer`. Allow inbound TCP 8443 in Windows Defender Firewall (Advanced Security → Inbound Rules → New Rule → Port → TCP 8443 → Allow), limiting the rule to the required network profiles and source addresses. When updating an installation with a custom data directory, also pass its existing `-DataDir` value because supplying configuration options rebuilds the service command line.
+
 Both TLS paths must be supplied together. Keep the private key accessible to LocalSystem but not to ordinary users. The installer restricts the server data directory to SYSTEM and Administrators; store custom TLS files under that directory when possible.
 
 The installer runs the server's read-only `--check-config` preflight with the effective service arguments before stopping or replacing an existing service. You can run it manually before installation or after changing settings:
