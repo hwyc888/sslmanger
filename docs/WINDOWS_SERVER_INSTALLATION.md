@@ -59,7 +59,7 @@ Run the installer again with the new binary:
 .\install-server-windows.ps1 -BinaryPath .\sslguard-server.exe
 ~~~
 
-When no configuration parameters are supplied, the installer preserves the existing service command line and data directory. If the service was running, it is stopped for the binary replacement and restarted; if it was stopped, it remains stopped. Supplying any configuration parameter rebuilds the command line from the documented defaults plus the supplied values.
+When no configuration parameters are supplied, the installer preserves the existing service command line and data directory, except that it migrates the old default `--listen=127.0.0.1:8443` to `--listen=0.0.0.0:8443` and removes the old default `--server-names=localhost,127.0.0.1` so the generated certificate can discover current LAN addresses. Custom listener addresses are preserved. If the service was running, it is stopped for the binary replacement and restarted; if it was stopped, it remains stopped. Supplying any configuration parameter rebuilds the command line from the documented defaults plus the supplied values.
 
 ## Uninstall
 
