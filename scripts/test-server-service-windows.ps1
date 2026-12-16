@@ -54,7 +54,7 @@ if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
 }
 
 try {
-  & $installScript -BinaryPath $BinaryPath -Listen "127.0.0.1:$listenPort" -DataDir $dataDir -ServerNames 'localhost,127.0.0.1' -Http01Port $http01Port
+  & $installScript -BinaryPath $BinaryPath -Listen "0.0.0.0:$listenPort" -DataDir $dataDir -Http01Port $http01Port
   Wait-ServiceState $serviceName 'Running'
   Test-ServerHealth $listenPort
 
@@ -74,7 +74,7 @@ try {
     Get-CimInstance Win32_Service -Filter "Name='$serviceName'" | Format-List State,StartMode,ExitCode,ServiceSpecificExitCode,PathName
     & sc.exe queryex $serviceName
     $targetBinary = Join-Path $env:ProgramFiles 'SSLGuard\Server\sslguard-server.exe'
-    $probeArgs = '--listen=127.0.0.1:' + $listenPort + ' --data-dir="' + $dataDir + '" --server-names=localhost,127.0.0.1 --http-01-port=' + $http01Port + ' --allow-private-probes=false'
+    $probeArgs = '--listen=0.0.0.0:' + $listenPort + ' --data-dir="' + $dataDir + '" --server-names= --http-01-port=' + $http01Port + ' --allow-private-probes=false'
     $stdout = Join-Path $env:TEMP 'sslguard-server-restart.stdout.log'
     $stderr = Join-Path $env:TEMP 'sslguard-server-restart.stderr.log'
     $probe = Start-Process -FilePath $targetBinary -ArgumentList $probeArgs -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
