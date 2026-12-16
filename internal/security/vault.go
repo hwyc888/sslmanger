@@ -20,6 +20,15 @@ func ACMEAccountKeyPurpose(caURL, email string) string {
 	return "acme-account-key:" + caURL + ":" + email
 }
 
+func ACMEAccountKeyPurposeWithEAB(caURL, email, eabKid string) string {
+	if eabKid == "" {
+		return ACMEAccountKeyPurpose(caURL, email)
+	}
+	identity := fmt.Sprintf("%d:%s%d:%s%d:%s", len(caURL), caURL, len(email), email, len(eabKid), eabKid)
+	sum := sha256.Sum256([]byte(identity))
+	return "acme-account-key-v2:" + hex.EncodeToString(sum[:])
+}
+
 func ManagedCertificatePrivateKeyPurpose(id string) string {
 	return "managed-certificate-key:" + id
 }
