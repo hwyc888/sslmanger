@@ -116,7 +116,7 @@ func (s *Service) Renew(ctx context.Context, id string) (domain.ManagedCertifica
 		}
 		dnsCredentials = decodeDNSCredentials(dnsCredentialBytes)
 	}
-	req := IssueRequest{Domains: existing.Domains, Email: existing.Email, CA: existing.CA, Challenge: existing.Challenge, DNSProvider: existing.DNSProvider, DNSCredentials: dnsCredentials}
+	req := IssueRequest{Domains: existing.Domains, Email: existing.Email, CA: existing.CA, Challenge: existing.Challenge, DNSProvider: existing.DNSProvider, DNSCredentials: dnsCredentials, EABKid: existing.EABKid}
 	if strings.HasPrefix(existing.CA, "custom:") {
 		req.CA = "custom"
 		req.DirectoryURL = strings.TrimPrefix(existing.CA, "custom:")
@@ -235,6 +235,8 @@ func (s *Service) issue(ctx context.Context, req IssueRequest, existing *domain.
 		return domain.ManagedCertificate{}, err
 	}
 	email := strings.TrimSpace(req.Email)
+	req.EABKid = strings.TrimSpace(req.EABKid)
+	req.EABHMAC = strings.TrimSpace(req.EABHMAC)
 	if !strings.Contains(email, "@") || len(email) > 254 {
 		return domain.ManagedCertificate{}, errors.New("a valid contact email is required")
 	}
@@ -290,9 +292,9 @@ func (s *Service) issue(ctx context.Context, req IssueRequest, existing *domain.
 	}
 
 	var account *acmeUser
-	stored, getErr := s.store.GetACMEAccount(caURL, email)
+	stored, getErr := s.store.GetACMEAccount(caURL, email, req.EABKid)
 	if getErr == nil {
-		keyPEM, decryptErr := s.vault.Decrypt(accountKeyPurpose(caURL, email), stored.PrivateKeyEncrypted)
+		keyPEM, decryptErr := s.vault.Decrypt(accountKeyPurpose(caURL, email, req.EABKid), stored.PrivateKeyEncrypted)
 		if decryptErr != nil {
 			return domain.ManagedCertificate{}, fmt.Errorf("decrypt ACME account key: %w", decryptErr)
 		}
@@ -338,7 +340,7 @@ func (s *Service) issue(ctx context.Context, req IssueRequest, existing *domain.
 			return domain.ManagedCertificate{}, marshalErr
 		}
 		keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
-		keyEncrypted, encryptErr := s.vault.Encrypt(accountKeyPurpose(caURL, email), keyPEM)
+		keyEncrypted, encryptErr := s.vault.Encrypt(accountKeyPurpose(caURL, email, req.EABKid), keyPEM)
 		if encryptErr != nil {
 			return domain.ManagedCertificate{}, encryptErr
 		}
@@ -346,7 +348,7 @@ func (s *Service) issue(ctx context.Context, req IssueRequest, existing *domain.
 		if marshalErr != nil {
 			return domain.ManagedCertificate{}, marshalErr
 		}
-		if err = s.store.SaveACMEAccount(domain.ACMEAccount{CAURL: caURL, Email: email, PrivateKeyEncrypted: keyEncrypted, RegistrationJSON: registrationJSON, UpdatedAt: time.Now().UTC()}); err != nil {
+		if err = s.store.SaveACMEAccount(domain.ACMEAccount{CAURL: caURL, Email: email, EABKid: req.EABKid, PrivateKeyEncrypted: keyEncrypted, RegistrationJSON: registrationJSON, UpdatedAt: time.Now().UTC()}); err != nil {
 			return domain.ManagedCertificate{}, fmt.Errorf("save ACME account: %w", err)
 		}
 	}
@@ -460,7 +462,7 @@ func (s *Service) issue(ctx context.Context, req IssueRequest, existing *domain.
 		storedCA = "custom:" + caURL
 	}
 	cert := domain.ManagedCertificate{
-		ID: id, Domains: domains, CA: storedCA, Email: email, Challenge: challengeType, DNSProvider: dnsProvider,
+		ID: id, Domains: domains, CA: storedCA, Email: email, EABKid: req.EABKid, Challenge: challengeType, DNSProvider: dnsProvider,
 		Subject: leaf.Subject.String(), Issuer: leaf.Issuer.String(), SerialNumber: leaf.SerialNumber.Text(16),
 		FingerprintSHA256: fingerprint(leaf), NotBefore: leaf.NotBefore.UTC(), NotAfter: leaf.NotAfter.UTC(),
 		Status: "active", LastIssuedAt: now, CreatedAt: created, UpdatedAt: now,
@@ -579,8 +581,8 @@ func fingerprint(cert *x509.Certificate) string {
 	return strings.ToUpper(hex.EncodeToString(sum[:]))
 }
 
-func accountKeyPurpose(caURL, email string) string {
-	return security.ACMEAccountKeyPurpose(caURL, email)
+func accountKeyPurpose(caURL, email, eabKid string) string {
+	return security.ACMEAccountKeyPurposeWithEAB(caURL, email, eabKid)
 }
 func privateKeyPurpose(id string) string {
 	return security.ManagedCertificatePrivateKeyPurpose(id)
@@ -707,7 +709,7 @@ func (s *Service) ValidateStoredSecrets() error {
 		if len(account.PrivateKeyEncrypted) == 0 {
 			continue
 		}
-		plain, decryptErr := s.vault.Decrypt(accountKeyPurpose(account.CAURL, account.Email), account.PrivateKeyEncrypted)
+		plain, decryptErr := s.vault.Decrypt(accountKeyPurpose(account.CAURL, account.Email, account.EABKid), account.PrivateKeyEncrypted)
 		if decryptErr != nil {
 			return fmt.Errorf("validate ACME account key for %s: %w", account.Email, decryptErr)
 		}
