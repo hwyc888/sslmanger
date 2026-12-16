@@ -36,7 +36,7 @@ cleanup() {
 trap cleanup EXIT HUP INT TERM
 
 sh "$INSTALL_SCRIPT" "$BIN_SOURCE"
-sed -i "s|^SSLGUARD_LISTEN=.*|SSLGUARD_LISTEN=127.0.0.1:$PORT|" "$ENV_FILE"
+sed -i "s|^SSLGUARD_LISTEN=.*|SSLGUARD_LISTEN=0.0.0.0:$PORT|" "$ENV_FILE"
 sed -i 's|^SSLGUARD_HTTP01_PORT=.*|SSLGUARD_HTTP01_PORT=18080|' "$ENV_FILE"
 systemctl daemon-reload
 systemctl enable --now "$SERVICE"

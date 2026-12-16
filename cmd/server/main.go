@@ -30,6 +30,8 @@ import (
 var version = "0.7.0"
 var commit = "dev"
 
+const defaultListenAddress = "0.0.0.0:8443"
+
 func main() {
 	err := agent.RunAsNamedService("SSLGuardServer", func(ctx context.Context) error {
 		return runServer(ctx, os.Args[1:])
@@ -43,11 +45,11 @@ func main() {
 func runServer(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("sslguard-server", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	listen := flags.String("listen", "127.0.0.1:8443", "HTTPS listen address")
+	listen := flags.String("listen", defaultListenAddress, "HTTPS listen address")
 	dataDir := flags.String("data-dir", "./data", "persistent data directory")
 	tlsCert := flags.String("tls-cert", "", "custom TLS certificate PEM")
 	tlsKey := flags.String("tls-key", "", "custom TLS private key PEM")
-	serverNames := flags.String("server-names", "localhost,127.0.0.1", "DNS names or IP addresses in the auto-generated server certificate")
+	serverNames := flags.String("server-names", "", "DNS names or IP addresses in the auto-generated server certificate; empty auto-detects local names and IPv4 addresses")
 	allowPrivate := flags.Bool("allow-private-probes", false, "allow probing private IP addresses; enable only for trusted internal networks")
 	http01Port := flags.Int("http-01-port", 80, "TCP port used for ACME HTTP-01 challenges")
 	checkConfig := flags.Bool("check-config", false, "validate server configuration and exit")
@@ -92,12 +94,13 @@ func runServer(ctx context.Context, args []string) error {
 		return fmt.Errorf("initialize agent CA: %w", err)
 	}
 	certPath, keyPath := *tlsCert, *tlsKey
+	var generatedServerNames []string
 	if certPath == "" {
-		names, nameErr := normalizeServerNames(*serverNames)
-		if nameErr != nil {
-			return nameErr
+		generatedServerNames, err = resolveServerNames(*serverNames)
+		if err != nil {
+			return err
 		}
-		certPath, keyPath, err = security.EnsureServerCertificate(*dataDir, ca, names)
+		certPath, keyPath, err = security.EnsureServerCertificate(*dataDir, ca, generatedServerNames)
 		if err != nil {
 			return fmt.Errorf("create server certificate: %w", err)
 		}
@@ -150,8 +153,7 @@ func runServer(ctx context.Context, args []string) error {
 		slog.Warn("generated initial one-time agent enrollment token; read it from the protected file and keep it secret", "path", filepath.Join(*dataDir, "enrollment.token"))
 	}
 	caSum := security.Fingerprint(ca.Certificate)
-	host, _, _ := net.SplitHostPort(*listen)
-	slog.Info("SSLGuard control center starting", "version", version, "commit", commit, "listen", *listen, "url", "https://"+net.JoinHostPort(host, portOf(*listen)), "dataDir", *dataDir, "agentCAFingerprintSHA256", caSum, "agentCACertificate", filepath.Join(*dataDir, "agent-ca.crt"))
+	slog.Info("SSLGuard control center starting", "version", version, "commit", commit, "listen", *listen, "serverCertificateNames", generatedServerNames, "dataDir", *dataDir, "agentCAFingerprintSHA256", caSum, "agentCACertificate", filepath.Join(*dataDir, "agent-ca.crt"))
 	if err := httpServer.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("listen and serve HTTPS: %w", err)
 	}
@@ -192,11 +194,11 @@ func validateServerConfig(listen, dataDir, tlsCert, tlsKey, serverNames string, 
 
 	var warnings []string
 	if tlsCert == "" {
-		if _, err := normalizeServerNames(serverNames); err != nil {
+		if _, err := resolveServerNames(serverNames); err != nil {
 			return nil, err
 		}
 		if !isLoopbackListenHost(host) {
-			warnings = append(warnings, "non-loopback listener will use a locally generated self-signed certificate; configure --tls-cert and --tls-key before remote access")
+			warnings = append(warnings, "non-loopback listener uses a locally generated certificate signed by SSLGuard's private Agent CA; remote clients must trust agent-ca.crt and connect using a hostname or IP listed in the certificate, or configure --tls-cert and --tls-key")
 		}
 	} else {
 		pair, err := tls.LoadX509KeyPair(tlsCert, tlsKey)
@@ -264,6 +266,56 @@ func normalizeServerNames(value string) ([]string, error) {
 	return names, nil
 }
 
+func resolveServerNames(value string) ([]string, error) {
+	if strings.TrimSpace(value) != "" {
+		return normalizeServerNames(value)
+	}
+
+	names := []string{"localhost", "127.0.0.1"}
+	if hostname, err := os.Hostname(); err == nil {
+		names = append(names, hostname)
+	}
+	if interfaces, err := net.Interfaces(); err == nil {
+		for _, iface := range interfaces {
+			if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+				continue
+			}
+			addresses, err := iface.Addrs()
+			if err != nil {
+				continue
+			}
+			for _, address := range addresses {
+				var ip net.IP
+				switch value := address.(type) {
+				case *net.IPNet:
+					ip = value.IP
+				case *net.IPAddr:
+					ip = value.IP
+				}
+				if ip == nil || ip.To4() == nil || ip.IsUnspecified() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsMulticast() {
+					continue
+				}
+				names = append(names, ip.String())
+			}
+		}
+	}
+
+	unique := make([]string, 0, len(names))
+	seen := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		normalized, err := domain.NormalizeHostname(name)
+		if err != nil {
+			continue
+		}
+		if _, ok := seen[normalized]; ok {
+			continue
+		}
+		seen[normalized] = struct{}{}
+		unique = append(unique, normalized)
+	}
+	return unique, nil
+}
+
 func validateListenHost(host string) error {
 	if host == "" {
 		return nil
@@ -319,12 +371,4 @@ func ensureAgentTaskSigningKey(dataDir string, store *storage.Store) (ed25519.Pr
 		return nil, fmt.Errorf("sign legacy Agent tasks: %w", err)
 	}
 	return taskSigningKey, nil
-}
-
-func portOf(addr string) string {
-	_, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return "8443"
-	}
-	return port
 }

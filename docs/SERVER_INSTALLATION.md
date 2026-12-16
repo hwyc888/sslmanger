@@ -21,18 +21,18 @@ The installer places the binary at `/usr/local/bin/sslguard-server`, installs th
 
 ## Configure before first start
 
-Edit `/etc/sslguard/server.env`. Defaults bind the management listener to loopback and use a locally generated server certificate:
+Edit `/etc/sslguard/server.env`. Defaults listen on all IPv4 interfaces and use a locally generated server certificate whose SANs include the host name and active non-loopback IPv4 addresses:
 
 ~~~ini
-SSLGUARD_LISTEN=127.0.0.1:8443
-SSLGUARD_SERVER_NAMES=localhost
+SSLGUARD_LISTEN=0.0.0.0:8443
+SSLGUARD_SERVER_NAMES=
 SSLGUARD_HTTP01_PORT=80
 SSLGUARD_TLS_CERT=
 SSLGUARD_TLS_KEY=
 SSLGUARD_ALLOW_PRIVATE_PROBES=false
 ~~~
 
-For a public deployment, configure the intended listener address and server names. Set both TLS paths or leave both empty to use the generated local certificate. The server service runs with `CAP_NET_BIND_SERVICE` so the ACME HTTP-01 listener can bind port 80. If another web server already owns port 80, configure the HTTP-01 port and reverse-proxy/forward the public challenge path to that listener.
+The default `0.0.0.0` listener accepts IPv4 connections on every interface. Restrict TCP/8443 with the host and network firewalls to the management and Agent networks; do not expose it directly to untrusted networks. Leave `SSLGUARD_SERVER_NAMES` empty to auto-detect the machine hostname and active IPv4 addresses. The public CA certificate used by Agents is `/var/lib/sslguard-server/agent-ca.crt`; copy only this certificate (never `agent-ca.key`) to each Agent through a trusted channel. Set server names explicitly when Agents will connect through a DNS alias, load balancer, or another address not assigned to this host. If the machine's active IP addresses change, the generated server certificate is refreshed on restart under the same Agent CA, so enrolled Agents retain CA trust. Set both TLS paths or leave both empty to use the generated local certificate. For public deployments, use a trusted TLS certificate and a DNS name covered by its SANs. The server service runs with `CAP_NET_BIND_SERVICE` so the ACME HTTP-01 listener can bind port 80. If another web server already owns port 80, configure the HTTP-01 port and reverse-proxy/forward the public challenge path to that listener.
 
 If using a custom TLS key, place it in `/etc/sslguard/server/`, make the directory accessible to group `sslguard-server`, and set the key to `root:sslguard-server` with mode `0640`. Do not make private keys world-readable.
 
@@ -46,14 +46,14 @@ You can also run the check manually after editing the environment file. Pass the
 
 ~~~bash
 sudo -u sslguard-server /usr/local/bin/sslguard-server --check-config \
-  --listen=127.0.0.1:8443 \
+  --listen=0.0.0.0:8443 \
   --data-dir=/var/lib/sslguard-server \
-  --server-names=localhost \
+  --server-names= \
   --http-01-port=80 \
   --allow-private-probes=false
 ~~~
 
-For a custom TLS certificate, add `--tls-cert=/etc/sslguard/server/fullchain.pem` and `--tls-key=/etc/sslguard/server/privkey.pem`. The check does not create directories, tokens, keys, or the database. It warns when a non-loopback listener would use the generated self-signed certificate or private-network probing is enabled. It does not verify external DNS/firewall reachability or whether remote clients trust the certificate chain and hostname.
+For a custom TLS certificate, add `--tls-cert=/etc/sslguard/server/fullchain.pem` and `--tls-key=/etc/sslguard/server/privkey.pem`. The check does not create directories, tokens, keys, or the database. It warns when a non-loopback listener uses the generated certificate or private-network probing is enabled. The generated certificate is signed by the private SSLGuard Agent CA: Agents using it must be given a trusted copy of `agent-ca.crt` and must connect through a hostname or IP listed in the certificate. The check does not verify external DNS/firewall reachability or whether remote clients trust the certificate chain and hostname.
 
 After reviewing configuration, enable and start the service:
 
@@ -73,7 +73,7 @@ Copy the new `sslguard-server` binary into the release package directory and rer
 sudo sh ./install-server-linux.sh ./sslguard-server
 ~~~
 
-The installer preserves `/etc/sslguard/server.env` and all data under `/var/lib/sslguard-server`. If the service was active, it is stopped for the atomic binary replacement and restarted after `systemctl daemon-reload`.
+The installer preserves customized values in `/etc/sslguard/server.env` and all data under `/var/lib/sslguard-server`. It migrates only the exact previous defaults (`127.0.0.1:8443` and `localhost`) to the all-interface listener and automatic SAN detection; operator-customized values remain unchanged. If the service was active, it is stopped for the atomic binary replacement and restarted after `systemctl daemon-reload`.
 
 ## Uninstall
 

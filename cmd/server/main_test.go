@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"math/big"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,61 @@ import (
 	"github.com/hwyc888/sslmanger/internal/security"
 	"github.com/hwyc888/sslmanger/internal/storage"
 )
+
+func TestDefaultListenAddressUsesAllIPv4Interfaces(t *testing.T) {
+	if defaultListenAddress != "0.0.0.0:8443" {
+		t.Fatalf("default listen address=%q, want 0.0.0.0:8443", defaultListenAddress)
+	}
+}
+
+func TestResolveServerNamesIncludesLocalIPv4Addresses(t *testing.T) {
+	names, err := resolveServerNames("")
+	if err != nil {
+		t.Fatalf("resolveServerNames error=%v", err)
+	}
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		seen[name] = true
+	}
+	for _, required := range []string{"localhost", "127.0.0.1"} {
+		if !seen[required] {
+			t.Errorf("resolved server names %v do not include %q", names, required)
+		}
+	}
+
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		t.Fatalf("list interfaces: %v", err)
+	}
+	for _, iface := range interfaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addresses, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, address := range addresses {
+			ip, _, err := net.ParseCIDR(address.String())
+			if err != nil || ip.To4() == nil || ip.IsUnspecified() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsMulticast() {
+				continue
+			}
+			if !seen[ip.String()] {
+				t.Errorf("resolved server names %v do not include active interface IPv4 address %q", names, ip)
+			}
+		}
+	}
+}
+
+func TestResolveServerNamesHonorsExplicitNames(t *testing.T) {
+	names, err := resolveServerNames("SSLGuard.Example.com,192.0.2.10")
+	if err != nil {
+		t.Fatalf("resolveServerNames error=%v", err)
+	}
+	if len(names) != 2 || names[0] != "sslguard.example.com" || names[1] != "192.0.2.10" {
+		t.Fatalf("resolved explicit server names=%#v", names)
+	}
+}
 
 func TestRunServerRequiresTLSCertificateAndKeyTogether(t *testing.T) {
 	err := runServer(context.Background(), []string{"--tls-cert=server.crt"})
@@ -113,7 +169,7 @@ func TestValidateServerConfigWarnsForRemoteSelfSignedAndPrivateProbes(t *testing
 		t.Fatalf("validateServerConfig error=%v", err)
 	}
 	joined := strings.Join(warnings, "\n")
-	for _, want := range []string{"self-signed certificate", "private IP probing is enabled"} {
+	for _, want := range []string{"locally generated certificate", "private IP probing is enabled"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing warning %q in %q", want, joined)
 		}

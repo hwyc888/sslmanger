@@ -141,10 +141,10 @@ The Agent reports heartbeat and polls the durable task queue over mTLS. On first
 ### Center management server
 
 ~~~bash
-./sslguard-server --listen 127.0.0.1:8443 --data-dir ./data --http-01-port 80
+./sslguard-server --listen 0.0.0.0:8443 --data-dir ./data --http-01-port 80
 ~~~
 
-For a production systemd installation, see [Linux server installation](docs/SERVER_INSTALLATION.md).
+The default listener accepts IPv4 connections on all interfaces. Restrict TCP/8443 with the host/network firewall. When using the generated TLS certificate, SSLGuard includes the host name and active IPv4 addresses in its SANs; copy `agent-ca.crt` to Agents through a trusted channel. For public deployments, configure a trusted TLS certificate. For a production systemd installation, see [Linux server installation](docs/SERVER_INSTALLATION.md).
 
 ### Linux Agent (AMD64 / ARM64 / LoongArch64)
 
