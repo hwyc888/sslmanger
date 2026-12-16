@@ -1,6 +1,7 @@
 package security
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -94,18 +95,113 @@ func EnsureAuthority(dataDir string) (*Authority, error) {
 func EnsureServerCertificate(dataDir string, ca *Authority, names []string) (string, string, error) {
 	certPath := filepath.Join(dataDir, "server.crt")
 	keyPath := filepath.Join(dataDir, "server.key")
-	if _, err := os.Stat(certPath); err == nil {
-		if _, err = os.Stat(keyPath); err == nil {
-			return certPath, keyPath, nil
+	certPEM, certErr := os.ReadFile(certPath)
+	keyPEM, keyErr := os.ReadFile(keyPath)
+	if certErr == nil && keyErr == nil {
+		certBlock, _ := pem.Decode(certPEM)
+		if certBlock == nil {
+			return "", "", fmt.Errorf("invalid server certificate PEM")
 		}
+		cert, err := x509.ParseCertificate(certBlock.Bytes)
+		if err != nil {
+			return "", "", fmt.Errorf("parse existing server certificate: %w", err)
+		}
+		keyBlock, _ := pem.Decode(keyPEM)
+		if keyBlock == nil {
+			return "", "", fmt.Errorf("invalid server private key PEM")
+		}
+		parsedKey, err := x509.ParsePKCS8PrivateKey(keyBlock.Bytes)
+		if err != nil {
+			return "", "", fmt.Errorf("parse existing server private key: %w", err)
+		}
+		key, ok := parsedKey.(*ecdsa.PrivateKey)
+		if !ok {
+			return "", "", fmt.Errorf("unsupported server private key type")
+		}
+		certPublicKey, err := x509.MarshalPKIXPublicKey(cert.PublicKey)
+		if err != nil {
+			return "", "", err
+		}
+		keyPublicKey, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+		if err != nil {
+			return "", "", err
+		}
+		if !bytes.Equal(certPublicKey, keyPublicKey) {
+			return "", "", fmt.Errorf("existing server certificate and private key do not match")
+		}
+		if cert.CheckSignatureFrom(ca.Certificate) != nil || !serverCertificateCoversNames(cert, names) {
+			updatedCertPEM, err := createServerCertificatePEM(key, ca, names)
+			if err != nil {
+				return "", "", err
+			}
+			if err := writeAtomic(certPath, updatedCertPEM, 0644); err != nil {
+				return "", "", err
+			}
+		}
+		return certPath, keyPath, nil
 	}
+	if certErr != nil && !os.IsNotExist(certErr) {
+		return "", "", fmt.Errorf("read existing server certificate: %w", certErr)
+	}
+	if keyErr != nil && !os.IsNotExist(keyErr) {
+		return "", "", fmt.Errorf("read existing server private key: %w", keyErr)
+	}
+
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return "", "", err
 	}
-	serial, err := randomSerial()
+	certPEM, err = createServerCertificatePEM(key, ca, names)
 	if err != nil {
 		return "", "", err
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return "", "", err
+	}
+	if err = writeAtomic(certPath, certPEM, 0644); err != nil {
+		return "", "", err
+	}
+	if err = writeAtomic(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0600); err != nil {
+		return "", "", err
+	}
+	return certPath, keyPath, nil
+}
+
+func serverCertificateCoversNames(cert *x509.Certificate, names []string) bool {
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if ip := net.ParseIP(name); ip != nil {
+			found := false
+			for _, existing := range cert.IPAddresses {
+				if existing.Equal(ip) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return false
+			}
+			continue
+		}
+		found := false
+		for _, existing := range cert.DNSNames {
+			if strings.EqualFold(existing, name) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return len(names) > 0
+}
+
+func createServerCertificatePEM(key *ecdsa.PrivateKey, ca *Authority, names []string) ([]byte, error) {
+	serial, err := randomSerial()
+	if err != nil {
+		return nil, err
 	}
 	tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "SSLGuard Control Center"}, NotBefore: time.Now().UTC().Add(-5 * time.Minute), NotAfter: time.Now().UTC().AddDate(2, 0, 0), KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, BasicConstraintsValid: true}
 	for _, name := range names {
@@ -120,23 +216,13 @@ func EnsureServerCertificate(dataDir string, ca *Authority, names []string) (str
 		}
 	}
 	if len(tmpl.DNSNames) == 0 && len(tmpl.IPAddresses) == 0 {
-		return "", "", fmt.Errorf("at least one server name is required")
+		return nil, fmt.Errorf("at least one server name is required")
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.Certificate, &key.PublicKey, ca.PrivateKey)
 	if err != nil {
-		return "", "", err
+		return nil, err
 	}
-	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		return "", "", err
-	}
-	if err = writeAtomic(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0644); err != nil {
-		return "", "", err
-	}
-	if err = writeAtomic(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0600); err != nil {
-		return "", "", err
-	}
-	return certPath, keyPath, nil
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), nil
 }
 
 func IssueAgentCertificate(csrPEM []byte, agentID string, ca *Authority) ([]byte, error) {
