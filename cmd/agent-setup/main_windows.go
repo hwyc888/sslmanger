@@ -176,7 +176,6 @@ func install(serverURL, token, name, serverCA string) error {
 	if err := os.MkdirAll(installDir, 0755); err != nil {
 		return fmt.Errorf("创建程序安装目录：%w", err)
 	}
-	fmt.Println("正在安装 Agent 程序文件……")
 	if err := copyFileAtomic(agentSource, targetAgent); err != nil {
 		return fmt.Errorf("安装 Agent 主程序：%w", err)
 	}
