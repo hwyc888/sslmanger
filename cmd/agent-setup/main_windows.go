@@ -32,7 +32,7 @@ func main() {
 	if len(os.Args) == 2 {
 		switch os.Args[1] {
 		case "--version":
-			fmt.Printf("SSLGuard Agent Setup %s\\n", setupVersion)
+			fmt.Printf("SSLGuard Agent Setup %s\n", setupVersion)
 			return
 		case "--check-package":
 			if _, err := validatePackage(); err != nil {
@@ -130,7 +130,7 @@ func install(serverURL, token, name, serverCA string) error {
 	installComplete := false
 	defer func() {
 		if restartExistingOnFailure && !installComplete {
-			if err := startAndWait(service, 30*time.Second); err != nil {
+			_ = startAndWait(service, 30*time.Second)
 				}
 		}
 	}()
@@ -144,10 +144,10 @@ func install(serverURL, token, name, serverCA string) error {
 			return errors.New("一次性注册令牌不能为空")
 		}
 		name = strings.TrimSpace(name)
-		if name == "" || len(name) > 128 || strings.ContainsAny(name, "\\r\\n\\x00") {
+		if name == "" || len(name) > 128 || strings.ContainsAny(name, "\r\n\x00") {
 			return errors.New("服务器显示名称不能为空、不能超过 128 个字符，也不能包含换行符")
 		}
-		serverCA = strings.Trim(strings.TrimSpace(serverCA), "\\\"")
+		serverCA = strings.Trim(strings.TrimSpace(serverCA), "\"")
 		if serverCA != "" {
 			if !filepath.IsAbs(serverCA) {
 				serverCA = filepath.Join(packageDir, serverCA)
@@ -222,7 +222,7 @@ func install(serverURL, token, name, serverCA string) error {
 	}
 
 	if !serviceExists || wasRunning {
-		if err := startAndWait(service, 30*time.Second); err != nil {
+			_ = startAndWait(service, 30*time.Second)
 			return err
 		}
 	}
