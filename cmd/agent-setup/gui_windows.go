@@ -11,8 +11,8 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"unsafe"
 	"unicode/utf16"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -456,8 +456,6 @@ func (g *setupGUI) browseServerCA() {
 	}
 	title, _ := windows.UTF16PtrFromString("选择 SSLGuard 中心服务器 CA 证书")
 	buffer := make([]uint16, 32768)
-
-
 	dialog := setupOpenFileName{
 		StructSize: uint32(unsafe.Sizeof(setupOpenFileName{})),
 		Owner:      g.window,
