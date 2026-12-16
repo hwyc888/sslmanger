@@ -2,7 +2,30 @@
 
 package main
 
-import "testing"
+import (
+	"net"
+	"strings"
+	"testing"
+)
+
+func TestCheckControlCenterConnectivity(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	if err := checkControlCenterConnectivity("https://" + address); err != nil {
+		t.Fatalf("reachable control center was rejected: %v", err)
+	}
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	err = checkControlCenterConnectivity("https://" + address)
+	if err == nil || !strings.Contains(err.Error(), "拒绝了 TCP 连接") {
+		t.Fatalf("closed TCP port error = %v, want actionable connection-refused guidance", err)
+	}
+}
 
 func TestNormalizeServerURL(t *testing.T) {
 	tests := []struct {
