@@ -10,7 +10,7 @@ Open an elevated PowerShell session in the Windows release package directory:
 .\install-server-windows.ps1 -BinaryPath .\sslguard-server.exe
 ~~~
 
-The service starts automatically with an all-interface IPv4 listener (`0.0.0.0:8443`) and a generated local server certificate. The generated certificate includes the machine hostname and active non-loopback IPv4 addresses. Restrict TCP/8443 with Windows Firewall and network firewalls to the management and Agent networks; do not expose it directly to untrusted networks. For public deployments, configure a trusted TLS certificate and DNS name before exposing the control center:
+The service starts automatically with an all-interface IPv4 listener (`0.0.0.0:8443`) and a generated local server certificate. The generated certificate includes the machine hostname and active non-loopback IPv4 addresses. The public CA certificate used by Agents is `C:\ProgramData\SSLGuard\Server\agent-ca.crt`; copy only this certificate (never `agent-ca.key`) to each Agent through a trusted channel. If the machine's active IP addresses change, the generated server certificate is refreshed on restart under the same Agent CA, so enrolled Agents retain CA trust. Restrict TCP/8443 with Windows Firewall and network firewalls to the management and Agent networks; do not expose it directly to untrusted networks. For public deployments, configure a trusted TLS certificate and DNS name before exposing the control center:
 
 ~~~powershell
 .\install-server-windows.ps1 -BinaryPath .\sslguard-server.exe `
