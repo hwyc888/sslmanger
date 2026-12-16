@@ -256,7 +256,7 @@ func TestIssueAndRenewDNS01AgainstPebble(t *testing.T) {
 		t.Fatal("Vault did not preserve the DNS credential used for issuance")
 	}
 
-	account, err := store.GetACMEAccount(directoryURL, email, eabKid)
+	account, err := store.GetACMEAccount(directoryURL, email, "")
 	if err != nil {
 		t.Fatal("persist ACME DNS-01 account registration:", err)
 	}
