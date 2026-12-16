@@ -31,7 +31,7 @@ Each release contains:
 - `SHA256SUMS`: SHA-256 digests of both platform archives and both standalone Agent executables.
 - `SHA256SUMS.sigstore.json`: Sigstore keyless signature bundle for the checksum manifest.
 
-GitHub Artifact Attestations are generated for the release files and linked to the repository workflow/tag identity.
+Personal private repositories cannot publish GitHub Artifact Attestations. The workflow still requires checksum verification and Sigstore signing for every release. Public and organization repositories also run the GitHub provenance step.
 
 ## Verify the release
 
@@ -51,7 +51,9 @@ After the signature is verified, check the downloaded archive and standalone Age
 sha256sum -c SHA256SUMS
 ~~~
 
-Verify the GitHub build provenance for each archive with GitHub CLI:
+For the recovered v0.7.0 and v0.7.1 builds only, use `https://github.com/hwyc888/sslmanger/.github/workflows/recover.yml@refs/heads/recover/0.7` as the certificate identity. The original build runs are listed in each release.
+
+Where GitHub attestations are published, verify the build provenance for each archive with GitHub CLI:
 
 ~~~bash
 gh attestation verify sslguard-VERSION-linux-amd64.tar.gz --owner hwyc888
@@ -67,7 +69,7 @@ Do not install a package if the signature, attestation, or checksum verification
 ## Release limitations
 
 - The workflow currently builds AMD64 only.
-- The workflow signs the checksum manifest using Sigstore keyless signing and creates GitHub build-provenance attestations; it does not sign Windows PE files with an Authenticode certificate.
+- The workflow signs the checksum manifest using Sigstore keyless signing. Windows PE files do not have an Authenticode signature.
 - A successful release workflow is not a substitute for live acceptance on supported Windows Server/IIS and Linux/Nginx hosts or a real CA account.
 ## Authorize a remote Agent upgrade
 
