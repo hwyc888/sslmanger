@@ -251,7 +251,7 @@ func checkControlCenterConnectivity(serverURL string) error {
 	address := net.JoinHostPort(parsed.Hostname(), port)
 	connection, err := net.DialTimeout("tcp", address, 5*time.Second)
 	if err != nil {
-		if errors.Is(err, syscall.ECONNREFUSED) {
+		if errors.Is(err, syscall.Errno(10061)) {
 			return fmt.Errorf("中心服务器 %s 拒绝了 TCP 连接。请确认 SSLGuard Server 正在运行，并监听 0.0.0.0:%s 或服务器局域网 IP；默认 127.0.0.1:%s 只允许服务器本机访问。同时检查服务器防火墙是否允许 TCP %s 入站。原始错误：%w", address, port, port, port, err)
 		}
 		return fmt.Errorf("无法连接中心服务器 %s：请检查网络、防火墙和服务器监听地址。原始错误：%w", address, err)
