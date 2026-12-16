@@ -2,6 +2,7 @@ package security
 
 import (
 	"crypto/ecdsa"
+	"crypto/tls"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
@@ -94,9 +95,19 @@ func EnsureAuthority(dataDir string) (*Authority, error) {
 func EnsureServerCertificate(dataDir string, ca *Authority, names []string) (string, string, error) {
 	certPath := filepath.Join(dataDir, "server.crt")
 	keyPath := filepath.Join(dataDir, "server.key")
-	if _, err := os.Stat(certPath); err == nil {
-		if _, err = os.Stat(keyPath); err == nil {
-			return certPath, keyPath, nil
+	if _, certErr := os.Stat(certPath); certErr == nil {
+		if _, keyErr := os.Stat(keyPath); keyErr == nil {
+			pair, err := tls.LoadX509KeyPair(certPath, keyPath)
+			if err != nil {
+				return "", "", fmt.Errorf("load existing generated server certificate: %w", err)
+			}
+			existingCert, err := x509.ParseCertificate(pair.Certificate[0])
+			if err != nil {
+				return "", "", fmt.Errorf("parse existing generated server certificate: %w", err)
+			}
+			if certificateCoversServerNames(existingCert, names) {
+				return certPath, keyPath, nil
+			}
 		}
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -137,6 +148,31 @@ func EnsureServerCertificate(dataDir string, ca *Authority, names []string) (str
 		return "", "", err
 	}
 	return certPath, keyPath, nil
+}
+
+func certificateCoversServerNames(cert *x509.Certificate, names []string) bool {
+	if cert == nil {
+		return false
+	}
+	for _, name := range names {
+		if strings.HasPrefix(name, "*.") {
+			found := false
+			for _, dnsName := range cert.DNSNames {
+				if strings.EqualFold(dnsName, name) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return false
+			}
+			continue
+		}
+		if err := cert.VerifyHostname(name); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func IssueAgentCertificate(csrPEM []byte, agentID string, ca *Authority) ([]byte, error) {
