@@ -36,6 +36,14 @@ cleanup() {
 trap cleanup EXIT HUP INT TERM
 
 sh "$INSTALL_SCRIPT" "$BIN_SOURCE"
+if ! grep -Fqx 'SSLGUARD_LISTEN=0.0.0.0:8443' "$ENV_FILE"; then
+  echo "Fresh Linux installation did not default to 0.0.0.0:8443." >&2
+  exit 1
+fi
+if ! grep -Fqx 'SSLGUARD_SERVER_NAMES=' "$ENV_FILE"; then
+  echo "Fresh Linux installation did not enable automatic local TLS SAN discovery." >&2
+  exit 1
+fi
 # Simulate an existing installation with the previous loopback-only defaults.
 sed -i 's|^SSLGUARD_LISTEN=.*|SSLGUARD_LISTEN=127.0.0.1:8443|' "$ENV_FILE"
 sed -i 's|^SSLGUARD_SERVER_NAMES=.*|SSLGUARD_SERVER_NAMES=localhost|' "$ENV_FILE"
