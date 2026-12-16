@@ -244,7 +244,7 @@ func validateServerConfig(listen, dataDir, tlsCert, tlsKey, serverNames string, 
 			return nil, err
 		}
 		if !isLoopbackListenHost(host) {
-			warnings = append(warnings, "non-loopback listener will use a locally generated self-signed certificate; configure --tls-cert and --tls-key before remote access")
+			warnings = append(warnings, "non-loopback listener will use a locally generated self-signed certificate; install agent-ca.crt in trusted clients or configure --tls-cert and --tls-key for browser/production access")
 		}
 	} else {
 		pair, err := tls.LoadX509KeyPair(tlsCert, tlsKey)
