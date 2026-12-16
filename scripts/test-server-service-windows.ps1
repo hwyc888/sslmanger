@@ -7,7 +7,7 @@ $installScript = Join-Path $PSScriptRoot 'install-server-windows.ps1'
 $uninstallScript = Join-Path $PSScriptRoot 'uninstall-server-windows.ps1'
 $runId = if ($env:GITHUB_RUN_ID) { $env:GITHUB_RUN_ID } else { [Guid]::NewGuid().ToString('N') }
 $dataDir = Join-Path $env:ProgramData ("SSLGuard\Server-CI-" + $runId)
-$listenPort = 18443
+$listenPort = 8443
 $http01Port = 18080
 $marker = Join-Path $dataDir 'upgrade-preservation-marker.txt'
 
@@ -94,9 +94,13 @@ try {
   Wait-ServiceState $serviceName 'Running'
   Test-ServerHealth $listenPort
   $upgraded = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
-  if ($upgraded.PathName -ne $originalPathName) {
-    throw 'Upgrade changed the existing Windows service command line.'
+  if ($upgraded.PathName -notmatch '--listen=0\.0\.0\.0:8443') {
+    throw 'Upgrade did not migrate the default loopback listener to 0.0.0.0:8443.'
   }
+  if ($upgraded.PathName -match '--server-names=localhost,127\.0\.0\.1') {
+    throw 'Upgrade did not enable automatic local interface SAN discovery.'
+  }
+  $migratedPathName = $upgraded.PathName
   if (-not (Test-Path -LiteralPath $marker)) {
     throw 'Upgrade did not preserve existing server data.'
   }
@@ -113,6 +117,17 @@ try {
   if (-not (Test-Path -LiteralPath $marker)) {
     throw 'Default uninstall removed server data.'
   }
+
+  # Reinstall from preserved state with no overrides; the new default must bind all interfaces.
+  & $installScript -BinaryPath $BinaryPath
+  $reinstalled = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
+  if ($reinstalled.PathName -notmatch '--listen=0\.0\.0\.0:8443') {
+    throw 'Fresh Windows installation did not default to 0.0.0.0:8443.'
+  }
+  Wait-ServiceState $serviceName 'Running'
+  Test-ServerHealth $listenPort
+  & $uninstallScript
+  Wait-ServiceRemoved $serviceName
 
   # Purge is explicit and must remove only the selected SSLGuard data directory.
   & $uninstallScript -PurgeData -DataDir $dataDir
