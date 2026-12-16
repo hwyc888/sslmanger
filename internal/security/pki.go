@@ -2,10 +2,10 @@ package security
 
 import (
 	"crypto/ecdsa"
-	"crypto/tls"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
@@ -105,7 +105,7 @@ func EnsureServerCertificate(dataDir string, ca *Authority, names []string) (str
 			if err != nil {
 				return "", "", fmt.Errorf("parse existing generated server certificate: %w", err)
 			}
-			if certificateCoversServerNames(existingCert, names) {
+			if existingCert.CheckSignatureFrom(ca.Certificate) == nil && certificateCoversServerNames(existingCert, names) {
 				return certPath, keyPath, nil
 			}
 		}
