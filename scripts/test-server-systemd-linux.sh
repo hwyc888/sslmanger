@@ -77,6 +77,11 @@ wait_for_health() {
 }
 
 wait_for_health
+if ! ss -lnt | awk -v expected="0.0.0.0:$PORT" '$4 == expected { found = 1 } END { exit !found }'; then
+  echo "SSLGuard Server is not listening on 0.0.0.0:$PORT." >&2
+  ss -lnt || true
+  exit 1
+fi
 systemctl is-enabled --quiet "$SERVICE"
 printf '%s\n' 'preserve-this-data' > "$MARKER"
 
