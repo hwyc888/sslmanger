@@ -62,7 +62,6 @@ try {
   if ($service.StartMode -ne 'Auto') {
     throw "Service start mode is $($service.StartMode), expected Auto."
   }
-  $originalPathName = $service.PathName
   New-Item -ItemType File -Path $marker -Value 'preserve-this-data' -Force | Out-Null
 
   # Re-run the installer without configuration arguments to exercise an in-place upgrade.
