@@ -61,7 +61,7 @@ func main() {
 	}
 }
 
-func install(serverURL, token, name, serverCA string) error {
+func install(serverURL, token, name, serverCA string) (installErr error) {
 	packageDir, err := executableDirectory()
 	if err != nil {
 		return err
@@ -131,7 +131,9 @@ func install(serverURL, token, name, serverCA string) error {
 	installComplete := false
 	defer func() {
 		if restartExistingOnFailure && !installComplete {
-			_ = startAndWait(service, 30*time.Second)
+			if restoreErr := startAndWait(service, 30*time.Second); restoreErr != nil {
+				installErr = errors.Join(installErr, fmt.Errorf("安装失败后恢复原 Agent 服务也失败：%w", restoreErr))
+			}
 		}
 	}()
 
