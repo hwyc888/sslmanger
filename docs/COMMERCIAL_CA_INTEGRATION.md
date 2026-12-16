@@ -22,7 +22,7 @@ For a commercial CA product that exposes a compatible ACME Directory, SSLGuard c
 - Select HTTP-01 or DNS-01. DNS-01 supports the built-in DNS API providers and CNAME delegation through the pinned Lego client.
 - SSLGuard stores the ACME account key, certificate private key, and DNS credentials encrypted in the Vault and reuses the saved account/credentials for renewal.
 
-ACME account records are isolated by Directory URL, contact email, and EAB KID. The EAB HMAC key is not persisted after account registration. The account's EAB KID is retained internally with the managed certificate so renewal selects the correct account.
+ACME account records are isolated by Directory URL, contact email, and EAB KID. The EAB HMAC key is not retained in the long-lived ACME account record. If an Operator request waits for Bootstrap Admin approval, its payload is encrypted in the approval Vault temporarily and cleared after approval execution, rejection, or expiry. The account's EAB KID is retained internally with the managed certificate so renewal selects the correct account.
 
 ### WoTrus first integration
 
