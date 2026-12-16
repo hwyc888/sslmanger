@@ -353,6 +353,14 @@ func watchdogUpdate(dataDir string) error {
 }
 
 func rollbackUpdate(dataDir string) error {
+	if _, err := os.Lstat(statePath(dataDir)); errors.Is(err, os.ErrNotExist) {
+		// SCM can invoke the recovery command for any service failure, not only
+		// failed upgrades. Without update state there is nothing to roll back;
+		// restarting here would create an endless crash/recovery loop.
+		return nil
+	} else if err != nil {
+		return err
+	}
 	if err := waitForAgentServiceStopped(30 * time.Second); err != nil {
 		if stopErr := stopAgentService(); stopErr != nil {
 			return fmt.Errorf("wait for failed Agent service to stop: %w; force stop: %v", err, stopErr)
@@ -363,18 +371,14 @@ func rollbackUpdate(dataDir string) error {
 		return err
 	}
 	target := filepath.Join(filepath.Dir(executable), "sslguard-agent.exe")
-	if _, err := os.Lstat(statePath(dataDir)); err == nil {
-		targetInfo, statErr := os.Lstat(target)
-		if statErr != nil {
-			return statErr
-		}
-		if err = copyFileAtomic(previousBinaryPath(dataDir), target, targetInfo.Mode().Perm()); err != nil {
-			return fmt.Errorf("restore previous Agent binary: %w", err)
-		}
-		cleanupUpdateFiles(dataDir)
-	} else if !errors.Is(err, os.ErrNotExist) {
+	targetInfo, err := os.Lstat(target)
+	if err != nil {
 		return err
 	}
+	if err = copyFileAtomic(previousBinaryPath(dataDir), target, targetInfo.Mode().Perm()); err != nil {
+		return fmt.Errorf("restore previous Agent binary: %w", err)
+	}
+	cleanupUpdateFiles(dataDir)
 	return startAgentService()
 }
 

@@ -30,8 +30,14 @@ const (
 var setupVersion = "0.7.0"
 
 func main() {
-	if len(os.Args) == 2 {
-		switch os.Args[1] {
+	rawArgs := os.Args[1:]
+	programFilesOverride, programDataOverride, args, err := parseAcceptanceInstallRoots(rawArgs)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	if len(args) == 1 {
+		switch args[0] {
 		case "--version":
 			fmt.Printf("SSLGuard Agent Setup %s\n", setupVersion)
 			return
@@ -45,6 +51,18 @@ func main() {
 		}
 	}
 
+	uninstallerExecutable := strings.EqualFold(filepath.Base(os.Args[0]), "SSLGuard-Agent-Uninstall.exe")
+	uninstallMode := uninstallerExecutable || len(args) > 0 && args[0] == "--uninstall"
+	purgeData := uninstallerExecutable && len(args) == 1 && args[0] == "--purge-data" ||
+		!uninstallerExecutable && len(args) == 2 && args[0] == "--uninstall" && args[1] == "--purge-data"
+	validUninstallArgs := uninstallerExecutable && (len(args) == 0 || len(args) == 1 && args[0] == "--purge-data") ||
+		!uninstallerExecutable && (len(args) == 1 && args[0] == "--uninstall" ||
+			len(args) == 2 && args[0] == "--uninstall" && args[1] == "--purge-data")
+	if uninstallMode && !validUninstallArgs || !uninstallMode && len(args) != 0 {
+		fmt.Fprintln(os.Stderr, "Usage: SSLGuard-Agent-Setup.exe [--version | --check-package | --uninstall [--purge-data]]")
+		os.Exit(2)
+	}
+
 	reader := bufio.NewReader(os.Stdin)
 	elevated, err := isAdministrator()
 	if err != nil {
@@ -53,10 +71,24 @@ func main() {
 		os.Exit(1)
 	}
 	if !elevated {
-		if err := relaunchElevated(); err != nil {
+		if err := relaunchElevated(rawArgs); err != nil {
 			fmt.Fprintf(os.Stderr, "安装需要管理员权限，且无法启动 UAC 提权：%v\n", err)
 			pause(reader)
 			os.Exit(1)
+		}
+		return
+	}
+
+	if uninstallMode {
+		if err := uninstall(purgeData, programFilesOverride, programDataOverride); err != nil {
+			fmt.Fprintf(os.Stderr, "卸载未完成：%v\n", err)
+			pause(reader)
+			os.Exit(1)
+		}
+		if purgeData {
+			fmt.Println("SSLGuard Agent 已卸载，程序和身份数据均已删除。")
+		} else {
+			fmt.Println("SSLGuard Agent 已卸载；身份和配置数据已保留，可供重新安装。")
 		}
 		return
 	}
@@ -67,7 +99,7 @@ func main() {
 	fmt.Println("此程序会自动注册 Agent、安装 Windows 服务并设置开机启动。")
 	fmt.Println("无需 PowerShell。")
 
-	if err := install(reader); err != nil {
+	if err := install(reader, programFilesOverride, programDataOverride); err != nil {
 		fmt.Printf("\n安装未完成：%v\n", err)
 		fmt.Println("修复问题后可以重新双击本安装程序继续；已完成的注册身份会保留。")
 		pause(reader)
@@ -84,7 +116,138 @@ func main() {
 	pause(reader)
 }
 
-func install(reader *bufio.Reader) error {
+func uninstall(purgeData bool, programFilesOverride, programDataOverride string) error {
+	programFiles := programFilesOverride
+	if programFiles == "" {
+		programFiles = os.Getenv("ProgramFiles")
+	}
+	programData := programDataOverride
+	if programData == "" {
+		programData = os.Getenv("ProgramData")
+	}
+	if programFiles == "" || programData == "" {
+		return errors.New("Windows 未提供 ProgramFiles 或 ProgramData 系统目录")
+	}
+	installDir := filepath.Join(programFiles, "SSLGuard")
+	dataDir := filepath.Join(programData, "SSLGuard", "Agent")
+
+	manager, err := mgr.Connect()
+	if err != nil {
+		return fmt.Errorf("连接 Windows Service Control Manager：%w", err)
+	}
+	service, err := manager.OpenService(serviceName)
+	if err != nil && !errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		manager.Disconnect()
+		return fmt.Errorf("打开现有 Agent 服务：%w", err)
+	}
+	if service != nil {
+		status, statusErr := settledServiceStatus(service, 30*time.Second)
+		if statusErr != nil {
+			service.Close()
+			manager.Disconnect()
+			return statusErr
+		}
+		servicePID := status.ProcessId
+		if status.State != svc.Stopped {
+			fmt.Println("正在停止 SSLGuard Agent 服务……")
+			if _, err := service.Control(svc.Stop); err != nil {
+				service.Close()
+				manager.Disconnect()
+				return fmt.Errorf("停止 Agent 服务：%w", err)
+			}
+			if err := waitForServiceState(service, svc.Stopped, 30*time.Second); err != nil {
+				service.Close()
+				manager.Disconnect()
+				return err
+			}
+		}
+		if err := waitForProcessExit(servicePID, 15*time.Second); err != nil {
+			service.Close()
+			manager.Disconnect()
+			return fmt.Errorf("等待 Agent 服务进程完全退出：%w", err)
+		}
+		if err := service.Delete(); err != nil {
+			service.Close()
+			manager.Disconnect()
+			return fmt.Errorf("删除 Agent Windows 服务：%w", err)
+		}
+		if err := service.Close(); err != nil {
+			manager.Disconnect()
+			return fmt.Errorf("关闭 Agent 服务句柄：%w", err)
+		}
+	}
+	if err := manager.Disconnect(); err != nil {
+		return fmt.Errorf("关闭 Windows Service Control Manager 连接：%w", err)
+	}
+
+	if err := removeInstallDirectory(installDir); err != nil {
+		return fmt.Errorf("删除 Agent 程序目录：%w", err)
+	}
+	if purgeData {
+		if err := os.RemoveAll(dataDir); err != nil {
+			return fmt.Errorf("删除 Agent 身份和配置目录：%w", err)
+		}
+	} else if regularFileExists(filepath.Join(dataDir, "agent.json")) {
+		fmt.Printf("Agent 身份和配置已保留：%s\n", dataDir)
+	}
+	fmt.Println("LocalMachine 证书存储未被修改，以免删除其他服务共用的证书。")
+	return nil
+}
+func waitForProcessExit(pid uint32, timeout time.Duration) error {
+	if pid == 0 {
+		return nil
+	}
+	handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open Agent service process %d: %w", pid, err)
+	}
+	defer windows.CloseHandle(handle)
+	result, err := windows.WaitForSingleObject(handle, uint32(timeout.Milliseconds()))
+	if err != nil {
+		return fmt.Errorf("wait for Agent service process %d: %w", pid, err)
+	}
+	if result != windows.WAIT_OBJECT_0 {
+		return fmt.Errorf("Agent service process %d did not exit within %s", pid, timeout)
+	}
+	return nil
+}
+
+func removeInstallDirectory(installDir string) error {
+	if _, err := os.Lstat(installDir); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	systemRoot := os.Getenv("SystemRoot")
+	icacls := "icacls.exe"
+	if systemRoot != "" {
+		candidate := filepath.Join(systemRoot, "System32", "icacls.exe")
+		if regularFileExists(candidate) {
+			icacls = candidate
+		}
+	}
+	command := exec.Command(icacls, installDir, "/grant:r",
+		"*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "/T", "/C")
+	output, err := command.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("grant cleanup permissions for %s: %w: %s",
+			installDir, err, strings.TrimSpace(string(output)))
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		if err := os.RemoveAll(installDir); err == nil {
+			return nil
+		} else if time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+func install(reader *bufio.Reader, programFilesOverride, programDataOverride string) error {
 	packageDir, err := executableDirectory()
 	if err != nil {
 		return err
@@ -96,8 +259,14 @@ func install(reader *bufio.Reader) error {
 		return err
 	}
 
-	programFiles := os.Getenv("ProgramFiles")
-	programData := os.Getenv("ProgramData")
+	programFiles := programFilesOverride
+	if programFiles == "" {
+		programFiles = os.Getenv("ProgramFiles")
+	}
+	programData := programDataOverride
+	if programData == "" {
+		programData = os.Getenv("ProgramData")
+	}
 	if programFiles == "" || programData == "" {
 		return errors.New("Windows 未提供 ProgramFiles 或 ProgramData 系统目录")
 	}
@@ -109,9 +278,6 @@ func install(reader *bufio.Reader) error {
 
 	if err := os.MkdirAll(dataDir, 0700); err != nil {
 		return fmt.Errorf("创建 Agent 数据目录：%w", err)
-	}
-	if err := protectDataDirectory(dataDir); err != nil {
-		return err
 	}
 
 	manager, err := mgr.Connect()
@@ -160,6 +326,10 @@ func install(reader *bufio.Reader) error {
 			}
 		}
 	}()
+
+	if err := protectDataDirectory(dataDir); err != nil {
+		return err
+	}
 
 	if !configExists {
 		fmt.Println("\n首次注册 Agent")
@@ -387,7 +557,8 @@ func waitForServiceState(service *mgr.Service, expected svc.State, timeout time.
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("等待 Agent 服务状态 %v 超时；当前状态为 %v", expected, status.State)
+			return fmt.Errorf("等待 Agent 服务状态 %v 超时；当前状态为 %v（Win32ExitCode=%d，ServiceSpecificExitCode=%d）",
+				expected, status.State, status.Win32ExitCode, status.ServiceSpecificExitCode)
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
@@ -415,11 +586,34 @@ func protectDataDirectory(dataDir string) error {
 			icacls = candidate
 		}
 	}
-	command := exec.Command(icacls, dataDir, "/inheritance:r", "/grant:r",
-		"*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "/T", "/C")
-	output, err := command.CombinedOutput()
+
+	// Lock down the root and make its permissions inheritable by all children.
+	rootArgs := []string{
+		dataDir, "/inheritance:r", "/grant:r",
+		"*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F",
+	}
+	output, err := exec.Command(icacls, rootArgs...).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("保护 Agent 身份目录 ACL 失败：%w：%s", err, strings.TrimSpace(string(output)))
+		return fmt.Errorf("protect Agent identity directory ACL for %s: %w: %s",
+			dataDir, err, strings.TrimSpace(string(output)))
+	}
+
+	// Existing files may have protected ACLs from an earlier installer. Reset
+	// only the children so they inherit the restricted SYSTEM/Admin ACL above.
+	entries, err := os.ReadDir(dataDir)
+	if err != nil {
+		return fmt.Errorf("inspect Agent identity directory %s: %w", dataDir, err)
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	childArgs := []string{
+		filepath.Join(dataDir, "*"), "/reset", "/T", "/C",
+	}
+	output, err = exec.Command(icacls, childArgs...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("reset Agent identity child ACLs under %s: %w: %s",
+			dataDir, err, strings.TrimSpace(string(output)))
 	}
 	return nil
 }
@@ -431,40 +625,55 @@ func copyFileAtomic(source, destination string) error {
 	}
 	defer input.Close()
 
-	tempPath := destination + ".new"
-	_ = os.Remove(tempPath)
-	output, err := os.OpenFile(tempPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0755)
+	output, err := os.CreateTemp(filepath.Dir(destination), filepath.Base(destination)+".*.new")
 	if err != nil {
-		return err
+		return fmt.Errorf("create temporary file for %s: %w", destination, err)
 	}
+	tempPath := output.Name()
 	_, copyErr := io.Copy(output, input)
 	if copyErr == nil {
 		copyErr = output.Sync()
 	}
+	if copyErr == nil {
+		copyErr = output.Chmod(0755)
+	}
 	closeErr := output.Close()
 	if copyErr != nil {
 		_ = os.Remove(tempPath)
-		return copyErr
+		return fmt.Errorf("write temporary file for %s: %w", destination, copyErr)
 	}
 	if closeErr != nil {
 		_ = os.Remove(tempPath)
-		return closeErr
+		return fmt.Errorf("close temporary file for %s: %w", destination, closeErr)
 	}
 	from, err := windows.UTF16PtrFromString(tempPath)
 	if err != nil {
 		_ = os.Remove(tempPath)
-		return err
+		return fmt.Errorf("encode temporary path %s: %w", tempPath, err)
 	}
 	to, err := windows.UTF16PtrFromString(destination)
 	if err != nil {
 		_ = os.Remove(tempPath)
-		return err
+		return fmt.Errorf("encode destination path %s: %w", destination, err)
 	}
-	if err := windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH); err != nil {
-		_ = os.Remove(tempPath)
-		return err
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		err := windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) &&
+			!errors.Is(err, windows.ERROR_LOCK_VIOLATION) &&
+			!errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			_ = os.Remove(tempPath)
+			return fmt.Errorf("replace %s: %w", destination, err)
+		}
+		if time.Now().After(deadline) {
+			_ = os.Remove(tempPath)
+			return fmt.Errorf("replace %s after waiting for a file lock: %w", destination, err)
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
-	return nil
 }
 
 func regularFileExists(path string) bool {
@@ -515,7 +724,7 @@ func isAdministrator() (bool, error) {
 	return windows.GetCurrentProcessToken().IsMember(adminSID)
 }
 
-func relaunchElevated() error {
+func relaunchElevated(args []string) error {
 	executable, err := os.Executable()
 	if err != nil {
 		return err
@@ -533,7 +742,21 @@ func relaunchElevated() error {
 	if err != nil {
 		return err
 	}
-	return windows.ShellExecute(0, verb, file, nil, directory, 1)
+	parameters := ""
+	for i, arg := range args {
+		if i > 0 {
+			parameters += " "
+		}
+		parameters += syscall.EscapeArg(arg)
+	}
+	var parameterPtr *uint16
+	if parameters != "" {
+		parameterPtr, err = windows.UTF16PtrFromString(parameters)
+		if err != nil {
+			return err
+		}
+	}
+	return windows.ShellExecute(0, verb, file, parameterPtr, directory, 1)
 }
 
 func pause(reader *bufio.Reader) {

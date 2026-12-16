@@ -95,6 +95,7 @@ jobs:
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${GITHUB_SHA} -X github.com/hwyc888/sslmanger/internal/agent.Version=${VERSION}" -o dist/windows-amd64/sslguard-agent.exe ./cmd/agent
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dist/windows-amd64/sslguard-agent-updater.exe ./cmd/agent-updater
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.setupVersion=${VERSION}" -o dist/windows-amd64/SSLGuard-Agent-Setup.exe ./cmd/agent-setup
+          cp dist/windows-amd64/SSLGuard-Agent-Setup.exe dist/windows-amd64/SSLGuard-Agent-Uninstall.exe
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dist/windows-amd64/sslguard-backup.exe ./cmd/sslguard-backup
           cp README.md dist/windows-amd64/README.md
           cp scripts/install-agent-windows.ps1 dist/windows-amd64/
@@ -178,6 +179,7 @@ jobs:
         run: |
           test -s "dist/release/sslguard-${VERSION}-windows-amd64.zip"
           test -s dist/windows-amd64/SSLGuard-Agent-Setup.exe
+          test -s dist/windows-amd64/SSLGuard-Agent-Uninstall.exe
           test -s "dist/release/sslguard-${VERSION}-linux-amd64.tar.gz"
           test -s "dist/release/sslguard-${VERSION}-linux-arm64.tar.gz"
           test -s "dist/release/sslguard-${VERSION}-linux-loong64.tar.gz"
@@ -442,10 +444,18 @@ jobs:
           go build -trimpath -o dist/windows-agent-updater-smoke/sslguard-agent.exe ./cmd/agent
           go build -trimpath -ldflags "-X main.version=0.6.0 -X github.com/hwyc888/sslmanger/internal/agent.Version=0.6.0" -o dist/windows-agent-updater-smoke/sslguard-agent-previous.exe ./cmd/agent
           go build -trimpath -o dist/windows-agent-updater-smoke/sslguard-agent-updater.exe ./cmd/agent-updater
+          go test ./internal/agent
+          go test ./internal/agentupdate
           go test ./cmd/agent-setup
-          go build -trimpath -o dist/windows-agent-updater-smoke/SSLGuard-Agent-Setup.exe ./cmd/agent-setup
+          go test -tags installer_acceptance ./cmd/agent-setup
+          go build -tags installer_acceptance -trimpath -o dist/windows-agent-updater-smoke/SSLGuard-Agent-Setup.exe ./cmd/agent-setup
+          cp dist/windows-agent-updater-smoke/SSLGuard-Agent-Setup.exe dist/windows-agent-updater-smoke/SSLGuard-Agent-Uninstall.exe
           & .\dist\windows-agent-updater-smoke\SSLGuard-Agent-Setup.exe --check-package
           if ($LASTEXITCODE -ne 0) { throw "Native Agent setup package validation failed." }
+
+      - name: Exercise Windows native Agent install, repeat install, and uninstall
+        shell: pwsh
+        run: .\\scripts\\test-agent-setup-windows.ps1 -SetupBinaryPath .\\dist\\windows-agent-updater-smoke\\SSLGuard-Agent-Setup.exe -UninstallerBinaryPath .\\dist\\windows-agent-updater-smoke\\SSLGuard-Agent-Uninstall.exe -AgentBinaryPath .\\dist\\windows-agent-updater-smoke\\sslguard-agent.exe -UpdaterBinaryPath .\\dist\\windows-agent-updater-smoke\\sslguard-agent-updater.exe
 
       - name: Exercise Windows Agent updater SCM and watchdog rollback
         shell: pwsh
@@ -524,6 +534,17 @@ jobs:
 
       - name: Exercise systemd Agent updater rollback
         run: sudo sh ./scripts/test-agent-updater-linux.sh ./dist/linux-agent-updater-smoke/sslguard-agent-updater
+
+      - name: Build Linux Agent installer smoke package
+        run: |
+          mkdir -p dist/linux-agent-installer-smoke
+          go build -trimpath -o dist/linux-agent-installer-smoke/sslguard-agent ./cmd/agent
+          go build -trimpath -o dist/linux-agent-installer-smoke/sslguard-agent-updater ./cmd/agent-updater
+          cp scripts/install-agent-linux.sh scripts/uninstall-agent-linux.sh scripts/test-agent-installer-linux.sh dist/linux-agent-installer-smoke/
+          cp deployments/systemd/sslguard-agent.service dist/linux-agent-installer-smoke/
+
+      - name: Exercise Linux Agent install, repeat install, and uninstall
+        run: sudo sh ./scripts/test-agent-installer-linux.sh ./dist/linux-agent-installer-smoke
 
   nginx-integration-smoke:
     runs-on: ubuntu-latest

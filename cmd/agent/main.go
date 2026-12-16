@@ -69,7 +69,8 @@ func run(args []string) {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	config := fs.String("config", filepath.Join(defaultDataDir(), "agent.json"), "agent configuration file")
 	_ = fs.Parse(args)
-	err := agent.RunAsService(func(ctx context.Context) error {
+	logPath := filepath.Join(filepath.Dir(*config), "agent-service.log")
+	err := agent.RunAsServiceWithLog(logPath, func(ctx context.Context) error {
 		slog.Info("SSLGuard Agent starting", "version", version, "config", *config)
 		return agent.Run(ctx, *config)
 	})

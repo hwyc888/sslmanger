@@ -8,19 +8,31 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
 	"golang.org/x/sys/windows/svc"
 )
 
-type serviceProgram struct{ run func(context.Context) error }
+type serviceProgram struct {
+	logPath string
+	run     func(context.Context) error
+}
 
 func RunAsService(run func(context.Context) error) error {
-	return RunAsNamedService("SSLGuardAgent", run)
+	return RunAsServiceWithLog("", run)
+}
+
+func RunAsServiceWithLog(logPath string, run func(context.Context) error) error {
+	return RunAsNamedServiceWithLog("SSLGuardAgent", logPath, run)
 }
 
 func RunAsNamedService(name string, run func(context.Context) error) error {
+	return RunAsNamedServiceWithLog(name, "", run)
+}
+
+func RunAsNamedServiceWithLog(name, logPath string, run func(context.Context) error) error {
 	if name == "" {
 		return fmt.Errorf("Windows service name is required")
 	}
@@ -33,7 +45,29 @@ func RunAsNamedService(name string, run func(context.Context) error) error {
 		defer stop()
 		return run(ctx)
 	}
-	return svc.Run(name, &serviceProgram{run: run})
+	return svc.Run(name, &serviceProgram{logPath: logPath, run: run})
+}
+
+func writeServiceFailureLog(path string, serviceErr error) error {
+	if path == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	_, writeErr := fmt.Fprintf(file, "%s ERROR %v\n", time.Now().UTC().Format(time.RFC3339Nano), serviceErr)
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
+	closeErr := file.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	return closeErr
 }
 
 func (p *serviceProgram) Execute(args []string, requests <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool, uint32) {
@@ -50,6 +84,7 @@ func (p *serviceProgram) Execute(args []string, requests <-chan svc.ChangeReques
 				return false, 0
 			}
 			if err != nil {
+				_ = writeServiceFailureLog(p.logPath, err)
 				return true, 1
 			}
 			return false, 0
