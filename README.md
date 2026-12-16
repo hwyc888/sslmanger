@@ -65,6 +65,8 @@ The default listener binds to loopback only. For a remote control center:
 
 ## ACME issuance
 
+WoTrus ACME-compatible commercial products can be connected through a custom HTTPS ACME Directory with the order's EAB KID/HMAC. SSLGuard supports the DNS-01 TXT and CNAME-delegation flow and reuses the encrypted ACME account for renewal. The supplied WoTrus guide does not include its Directory URL, and WoTrus order purchase/status APIs are not integrated. See [WoTrus ACME integration](docs/WOTRUS_ACME_INTEGRATION.md) before configuring a real account.
+
 ### HTTP-01
 
 - The managed domain must resolve publicly to the validation server or a reverse proxy that forwards `/.well-known/acme-challenge/` to SSLGuard.
