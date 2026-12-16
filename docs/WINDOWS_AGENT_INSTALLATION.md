@@ -1,6 +1,6 @@
-# Windows Agent installation (no PowerShell required)
+# Windows Agent installation (graphical setup, no PowerShell required)
 
-The Windows release ZIP contains a native interactive installer named `SSLGuard-Agent-Setup.exe`. End users do not need to open PowerShell, run `sc.exe`, or manually create the Windows service.
+The Windows release ZIP contains a native graphical installer named `SSLGuard-Agent-Setup.exe`. Double-click it to open a Windows setup window for the HTTPS control-center URL, one-time enrollment token, Agent display name, and optional server CA certificate path. The token is masked while typing. End users do not need to open a console, PowerShell, run `sc.exe`, or manually create the Windows service. The installer requests administrator approval through UAC when required.
 
 ## Requirements
 
@@ -12,10 +12,10 @@ The Windows release ZIP contains a native interactive installer named `SSLGuard-
 ## First installation
 
 1. Download and extract the complete `sslguard-VERSION-windows-amd64.zip` release package. Do not run the standalone `sslguard-agent.exe`; it is the background service worker, not the installer.
-2. Double-click `SSLGuard-Agent-Setup.exe`. Windows displays a UAC prompt because installing a system service requires administrator permission. Approve it.
-3. Enter the control-center HTTPS URL, one-time enrollment token, and a display name for this Windows computer. The token is not echoed while typing.
-4. If the control center uses a public, system-trusted TLS certificate, leave the server CA path empty. If it uses the built-in self-signed certificate, place the verified `agent-ca.crt` beside the setup executable or enter its full path when prompted.
-5. The installer enrolls the Agent over HTTPS, creates its mTLS identity, installs the Agent and updater helper, protects the identity directory ACL, registers the `SSLGuardAgent` service as LocalSystem, configures automatic startup and rollback recovery, and starts the service.
+2. Double-click `SSLGuard-Agent-Setup.exe` and approve the UAC prompt.
+3. Enter the control-center HTTPS URL, one-time enrollment token, and a display name for this Windows computer in the setup window. The token is masked while typing.
+4. If the control center uses a public, system-trusted TLS certificate, leave the server CA path empty. If it uses the built-in self-signed certificate, place the verified `agent-ca.crt` beside the setup executable or enter its full path.
+5. Select **开始注册并安装**. The installer enrolls the Agent over HTTPS, creates its mTLS identity, installs the Agent and updater helper, protects the identity directory ACL, registers the `SSLGuardAgent` service as LocalSystem, configures automatic startup and rollback recovery, and starts the service.
 
 The installer uses the following locations:
 
