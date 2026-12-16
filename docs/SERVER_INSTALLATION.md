@@ -32,7 +32,7 @@ SSLGUARD_TLS_KEY=
 SSLGUARD_ALLOW_PRIVATE_PROBES=false
 ~~~
 
-For a public deployment, configure the intended listener address and server names. Set both TLS paths or leave both empty to use the generated local certificate. The server service runs with `CAP_NET_BIND_SERVICE` so the ACME HTTP-01 listener can bind port 80. If another web server already owns port 80, configure the HTTP-01 port and reverse-proxy/forward the public challenge path to that listener.
+For Agents on another machine, do not leave the listener at `127.0.0.1:8443`: loopback accepts connections only from the server itself. Set `SSLGUARD_LISTEN=0.0.0.0:8443` (or the server's LAN IP), set `SSLGUARD_SERVER_NAMES` to the exact DNS name/IP Agents use, and allow inbound TCP 8443 in the host/network firewall. If using a custom TLS certificate, its SAN must contain that DNS name/IP. Set both TLS paths or leave both empty to use the generated local certificate.For a public deployment, configure the intended listener address and server names. Set both TLS paths or leave both empty to use the generated local certificate. The server service runs with `CAP_NET_BIND_SERVICE` so the ACME HTTP-01 listener can bind port 80. If another web server already owns port 80, configure the HTTP-01 port and reverse-proxy/forward the public challenge path to that listener.
 
 If using a custom TLS key, place it in `/etc/sslguard/server/`, make the directory accessible to group `sslguard-server`, and set the key to `root:sslguard-server` with mode `0640`. Do not make private keys world-readable.
 
