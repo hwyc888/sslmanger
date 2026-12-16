@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	wsOverlappedWindow = 0x00CF0000
+	wsFixedWindow      = 0x00CA0000
 	wsChild            = 0x40000000
 	wsVisible          = 0x10000000
 	wsTabStop          = 0x00010000
@@ -186,7 +186,7 @@ func runSetupGUI() error {
 		0,
 		uintptr(unsafe.Pointer(className)),
 		uintptr(unsafe.Pointer(title)),
-		wsOverlappedWindow,
+		wsFixedWindow,
 		100, 100, 760, 560,
 		0, 0, instance, 0,
 	)
