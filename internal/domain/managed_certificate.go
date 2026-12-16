@@ -9,6 +9,7 @@ type ManagedCertificate struct {
 	Domains                []string  `json:"domains"`
 	CA                     string    `json:"ca"`
 	Email                  string    `json:"email"`
+	EABKid                 string    `json:"-"`
 	Challenge              string    `json:"challenge"`
 	DNSProvider            string    `json:"dnsProvider,omitempty"`
 	Subject                string    `json:"subject"`
@@ -30,6 +31,7 @@ type ManagedCertificate struct {
 type ACMEAccount struct {
 	CAURL               string
 	Email               string
+	EABKid              string
 	PrivateKeyEncrypted []byte
 	RegistrationJSON    []byte
 	UpdatedAt           time.Time
