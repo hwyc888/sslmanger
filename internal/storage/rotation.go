@@ -31,17 +31,17 @@ func (s *Store) ReencryptVaultSecrets(oldVault, newVault *security.Vault) error 
 	defer tx.Rollback()
 
 	type accountRow struct {
-		caURL, email string
-		ciphertext   []byte
+		caURL, email, eabKid string
+		ciphertext            []byte
 	}
-	accountRows, err := tx.Query(`SELECT ca_url,email,private_key_encrypted FROM acme_accounts ORDER BY ca_url,email`)
+	accountRows, err := tx.Query(`SELECT ca_url,email,eab_kid,private_key_encrypted FROM acme_accounts ORDER BY ca_url,email,eab_kid`)
 	if err != nil {
 		return err
 	}
 	accounts := make([]accountRow, 0)
 	for accountRows.Next() {
 		var item accountRow
-		if err := accountRows.Scan(&item.caURL, &item.email, &item.ciphertext); err != nil {
+		if err := accountRows.Scan(&item.caURL, &item.email, &item.eabKid, &item.ciphertext); err != nil {
 			accountRows.Close()
 			return err
 		}
@@ -56,12 +56,12 @@ func (s *Store) ReencryptVaultSecrets(oldVault, newVault *security.Vault) error 
 	}
 	for _, item := range accounts {
 		encrypted, err := reencryptVaultValue(oldVault, newVault,
-			security.ACMEAccountKeyPurpose(item.caURL, item.email), item.ciphertext)
+			security.ACMEAccountKeyPurposeWithEAB(item.caURL, item.email, item.eabKid), item.ciphertext)
 		if err != nil {
 			return fmt.Errorf("reencrypt ACME account %s: %w", item.email, err)
 		}
-		if _, err := tx.Exec(`UPDATE acme_accounts SET private_key_encrypted=? WHERE ca_url=? AND email=?`,
-			encrypted, item.caURL, item.email); err != nil {
+		if _, err := tx.Exec(`UPDATE acme_accounts SET private_key_encrypted=? WHERE ca_url=? AND email=? AND eab_kid=?`,
+			encrypted, item.caURL, item.email, item.eabKid); err != nil {
 			return err
 		}
 	}
