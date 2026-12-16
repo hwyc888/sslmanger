@@ -502,5 +502,5 @@ func showSetupMessage(message string, isError bool) {
 	if activeSetupGUI != nil {
 		owner = activeSetupGUI.window
 	}
-	procMessageBoxW.Call(owner, uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(title)), flags)
+	procMessageBoxW.Call(owner, uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(title)), uintptr(flags))
 }
