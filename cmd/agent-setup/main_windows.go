@@ -222,7 +222,7 @@ func install(serverURL, token, name, serverCA string) error {
 	}
 
 	if !serviceExists || wasRunning {
-			_ = startAndWait(service, 30*time.Second)
+		if err := startAndWait(service, 30*time.Second); err != nil {
 			return err
 		}
 	}
