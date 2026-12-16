@@ -221,6 +221,7 @@ func runSetupGUI() error {
 }
 
 func (g *setupGUI) createControls() error {
+	var err error
 	g.font, _, _ = procGetStockObject.Call(17)
 	create := func(class, text string, style uintptr, x, y, width, height int32, id uintptr, exStyle uintptr) (uintptr, error) {
 		classPtr, err := windows.UTF16PtrFromString(class)
@@ -447,15 +448,15 @@ func (g *setupGUI) finishInstall(err error) {
 }
 
 func (g *setupGUI) browseServerCA() {
-	filter, _ := windows.UTF16PtrFromString("CA certificates (*.crt;*.pem)\x00*.crt;*.pem\x00All files (*.*)\x00*.*\x00\x00")
+	filter := windows.StringToUTF16("CA certificates (*.crt;*.pem)\x00*.crt;*.pem\x00All files (*.*)\x00*.*\x00\x00")
 	title, _ := windows.UTF16PtrFromString("选择 SSLGuard 中心服务器 CA 证书")
 	buffer := make([]uint16, 32768)
-	fileName, _ := windows.UTF16PtrFromString("")
-	copy(buffer, windows.StringToUTF16(fileNameString(fileName)))
+
+
 	dialog := setupOpenFileName{
 		StructSize: uint32(unsafe.Sizeof(setupOpenFileName{})),
 		Owner:      g.window,
-		Filter:     filter,
+		Filter:     &filter[0],
 		File:       &buffer[0],
 		MaxFile:    uint32(len(buffer)),
 		Title:      title,
@@ -466,12 +467,6 @@ func (g *setupGUI) browseServerCA() {
 	}
 }
 
-func fileNameString(value *uint16) string {
-	if value == nil {
-		return ""
-	}
-	return windows.UTF16ToString(unsafe.Slice(value, 1))
-}
 
 func setSetupText(window uintptr, value string) {
 	text, err := windows.UTF16PtrFromString(value)
