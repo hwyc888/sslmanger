@@ -2,12 +2,12 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"net/http"
-	"os"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -15,7 +15,7 @@ import (
 	"github.com/hwyc888/sslmanger/internal/security"
 	"github.com/hwyc888/sslmanger/internal/server"
 	"github.com/hwyc888/sslmanger/internal/storage"
-)
+}
 
 func TestEnrollmentAndHeartbeatOverRealHTTPSAndMTLS(t *testing.T) {
 	dataDir := t.TempDir()
