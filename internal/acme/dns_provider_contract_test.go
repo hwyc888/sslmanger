@@ -68,6 +68,9 @@ func TestDigitalOceanDNSProviderPermissionProbeCreatesAndDeletesTXT(t *testing.T
 	if !result.TXTRecordCreated || !result.TXTRecordRemoved || result.CleanupPending {
 		t.Fatalf("unexpected DigitalOcean DNS permission result: %#v", result)
 	}
+	if result.TXTRecordName != "_acme-challenge.example.test" {
+		t.Fatalf("TXT record owner = %q, want direct challenge owner", result.TXTRecordName)
+	}
 	if creates != 1 || deletes != 1 {
 		t.Fatalf("expected one TXT create and delete; got creates=%d deletes=%d", creates, deletes)
 	}
