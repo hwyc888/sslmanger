@@ -68,11 +68,8 @@ jobs:
           grep -Eq 'ghcr\.io/letsencrypt/pebble@sha256:[0-9a-f]{64}' .github/workflows/build.yml
           grep -Eq 'ghcr\.io/letsencrypt/pebble-challtestsrv@sha256:[0-9a-f]{64}' .github/workflows/build.yml
 
-      - name: Embed UI assets
-        run: |
-          mkdir -p internal/webui/dist
-          rm -rf internal/webui/dist/*
-          cp -R ui/dist/. internal/webui/dist/
+      - name: Verify embedded UI matches the dashboard
+        run: diff -qr ui/dist internal/webui/dist
 
       - name: Resolve and verify Go modules
         run: |

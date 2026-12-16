@@ -387,6 +387,7 @@ export default function App() {
   }
   function logout() {
     sessionStorage.removeItem('sslguard-token')
+    setActivePage('overview'); setMobileMoreOpen(false); setToken(''); setError(''); setNotice('')
     setAuthenticated(false); setSession(null); setAccessTokens([]); setApprovals([]); setAuditLogs([]); setCreatedAccessToken('')
     setDomains([]); setCertificates([]); setManagedCertificates([]); setAgents([]); setAgentTasks([]); setNotificationSettings(null)
     setUpgradeAgentId(''); setUpgradeVersion(''); setUpgradeSHA256(''); setUpgradeSubmitting(false)
@@ -1068,9 +1069,6 @@ export default function App() {
     { page: 'agents', label: '节点', icon: 'server' },
   ]
   const mobilePrimaryPages = mobilePrimaryItems.map(item => item.page)
-  const mobileMoreGroups = visibleNavigationGroups
-    .map(group => ({ ...group, items: group.items.filter(item => !mobilePrimaryPages.includes(item.page)) }))
-    .filter(group => group.items.length > 0)
   const mobileMoreIsActive = !mobilePrimaryPages.includes(activePage)
   const renderNavItem = (item: NavigationItem, className = 'nav-link') => (
     <button key={item.page} type="button" className={`${className}${activePage === item.page ? ' active' : ''}`} aria-current={activePage === item.page ? 'page' : undefined} onClick={() => { setActivePage(item.page); setMobileMoreOpen(false) }} title={item.label}>
@@ -1080,6 +1078,11 @@ export default function App() {
 
 
   if (!authenticated) return <main className="login-shell"><section className="login-card"><div className="brand-mark">SG</div><p className="eyebrow">CERTIFICATE OPERATIONS</p><h1>SSLGuard</h1><p className="muted">SSL/TLS 证书集中监控与自动化管理</p><label>访问令牌</label><input type="password" value={token} onChange={e => setToken(e.target.value)} placeholder="输入 Bootstrap Admin / Operator / Viewer 令牌" onKeyDown={e => e.key === 'Enter' && void login()} /><button className="primary full" onClick={() => void login()} disabled={!token.trim()}>进入控制台</button>{error && <div className="alert error">{error}</div>}<p className="hint">令牌仅保存在当前浏览器会话中。请勿将令牌分享给他人。</p></section></main>
+
+  if (!session) return <main className="login-shell"><section className="login-card" role="status">
+    <h1>SSLGuard</h1>
+    {error ? <><div className="alert error">{error}</div><button className="primary full" onClick={logout}>重新登录</button></> : <p>正在确认访问权限…</p>}
+  </section></main>
 
   return <div className={sidebarCollapsed ? "app-shell sidebar-collapsed" : "app-shell"}>
     <aside className="sidebar">
@@ -1403,13 +1406,13 @@ export default function App() {
         <NavIcon name={item.icon}/><span>{item.label}</span>
       </button>)}
       <button type="button" className={`mobile-nav-item${mobileMoreIsActive || mobileMoreOpen ? ' active' : ''}`} aria-expanded={mobileMoreOpen} aria-controls="mobile-more-drawer" onClick={() => setMobileMoreOpen(value => !value)}>
-        <NavIcon name="more"/><span>更多</span>
+        <NavIcon name="more"/><span>全部菜单</span>
       </button>
     </nav>
     {mobileMoreOpen && <div className="mobile-more-backdrop" onClick={() => setMobileMoreOpen(false)}>
-      <section id="mobile-more-drawer" className="mobile-more-drawer" role="dialog" aria-modal="true" aria-label="更多管理功能" onClick={event => event.stopPropagation()}>
-        <div className="mobile-more-header"><div><p className="eyebrow">SSLGuard MENU</p><h2>更多功能</h2></div><button type="button" className="mobile-more-close" aria-label="关闭更多菜单" onClick={() => setMobileMoreOpen(false)}><NavIcon name="close"/></button></div>
-        {mobileMoreGroups.map(group => <div className="mobile-more-group" key={group.label}>
+      <section id="mobile-more-drawer" className="mobile-more-drawer" role="dialog" aria-modal="true" aria-label="全部菜单" onClick={event => event.stopPropagation()}>
+        <div className="mobile-more-header"><div><p className="eyebrow">SSLGuard · {roleLabel(session.role)}</p><h2>全部菜单</h2></div><button type="button" className="mobile-more-close" aria-label="关闭菜单" onClick={() => setMobileMoreOpen(false)}><NavIcon name="close"/></button></div>
+        {visibleNavigationGroups.map(group => <div className="mobile-more-group" key={group.label}>
           <h3>{group.label}</h3>
           <div className="mobile-more-links">{group.items.map(item => renderNavItem(item, 'mobile-more-link'))}</div>
         </div>)}
