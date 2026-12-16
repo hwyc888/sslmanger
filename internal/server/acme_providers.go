@@ -180,7 +180,11 @@ func (s *Server) handleTestDNSProviderPermissions(w http.ResponseWriter, r *http
 		message := redactSecrets(err.Error(), dnsCredentialValues(req.DNSCredentials)...)
 		if result.CleanupPending {
 			s.recordAudit(r, "acme.dns_provider.test", resource, "cleanup_failed")
-			writeError(w, http.StatusBadGateway, "dns_txt_cleanup_failed", message+"; remove the temporary TXT record _acme-challenge."+result.Domain+" manually if it remains")
+			recordName := result.TXTRecordName
+			if recordName == "" {
+				recordName = "_acme-challenge." + result.Domain
+			}
+			writeError(w, http.StatusBadGateway, "dns_txt_cleanup_failed", message+"; remove the temporary TXT record "+recordName+" manually if it remains")
 			return
 		}
 		s.recordAudit(r, "acme.dns_provider.test", resource, "failed")
