@@ -45,6 +45,11 @@ func main() {
 		}
 	}
 
+	if len(os.Args) == 1 {
+		runGUI()
+		return
+	}
+
 	reader := bufio.NewReader(os.Stdin)
 	elevated, err := isAdministrator()
 	if err != nil {
