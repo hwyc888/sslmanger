@@ -24,7 +24,7 @@ func TestStoreACMEAccountAndManagedCertificate(t *testing.T) {
 	if err := store.SaveACMEAccount(account); err != nil {
 		t.Fatal(err)
 	}
-	gotAccount, err := store.GetACMEAccount(account.CAURL, account.Email)
+	gotAccount, err := store.GetACMEAccount(account.CAURL, account.Email, account.EABKid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,10 +32,32 @@ func TestStoreACMEAccountAndManagedCertificate(t *testing.T) {
 		t.Fatal("ACME account key ciphertext was not persisted")
 	}
 
+	secondAccount := account
+	secondAccount.EABKid = "wotrus-order-2-kid"
+	secondAccount.PrivateKeyEncrypted = []byte("encrypted-account-key-2")
+	secondAccount.RegistrationJSON = []byte(`{"accountURL":"https://acme.example.test/acct/2"}`)
+	if err := store.SaveACMEAccount(secondAccount); err != nil {
+		t.Fatal(err)
+	}
+	gotSecondAccount, err := store.GetACMEAccount(secondAccount.CAURL, secondAccount.Email, secondAccount.EABKid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(gotSecondAccount.PrivateKeyEncrypted, secondAccount.PrivateKeyEncrypted) {
+		t.Fatal("second EAB account key ciphertext was not isolated")
+	}
+	accounts, err := store.ListACMEAccounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(accounts) != 2 {
+		t.Fatalf("same CA URL/email with two EAB KIDs should create two ACME accounts, got %d", len(accounts))
+	}
+
 	now := time.Now().UTC()
 	cert := domain.ManagedCertificate{
 		ID: "managed-1", Domains: []string{"example.com", "www.example.com"}, CA: "letsencrypt",
-		Email: "admin@example.com", Challenge: "dns-01", DNSProvider: "cloudflare",
+		Email: "admin@example.com", EABKid: "wotrus-order-1-kid", Challenge: "dns-01", DNSProvider: "cloudflare",
 		Subject: "CN=example.com", Issuer: "Example Issuer", SerialNumber: "1234",
 		FingerprintSHA256: "AABB", NotBefore: now, NotAfter: now.Add(90 * 24 * time.Hour),
 		Status: "active", LastIssuedAt: now, CreatedAt: now, UpdatedAt: now,
@@ -54,6 +76,9 @@ func TestStoreACMEAccountAndManagedCertificate(t *testing.T) {
 	}
 	if !bytes.Equal(got.PrivateKeyEncrypted, cert.PrivateKeyEncrypted) || !bytes.Equal(got.DNSCredentialEncrypted, cert.DNSCredentialEncrypted) {
 		t.Fatal("encrypted secret material was not persisted")
+	}
+	if got.EABKid != cert.EABKid {
+		t.Fatalf("managed certificate EAB KID = %q, want %q", got.EABKid, cert.EABKid)
 	}
 	items, err := store.ListManagedCertificates()
 	if err != nil {
