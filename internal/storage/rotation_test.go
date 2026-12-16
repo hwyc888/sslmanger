@@ -52,12 +52,12 @@ func TestReencryptVaultSecretsRotatesAllStoredSecretTypes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	accountKey, err := oldVault.Encrypt(security.ACMEAccountKeyPurpose("https://acme.example/directory", "admin@example.com"), []byte("acme-account-key"))
+	accountKey, err := oldVault.Encrypt(security.ACMEAccountKeyPurposeWithEAB("https://acme.example/directory", "admin@example.com", "rotation-order-kid"), []byte("acme-account-key"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SaveACMEAccount(domain.ACMEAccount{
-		CAURL: "https://acme.example/directory", Email: "admin@example.com",
+		CAURL: "https://acme.example/directory", Email: "admin@example.com", EABKid: "rotation-order-kid",
 		PrivateKeyEncrypted: accountKey, RegistrationJSON: []byte("{}"), UpdatedAt: now,
 	}); err != nil {
 		t.Fatal(err)
@@ -152,7 +152,7 @@ func TestReencryptVaultSecretsRollsBackOnAnyInvalidCiphertext(t *testing.T) {
 	if len(accounts) != 2 {
 		t.Fatalf("ACME account count=%d, want 2", len(accounts))
 	}
-	plain, err := oldVault.Decrypt(security.ACMEAccountKeyPurpose(accounts[0].CAURL, accounts[0].Email), accounts[0].PrivateKeyEncrypted)
+	plain, err := oldVault.Decrypt(security.ACMEAccountKeyPurposeWithEAB(accounts[0].CAURL, accounts[0].Email, accounts[0].EABKid), accounts[0].PrivateKeyEncrypted)
 	if err != nil || !bytes.Equal(plain, []byte("valid-account-key")) {
 		t.Fatalf("transaction did not roll back first account ciphertext: plain=%q err=%v", plain, err)
 	}
