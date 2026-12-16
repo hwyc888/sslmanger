@@ -50,7 +50,7 @@ The WoTrus guide also lists an `--https` mode. SSLGuard currently exposes HTTP-0
 ## EAB and renewal security
 
 - EAB KID is stored as a non-secret account identifier so separate orders using different KIDs at the same Directory URL and email do not share an ACME account.
-- EAB HMAC is used only during ACME account registration. SSLGuard does not persist the HMAC key.
+- EAB HMAC is used only during ACME account registration. It is not retained in the long-lived ACME account record or provider definition. If an Operator submission waits for Bootstrap Admin approval, the request payload is encrypted in the approval Vault temporarily and cleared after approval execution, rejection, or expiry.
 - The ACME account private key and registration are encrypted in the local Vault.
 - Account identity is scoped by ACME Directory URL, contact email, and EAB KID.
 - The managed certificate retains the EAB KID internally so renewal reuses the correct ACME account. Renewal does not need the original HMAC key after successful account registration.
