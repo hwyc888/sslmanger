@@ -179,17 +179,31 @@ func useDNSProviderTestZone(t *testing.T) {
 		response := new(dns.Msg)
 		response.SetReply(request)
 		for _, question := range request.Question {
-			if question.Qtype != dns.TypeSOA {
-				continue
-			}
-			if question.Name == "example.test." {
-				response.Answer = append(response.Answer, &dns.SOA{
-					Hdr: dns.RR_Header{Name: "example.test.", Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: 60},
-					Ns: "ns1.example.test.", Mbox: "hostmaster.example.test.",
-					Serial: 1, Refresh: 3600, Retry: 600, Expire: 86400, Minttl: 60,
-				})
-			} else {
-				response.Rcode = dns.RcodeNameError
+			switch question.Qtype {
+			case dns.TypeCNAME:
+				if question.Name == "_acme-challenge.delegated.example.test." {
+					response.Answer = append(response.Answer, &dns.CNAME{
+						Hdr: dns.RR_Header{Name: question.Name, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 60},
+						Target: "_acme-challenge.validation.example.net.",
+					})
+				}
+			case dns.TypeSOA:
+				switch question.Name {
+				case "example.test.":
+					response.Answer = append(response.Answer, &dns.SOA{
+						Hdr: dns.RR_Header{Name: "example.test.", Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: 60},
+						Ns: "ns1.example.test.", Mbox: "hostmaster.example.test.",
+						Serial: 1, Refresh: 3600, Retry: 600, Expire: 86400, Minttl: 60,
+					})
+				case "validation.example.net.":
+					response.Answer = append(response.Answer, &dns.SOA{
+						Hdr: dns.RR_Header{Name: "validation.example.net.", Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: 60},
+						Ns: "ns1.validation.example.net.", Mbox: "hostmaster.validation.example.net.",
+						Serial: 1, Refresh: 3600, Retry: 600, Expire: 86400, Minttl: 60,
+					})
+				default:
+					response.Rcode = dns.RcodeNameError
+				}
 			}
 		}
 		_ = w.WriteMsg(response)
@@ -204,6 +218,40 @@ func useDNSProviderTestZone(t *testing.T) {
 		dns01.SetDefaultClient(previous)
 		_ = server.Shutdown()
 	})
+}
+
+type cnameRecordingDNSProvider struct {
+	presentName string
+	cleanupName string
+}
+
+func (p *cnameRecordingDNSProvider) Present(ctx context.Context, domainName, token, keyAuth string) error {
+	p.presentName = dns01.GetChallengeInfo(ctx, domainName, keyAuth).EffectiveFQDN
+	return nil
+}
+
+func (p *cnameRecordingDNSProvider) CleanUp(ctx context.Context, domainName, token, keyAuth string) error {
+	p.cleanupName = dns01.GetChallengeInfo(ctx, domainName, keyAuth).EffectiveFQDN
+	return nil
+}
+
+func TestDNSPermissionProbeReportsCNAMEDelegationTarget(t *testing.T) {
+	useDNSProviderTestZone(t)
+	provider := &cnameRecordingDNSProvider{}
+	result, err := runDNSPermissionProbe(context.Background(), provider, "test", "delegated.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "_acme-challenge.validation.example.net."
+	if result.TXTRecordName != strings.TrimSuffix(want, ".") {
+		t.Fatalf("TXT record owner = %q, want %q", result.TXTRecordName, want)
+	}
+	if provider.presentName != want || provider.cleanupName != want {
+		t.Fatalf("DNS provider did not use the CNAME target: present=%q cleanup=%q", provider.presentName, provider.cleanupName)
+	}
+	if !result.TXTRecordCreated || !result.TXTRecordRemoved || result.CleanupPending {
+		t.Fatalf("unexpected CNAME DNS permission result: %#v", result)
+	}
 }
 
 func TestCloudflareDNSProviderPermissionProbeCreatesAndDeletesTXT(t *testing.T) {

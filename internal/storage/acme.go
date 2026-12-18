@@ -8,11 +8,12 @@ import (
 	"github.com/hwyc888/sslmanger/internal/domain"
 )
 
-func (s *Store) GetACMEAccount(caURL, email string) (domain.ACMEAccount, error) {
+func (s *Store) GetACMEAccount(caURL, email, eabKid string) (domain.ACMEAccount, error) {
 	var account domain.ACMEAccount
 	var updated string
-	err := s.db.QueryRow(`SELECT ca_url,email,private_key_encrypted,registration_json,updated_at FROM acme_accounts WHERE ca_url=? AND email=?`, caURL, email).
-		Scan(&account.CAURL, &account.Email, &account.PrivateKeyEncrypted, &account.RegistrationJSON, &updated)
+	err := s.db.QueryRow(`SELECT ca_url,email,eab_kid,private_key_encrypted,registration_json,updated_at
+FROM acme_accounts WHERE ca_url=? AND email=? AND eab_kid=?`, caURL, email, eabKid).
+		Scan(&account.CAURL, &account.Email, &account.EABKid, &account.PrivateKeyEncrypted, &account.RegistrationJSON, &updated)
 	if err != nil {
 		return account, err
 	}
@@ -21,11 +22,11 @@ func (s *Store) GetACMEAccount(caURL, email string) (domain.ACMEAccount, error) 
 }
 
 func (s *Store) SaveACMEAccount(account domain.ACMEAccount) error {
-	_, err := s.db.Exec(`INSERT INTO acme_accounts(id,ca_url,email,private_key_encrypted,registration_json,updated_at)
-VALUES(lower(hex(randomblob(16))),?,?,?,?,?)
-ON CONFLICT(ca_url,email) DO UPDATE SET private_key_encrypted=excluded.private_key_encrypted,
+	_, err := s.db.Exec(`INSERT INTO acme_accounts(id,ca_url,email,eab_kid,private_key_encrypted,registration_json,updated_at)
+VALUES(lower(hex(randomblob(16))),?,?,?,?,?,?)
+ON CONFLICT(ca_url,email,eab_kid) DO UPDATE SET private_key_encrypted=excluded.private_key_encrypted,
 registration_json=excluded.registration_json,updated_at=excluded.updated_at`,
-		account.CAURL, account.Email, account.PrivateKeyEncrypted, account.RegistrationJSON, account.UpdatedAt.UTC().Format(time.RFC3339Nano))
+		account.CAURL, account.Email, account.EABKid, account.PrivateKeyEncrypted, account.RegistrationJSON, account.UpdatedAt.UTC().Format(time.RFC3339Nano))
 	return err
 }
 
@@ -40,7 +41,7 @@ func (s *Store) SaveManagedCertificate(cert domain.ManagedCertificate) error {
 	}
 	defer tx.Rollback()
 
-	current, currentErr := scanManagedCertificate(tx.QueryRow(`SELECT id,domains_json,ca,email,challenge,dns_provider,subject,issuer,serial_number,
+	current, currentErr := scanManagedCertificate(tx.QueryRow(`SELECT id,domains_json,ca,email,eab_kid,challenge,dns_provider,subject,issuer,serial_number,
 fingerprint_sha256,not_before,not_after,status,last_issued_at,created_at,updated_at,certificate_pem,issuer_pem,
 private_key_encrypted,dns_credential_encrypted FROM managed_certificates WHERE id=?`, cert.ID))
 	if currentErr == nil {
@@ -82,17 +83,17 @@ VALUES(lower(hex(randomblob(16))),?,?,?,?,?,?,?,?)`,
 	}
 
 	_, err = tx.Exec(`INSERT INTO managed_certificates(
- id,domains_json,ca,email,challenge,dns_provider,subject,issuer,serial_number,fingerprint_sha256,
+ id,domains_json,ca,email,eab_kid,challenge,dns_provider,subject,issuer,serial_number,fingerprint_sha256,
  not_before,not_after,status,last_issued_at,created_at,updated_at,certificate_pem,issuer_pem,
  private_key_encrypted,dns_credential_encrypted)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(id) DO UPDATE SET domains_json=excluded.domains_json,ca=excluded.ca,email=excluded.email,
- challenge=excluded.challenge,dns_provider=excluded.dns_provider,subject=excluded.subject,issuer=excluded.issuer,
- serial_number=excluded.serial_number,fingerprint_sha256=excluded.fingerprint_sha256,not_before=excluded.not_before,
- not_after=excluded.not_after,status=excluded.status,last_issued_at=excluded.last_issued_at,
+ eab_kid=excluded.eab_kid,challenge=excluded.challenge,dns_provider=excluded.dns_provider,subject=excluded.subject,
+ issuer=excluded.issuer,serial_number=excluded.serial_number,fingerprint_sha256=excluded.fingerprint_sha256,
+ not_before=excluded.not_before,not_after=excluded.not_after,status=excluded.status,last_issued_at=excluded.last_issued_at,
  updated_at=excluded.updated_at,certificate_pem=excluded.certificate_pem,issuer_pem=excluded.issuer_pem,
  private_key_encrypted=excluded.private_key_encrypted,dns_credential_encrypted=excluded.dns_credential_encrypted`,
-		cert.ID, string(domains), cert.CA, cert.Email, cert.Challenge, cert.DNSProvider, cert.Subject, cert.Issuer,
+		cert.ID, string(domains), cert.CA, cert.Email, cert.EABKid, cert.Challenge, cert.DNSProvider, cert.Subject, cert.Issuer,
 		cert.SerialNumber, cert.FingerprintSHA256, cert.NotBefore.UTC().Format(time.RFC3339Nano),
 		cert.NotAfter.UTC().Format(time.RFC3339Nano), cert.Status, cert.LastIssuedAt.UTC().Format(time.RFC3339Nano),
 		cert.CreatedAt.UTC().Format(time.RFC3339Nano), cert.UpdatedAt.UTC().Format(time.RFC3339Nano), cert.CertificatePEM,
@@ -104,7 +105,7 @@ ON CONFLICT(id) DO UPDATE SET domains_json=excluded.domains_json,ca=excluded.ca,
 }
 
 func (s *Store) GetManagedCertificate(id string) (domain.ManagedCertificate, error) {
-	return scanManagedCertificate(s.db.QueryRow(`SELECT id,domains_json,ca,email,challenge,dns_provider,subject,issuer,serial_number,
+	return scanManagedCertificate(s.db.QueryRow(`SELECT id,domains_json,ca,email,eab_kid,challenge,dns_provider,subject,issuer,serial_number,
 fingerprint_sha256,not_before,not_after,status,last_issued_at,created_at,updated_at,certificate_pem,issuer_pem,
 private_key_encrypted,dns_credential_encrypted FROM managed_certificates WHERE id=?`, id))
 }
@@ -113,7 +114,7 @@ func scanManagedCertificate(row interface{ Scan(...any) error }) (domain.Managed
 	var cert domain.ManagedCertificate
 	var domains, notBefore, notAfter, issued, created, updated string
 	err := row.Scan(
-		&cert.ID, &domains, &cert.CA, &cert.Email, &cert.Challenge, &cert.DNSProvider, &cert.Subject, &cert.Issuer,
+		&cert.ID, &domains, &cert.CA, &cert.Email, &cert.EABKid, &cert.Challenge, &cert.DNSProvider, &cert.Subject, &cert.Issuer,
 		&cert.SerialNumber, &cert.FingerprintSHA256, &notBefore, &notAfter, &cert.Status, &issued, &created, &updated,
 		&cert.CertificatePEM, &cert.IssuerPEM, &cert.PrivateKeyEncrypted, &cert.DNSCredentialEncrypted)
 	if err != nil {
@@ -201,11 +202,12 @@ func (s *Store) ListManagedCertificates() ([]domain.ManagedCertificate, error) {
 type ACMEAccountSecret struct {
 	CAURL               string
 	Email               string
+	EABKid              string
 	PrivateKeyEncrypted []byte
 }
 
 func (s *Store) ListACMEAccounts() ([]ACMEAccountSecret, error) {
-	rows, err := s.db.Query(`SELECT ca_url,email,private_key_encrypted FROM acme_accounts ORDER BY ca_url,email`)
+	rows, err := s.db.Query(`SELECT ca_url,email,eab_kid,private_key_encrypted FROM acme_accounts ORDER BY ca_url,email,eab_kid`)
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +215,7 @@ func (s *Store) ListACMEAccounts() ([]ACMEAccountSecret, error) {
 	items := make([]ACMEAccountSecret, 0)
 	for rows.Next() {
 		var account ACMEAccountSecret
-		if err := rows.Scan(&account.CAURL, &account.Email, &account.PrivateKeyEncrypted); err != nil {
+		if err := rows.Scan(&account.CAURL, &account.Email, &account.EABKid, &account.PrivateKeyEncrypted); err != nil {
 			return nil, err
 		}
 		items = append(items, account)

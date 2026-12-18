@@ -140,8 +140,9 @@ CREATE TABLE IF NOT EXISTS enrollment_tokens (
  used_at TEXT, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS acme_accounts (
- id TEXT PRIMARY KEY, ca_url TEXT NOT NULL, email TEXT NOT NULL, private_key_encrypted BLOB NOT NULL,
- registration_json BLOB NOT NULL, updated_at TEXT NOT NULL, UNIQUE(ca_url,email)
+ id TEXT PRIMARY KEY, ca_url TEXT NOT NULL, email TEXT NOT NULL, eab_kid TEXT NOT NULL DEFAULT '',
+ private_key_encrypted BLOB NOT NULL, registration_json BLOB NOT NULL, updated_at TEXT NOT NULL,
+ UNIQUE(ca_url,email,eab_kid)
 );
 CREATE TABLE IF NOT EXISTS custom_acme_providers (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, directory_url TEXT NOT NULL UNIQUE,
@@ -149,7 +150,7 @@ CREATE TABLE IF NOT EXISTS custom_acme_providers (
 );
 CREATE TABLE IF NOT EXISTS managed_certificates (
  id TEXT PRIMARY KEY, domains_json TEXT NOT NULL, ca TEXT NOT NULL, email TEXT NOT NULL,
- challenge TEXT NOT NULL, dns_provider TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL, issuer TEXT NOT NULL,
+ eab_kid TEXT NOT NULL DEFAULT '', challenge TEXT NOT NULL, dns_provider TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL, issuer TEXT NOT NULL,
  serial_number TEXT NOT NULL, fingerprint_sha256 TEXT NOT NULL, not_before TEXT NOT NULL, not_after TEXT NOT NULL,
  status TEXT NOT NULL, last_issued_at TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  certificate_pem BLOB NOT NULL, issuer_pem BLOB NOT NULL, private_key_encrypted BLOB NOT NULL,
@@ -266,7 +267,90 @@ END;
 	if err := migrateAccessTokenScopeTypes(db); err != nil {
 		return err
 	}
+	if err := migrateACMEAccountEABScope(db); err != nil {
+		return err
+	}
+	if err := migrateManagedCertificateEABKid(db); err != nil {
+		return err
+	}
 	return migrateAgentTaskSignatures(db)
+}
+
+func migrateACMEAccountEABScope(db *sql.DB) error {
+	var schema string
+	if err := db.QueryRow("SELECT sql FROM sqlite_master WHERE type='table' AND name='acme_accounts'").Scan(&schema); err != nil {
+		return err
+	}
+	normalized := strings.NewReplacer(" ", "", "\n", "", "\r", "", "\t", "").Replace(strings.ToLower(schema))
+	if strings.Contains(normalized, "unique(ca_url,email,eab_kid)") {
+		return nil
+	}
+
+	hasEABKid, err := tableHasColumn(db, "acme_accounts", "eab_kid")
+	if err != nil {
+		return err
+	}
+	eabKidSelect := "''"
+	if hasEABKid {
+		eabKidSelect = "eab_kid"
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("ALTER TABLE acme_accounts RENAME TO acme_accounts_legacy_eab_scope"); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`CREATE TABLE acme_accounts (
+ id TEXT PRIMARY KEY, ca_url TEXT NOT NULL, email TEXT NOT NULL, eab_kid TEXT NOT NULL DEFAULT '',
+ private_key_encrypted BLOB NOT NULL, registration_json BLOB NOT NULL, updated_at TEXT NOT NULL,
+ UNIQUE(ca_url,email,eab_kid)
+)`); err != nil {
+		return err
+	}
+	copySQL := "INSERT INTO acme_accounts(id,ca_url,email,eab_kid,private_key_encrypted,registration_json,updated_at) " +
+		"SELECT id,ca_url,email," + eabKidSelect + ",private_key_encrypted,registration_json,updated_at FROM acme_accounts_legacy_eab_scope"
+	if _, err = tx.Exec(copySQL); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("DROP TABLE acme_accounts_legacy_eab_scope"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func migrateManagedCertificateEABKid(db *sql.DB) error {
+	hasEABKid, err := tableHasColumn(db, "managed_certificates", "eab_kid")
+	if err != nil {
+		return err
+	}
+	if hasEABKid {
+		return nil
+	}
+	_, err = db.Exec("ALTER TABLE managed_certificates ADD COLUMN eab_kid TEXT NOT NULL DEFAULT ''")
+	return err
+}
+
+func tableHasColumn(db *sql.DB, tableName, columnName string) (bool, error) {
+	rows, err := db.Query("PRAGMA table_info(" + tableName + ")")
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid, notNull, primaryKey int
+		var name, columnType string
+		var defaultValue sql.NullString
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
+			return false, err
+		}
+		if name == columnName {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 func migrateDomainGroups(db *sql.DB) error {

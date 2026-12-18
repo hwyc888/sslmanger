@@ -197,6 +197,9 @@
 
 
 .provider-editor{margin:0}
+.wotrus-guide{margin:14px 0}
+.wotrus-steps{display:grid;gap:8px;margin:0;padding-left:22px;color:#53667c;font-size:12px;line-height:1.65}
+.wotrus-guide .hint{margin-top:12px;line-height:1.65}
 .provider-test-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .provider-test-success{color:#21804b;font-size:11px;font-weight:650}
 .provider-card-foot .danger-text{color:#b94b4b}

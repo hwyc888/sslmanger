@@ -9,6 +9,79 @@ import (
 	"github.com/hwyc888/sslmanger/internal/domain"
 )
 
+
+func TestOpenMigratesLegacyACMEAccountsToEABScopedIdentity(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy-acme.db")
+	legacy, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = legacy.Exec(`
+CREATE TABLE acme_accounts (
+ id TEXT PRIMARY KEY, ca_url TEXT NOT NULL, email TEXT NOT NULL, private_key_encrypted BLOB NOT NULL,
+ registration_json BLOB NOT NULL, updated_at TEXT NOT NULL, UNIQUE(ca_url,email)
+);
+CREATE TABLE managed_certificates (
+ id TEXT PRIMARY KEY, domains_json TEXT NOT NULL, ca TEXT NOT NULL, email TEXT NOT NULL,
+ challenge TEXT NOT NULL, dns_provider TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL, issuer TEXT NOT NULL,
+ serial_number TEXT NOT NULL, fingerprint_sha256 TEXT NOT NULL, not_before TEXT NOT NULL, not_after TEXT NOT NULL,
+ status TEXT NOT NULL, last_issued_at TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ certificate_pem BLOB NOT NULL, issuer_pem BLOB NOT NULL, private_key_encrypted BLOB NOT NULL,
+ dns_credential_encrypted BLOB NOT NULL
+);`)
+	if err != nil {
+		legacy.Close()
+		t.Fatal(err)
+	}
+	updated := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := legacy.Exec(`INSERT INTO acme_accounts(id,ca_url,email,private_key_encrypted,registration_json,updated_at)
+VALUES('legacy-account','https://acme.example.test/directory','admin@example.test',X'0102','{}',?)`, updated); err != nil {
+		legacy.Close()
+		t.Fatal(err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	legacyAccount, err := store.GetACMEAccount("https://acme.example.test/directory", "admin@example.test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacyAccount.EABKid != "" || string(legacyAccount.PrivateKeyEncrypted) != string([]byte{1, 2}) {
+		t.Fatalf("legacy ACME account was not preserved: %#v", legacyAccount)
+	}
+
+	second := domain.ACMEAccount{
+		CAURL: "https://acme.example.test/directory", Email: "admin@example.test", EABKid: "order-two-kid",
+		PrivateKeyEncrypted: []byte{3, 4}, RegistrationJSON: []byte(`{"accountURL":"https://acme.example.test/acct/2"}`),
+		UpdatedAt: time.Now().UTC(),
+	}
+	if err := store.SaveACMEAccount(second); err != nil {
+		t.Fatal(err)
+	}
+	gotSecond, err := store.GetACMEAccount(second.CAURL, second.Email, second.EABKid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotSecond.PrivateKeyEncrypted) != string(second.PrivateKeyEncrypted) {
+		t.Fatalf("new EAB-scoped account was not saved: %#v", gotSecond)
+	}
+
+	hasEABKid, err := tableHasColumn(store.db, "managed_certificates", "eab_kid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasEABKid {
+		t.Fatal("legacy managed_certificates table was not migrated with eab_kid")
+	}
+}
+
 func TestStoreDomainAndOneTimeEnrollmentToken(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
